@@ -1,10 +1,17 @@
 /**
  * The idle-orphan rule (playbook §7.5), as the host applies it.
  *
- * A host whose session nobody has looked at for `orphanIdleHours` (the
- * Preferences setting "End idle sessions with no Agent Wrangler connected
- * after") ends it gracefully and exits. That is parking, not loss: the
- * conversation is its transcript, and it resumes with the same id.
+ * A host whose session has not been used for `orphanIdleHours` (the
+ * Preferences setting "End idle conversations after") ends it gracefully and
+ * exits. That is parking, not loss: the conversation is its transcript, and
+ * it resumes with the same id on the next message.
+ *
+ * "Used" means: a message sent or an ask answered (`touch`), the agent
+ * working, an ask waiting, background tasks running, or a client connected
+ * that is not passive. The core daemon connects to every host for as long as
+ * it runs, so it says `passive` (#130 made it permanent): before that, its
+ * connection alone held every host open forever, each with its `claude` and
+ * that CLI's MCP servers, and they piled up until the Mac ran out of memory.
  *
  * Never a busy session, never one waiting on a question or a permission (a
  * pending ask is held indefinitely, because an auto-deny derails the agent),
@@ -17,7 +24,7 @@
 import type { HostState } from '../shared/sessionProtocol';
 
 export interface IdleInputs {
-  /** Authenticated clients connected right now. */
+  /** Authenticated clients connected right now that are not passive. */
   clients: number;
   state: HostState;
   pendingAsks: number;
@@ -27,14 +34,14 @@ export interface IdleInputs {
 const HOUR_MS = 60 * 60 * 1000;
 
 export class IdleRule {
-  private lastClientMs: number;
+  private lastUsedMs: number;
   private fired = false;
 
   constructor(
     private hours: number,
     nowMs: number,
   ) {
-    this.lastClientMs = nowMs;
+    this.lastUsedMs = nowMs;
   }
 
   /** From `configure`. Non-numbers and negatives mean never. */
@@ -46,21 +53,22 @@ export class IdleRule {
     return this.hours;
   }
 
-  /** A client was here: the clock starts again from now. */
+  /** The session was used (a send, an answer): the clock starts again from now. */
   touch(nowMs: number): void {
-    this.lastClientMs = nowMs;
+    this.lastUsedMs = nowMs;
   }
 
   /** True, once, when the session should be parked now. */
   check(nowMs: number, s: IdleInputs): boolean {
     if (this.fired) return false;
-    if (s.clients > 0) {
-      this.lastClientMs = nowMs;
+    // Anything going on is use, and the idle stretch is counted from its end:
+    // a turn that ran for three hours does not leave the session due at once.
+    if (s.clients > 0 || s.state !== 'idle' || s.pendingAsks > 0 || s.backgroundTasks > 0) {
+      this.lastUsedMs = nowMs;
       return false;
     }
     if (!(this.hours > 0)) return false;
-    if (s.state !== 'idle' || s.pendingAsks > 0 || s.backgroundTasks > 0) return false;
-    if (nowMs - this.lastClientMs < this.hours * HOUR_MS) return false;
+    if (nowMs - this.lastUsedMs < this.hours * HOUR_MS) return false;
     this.fired = true;
     return true;
   }

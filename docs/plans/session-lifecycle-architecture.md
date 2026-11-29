@@ -621,12 +621,22 @@ is that a live host is at most "one busy stretch" old.
 
 ### 7.5 Idle-orphan rule
 
-If no client has connected for `lifecycle.orphanIdleHours` (a Preferences setting; default 24,
-where 0 = never), the
-agent is idle, and there is no pending ask, the host ends its session gracefully and exits. This
-is parking, not loss. **Never** end a busy or asking session automatically. Pending asks with no
-client are **held indefinitely**, because an auto-deny derails the agent. Any timer uses a
-monotonic clock so sleep does not trip it.
+If the session has not been used for `lifecycle.orphanIdleHours` (a Preferences setting;
+default 24, where 0 = never), the agent is idle, and there is no pending ask, the host ends its
+session gracefully and exits. This is parking, not loss. **Never** end a busy or asking session
+automatically. Pending asks with no client are **held indefinitely**, because an auto-deny
+derails the agent. Any timer uses a monotonic clock so sleep does not trip it.
+
+"Used" is a `send` or `respondAsk`, the agent working, a pending ask, background tasks, or a
+connected client that is not passive. **The core connects passive** (2026-11-28). As first
+written, the rule counted any connected client, which was right while the core was an app that
+quit. Since the core became a daemon that is connected to every host whenever it runs (#130),
+the rule could never fire: every conversation ever started kept its host, its `claude` and that
+CLI's MCP servers (about 600 MB together) until a reboot. On James's Mac 127 of them, up to 17
+days old, held about 76 GiB in one process coalition (one that also held a Google Chrome, so it
+read as Chrome's memory), and macOS ran out of compressor space. A host on an older build keeps the old rule (busy time
+does not restart its clock), but any send moves it to a new host first (§7.4), so only unused
+old hosts are parked by it.
 
 ---
 

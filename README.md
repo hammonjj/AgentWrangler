@@ -246,10 +246,13 @@ at startup. Codex has its own background server (below).
   time) and ends it, waiting for it to exit, before anything resumes that session, so there is
   never a second process on one conversation. The row shows **interrupted** and Resume brings it
   back; a crashed one is never resumed automatically.
-- **Idle conversations are parked** after *End idle sessions with no Agent Wrangler connected
-  after* (default 24 hours, 0 = never) while the core daemon is stopped: ended gracefully, resumable as
-  usual. Never one that is working, waiting on a question or permission, or running background
-  tasks, and time the machine spends asleep does not count.
+- **Idle conversations are parked** after *End conversations left idle for* (default 24 hours,
+  0 = never) with no message sent and no question answered, whether or not the daemon is running
+  or a tab shows them: ended gracefully, and the next message resumes them. Never one that is
+  working, waiting on a question or permission, or running background tasks, and time the machine
+  spends asleep does not count. Each live conversation holds its `claude` and that CLI's MCP
+  servers (several hundred MB); before this rule applied with the daemon running, they piled up
+  until macOS ran out of memory.
 - While a conversation is working, the Mac is kept from *idle* sleep (a lid close still sleeps).
   On wake, the core daemon rechecks its hosts and reconnects Discord at once.
 - A logout or reboot ends hosts too (macOS ends every process of yours). Each host ends its
