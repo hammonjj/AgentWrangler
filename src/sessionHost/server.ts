@@ -48,6 +48,8 @@ export interface HostServerOptions {
   queueBytes?: number;
   /** `configure` from the core (Stage 4). Absent: the method is not found. */
   configure?: (params: ConfigureParams) => void;
+  /** Someone used the session (a message sent, an ask answered): the idle-orphan rule's clock restarts. */
+  onUse?: () => void;
 }
 
 class RpcFailure extends Error {
@@ -241,12 +243,14 @@ export class HostServer {
       case 'send':
         if (!p.message || typeof p.message !== 'object') throw new RpcFailure(RPC_INVALID_PARAMS, 'message is required');
         this.audit('send', (p.message as { uuid?: unknown }).uuid);
+        this.opts.onUse?.();
         return session.send(p.message as never);
       case 'respondAsk': {
         if (typeof p.requestId !== 'string' || !p.result || typeof p.result !== 'object') {
           throw new RpcFailure(RPC_INVALID_PARAMS, 'requestId and result are required');
         }
         this.audit('respondAsk', p.requestId);
+        this.opts.onUse?.();
         return { outcome: session.respondAsk(p.requestId, p.result as RawPermissionResult) };
       }
       case 'control': {

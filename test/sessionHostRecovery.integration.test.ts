@@ -8,6 +8,7 @@ import { isPidAlive, readProcessEntries } from '../src/claude/registry';
 import { RunnerService } from '../src/claude/runner/runnerService';
 import type { RunnerView } from '../src/claude/runner/runnerView';
 import { parentPidOf, startTimeOf } from '../src/core/procStart';
+import { HostClient } from '../src/core/session/hostClient';
 import { HostSupervisor } from '../src/core/session/hostSupervisor';
 import { readManifests } from '../src/core/session/manifestFile';
 import { sweepOrphans, sweepRefusal } from '../src/core/session/orphanSweep';
@@ -23,8 +24,9 @@ import type { HostManifest } from '../src/shared/sessionProtocol';
  *   `AW_FAKE_CLAUDE_SESSIONS_DIR`);
  * - a host on an older build moves to a new host on the next idle send, in
  *   the same view, and the old host goes (§7.4);
- * - the idle-orphan rule parks an idle session once nothing is connected, and
- *   never while something is (§7.5), with its hours pushed by `configure`.
+ * - the idle-orphan rule parks a session nobody uses, even with the (passive)
+ *   core connected, never one in use or held by a client that is not passive
+ *   (§7.5), with its hours pushed by `configure`.
  *
  * macOS only: an orphan's parent is launchd (pid 1) there.
  */
@@ -315,29 +317,94 @@ describe.runIf(process.platform === 'darwin')('session host recovery, end to end
     await until(() => !isPidAlive(oldHost.hostPid));
   }, 45_000);
 
-  it('parks an idle session once nothing is connected, never while something is (§7.5)', async () => {
+  it('parks a session nobody uses even while the core stays connected, never one in use (§7.5)', async () => {
+    // The 2026-11-28 regression: the core daemon is connected to every host
+    // for as long as it runs, and its connection counted as use, so no host
+    // was ever parked and 127 idle `claude`s exhausted the Mac's memory.
     const id = 'bbbbbbbb-0000-4000-8000-000000000004';
     // Off at spawn; turned on through `configure`, as a Preferences change would.
     let hours = 0;
     const sup = supervisor('test', { idleHours: () => hours, checkMs: 100 });
+    const states: [string, string, string | undefined][] = [];
+    const registry = {
+      live: () => undefined,
+      touch: () => undefined,
+      isInterrupted: () => false,
+      setState: (sid: string, state: string, reason?: string) => void states.push([sid, state, reason]),
+    };
+    const runners = new RunnerService({ binary: () => '/fake', log, hosts: { supervisor: sup }, loadHistory: noHistory, registry: registry as never });
+    const view = runners.start({ cwd: root, sessionId: id });
+    await view.send('hi');
+    await until(() => texts(view).includes('echo: hi'));
+    await until(() => view.lifecycle === 'idle');
+    hours = 1.5 / 3600; // a second and a half
+    view.reconfigure();
+    const m = manifestFor(id)!;
+
+    // In use: a message every half second for three seconds, twice the idle
+    // time. Never parked, though the core is the only client.
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      await view.send(`still here ${i}`);
+      await until(() => texts(view).includes(`echo: still here ${i}`));
+    }
+    expect(isPidAlive(m.hostPid)).toBe(true);
+    expect(view.lifecycle).toBe('idle');
+
+    // Left alone with the core still connected: parked, its agent gone with it.
+    await until(() => !isPidAlive(m.hostPid), 10_000);
+    expect(manifestFor(id)?.exit).toMatchObject({ reason: 'stopped', trigger: 'idleTimeout' });
+    expect(await liveAgents(id)).toEqual([]);
+    // The live view hears it as a park, not a failure: stopped and resumable, as a restart would say.
+    await until(() => view.lifecycle === 'ended');
+    expect(view.lastExit?.trigger).toBe('idleTimeout');
+    expect(states).toContainEqual([id, 'stopped', 'idle']);
+    expect(runners.get(id)).toBeUndefined();
+
+    // The next message resumes it on a fresh host: nothing lost.
+    const again = await runners.resume({ cwd: root, resume: id });
+    await again.send('back');
+    await until(() => texts(again).includes('echo: back'));
+    expect((await liveAgents(id)).map((e) => e.pid)).toEqual([manifestFor(id)!.agentPid]);
+    const pid = manifestFor(id)!.hostPid;
+    await runners.end(again);
+    await until(() => !isPidAlive(pid));
+  }, 45_000);
+
+  it('a client that does not say passive still holds a session open (§7.5)', async () => {
+    const id = 'bbbbbbbb-0000-4000-8000-000000000005';
+    const sup = supervisor('test', { idleHours: () => 1 / 3600, checkMs: 100 });
     const view = spawnHostedClaude({ cwd: root, sessionId: id }, { supervisor: sup, binary: '/fake', log, loadHistory: noHistory });
     view.start();
     await view.send('hi');
     await until(() => texts(view).includes('echo: hi'));
-    await until(() => view.lifecycle === 'idle');
-    hours = 1 / 3600; // one second
-    view.reconfigure();
-
-    // Connected: never parked, however long.
-    await new Promise((r) => setTimeout(r, 2000));
     const m = manifestFor(id)!;
-    expect(isPidAlive(m.hostPid)).toBe(true);
-
-    // Nobody connected: parked about a second later, recorded as such, resumable.
+    // A watcher standing for a person, connected the way a core would but not passive.
+    const watcher = new HostClient({
+      hostId: m.hostId,
+      socketPath: m.socketPath,
+      token: fs.readFileSync(path.join(runDir, `${m.hostId}.token`), 'utf8').trim(),
+      cwd: m.cwd,
+      startedAt: m.startedAt,
+      hostPid: () => m.hostPid,
+      hostStartTime: () => m.hostStartTime,
+      mode: 'adopt',
+      transcriptUuids: Promise.resolve(new Set()),
+      build: 'test',
+      log,
+      passive: false,
+    });
+    let live = false;
+    watcher.onLink((s) => (live ||= s === 'live'));
+    watcher.start();
+    await until(() => live);
+    // The view (the core) goes; the watcher stays, for longer than the idle time.
     view.detach();
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(isPidAlive(m.hostPid)).toBe(true);
+    watcher.detach();
     await until(() => !isPidAlive(m.hostPid), 10_000);
     expect(manifestFor(id)?.exit).toMatchObject({ reason: 'stopped', trigger: 'idleTimeout' });
-    expect(await liveAgents(id)).toEqual([]);
   }, 45_000);
 });
 

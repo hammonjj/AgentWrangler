@@ -204,6 +204,7 @@ async function main(): Promise<void> {
         say(`idle-orphan rule: ${idle.currentHours > 0 ? `${idle.currentHours} h` : 'off'}`);
       }
     },
+    onUse: () => idle.touch(monotonicMs()),
     describe: () => ({
       hostId: boot.hostId,
       hostBuild: boot.hostBuild,
@@ -272,8 +273,8 @@ async function main(): Promise<void> {
   };
   session.subscribe(session.snapshot().seq, onEvent);
 
-  // The idle-orphan rule (§7.5): park an idle session nobody has connected to
-  // for the configured hours. Never a busy or asking one.
+  // The idle-orphan rule (§7.5): park a session nobody has used for the
+  // configured hours. Never a busy or asking one.
   const idleTimer = setInterval(() => {
     const snap = session.snapshot();
     const due = idle.check(monotonicMs(), {
@@ -285,7 +286,7 @@ async function main(): Promise<void> {
     if (!due) return;
     clearInterval(idleTimer);
     idleEnding = true;
-    say(`no client for ${idle.currentHours} h and the session is idle: ending it (it can be resumed)`);
+    say(`not used for ${idle.currentHours} h and the session is idle: ending it (it can be resumed)`);
     void session.end();
   }, IDLE_CHECK_MS);
   idleTimer.unref();

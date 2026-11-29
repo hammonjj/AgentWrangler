@@ -81,7 +81,15 @@ export interface HostClientOptions {
   /** Spawn only: a key reference, resolved in the core and sent over the authenticated socket. */
   localKeyRef?: string;
   endpointKey?: (ref: string) => Promise<string | undefined>;
-  /** Follow without counting as someone looking (the remote daemon): see `CLIENT_CAPABILITY_PASSIVE`. */
+  /**
+   * Follow without counting as someone using the session: see
+   * `CLIENT_CAPABILITY_PASSIVE`. Defaults to true, because the core is a
+   * daemon that stays connected to every host for as long as it runs (#130):
+   * counted, its connection alone kept the idle-orphan rule (§7.5) from ever
+   * ending a host, and idle hosts with their `claude` and MCP servers piled up
+   * until the Mac ran out of memory. Use is a send or an answer, which the
+   * host counts itself. `false` only for a client that stands for a person.
+   */
   passive?: boolean;
   /** Heartbeat and waits, injectable for tests. */
   pingIntervalMs?: number;
@@ -435,7 +443,7 @@ export class HostClient {
             role: 'core',
             build: this.opts.build,
             pid: process.pid,
-            capabilities: this.opts.passive ? [CLIENT_CAPABILITY_PASSIVE] : [],
+            capabilities: this.opts.passive === false ? [] : [CLIENT_CAPABILITY_PASSIVE],
           },
           protocol: { min: HOST_PROTOCOL_VERSION, max: HOST_PROTOCOL_VERSION },
           token: this.opts.token,

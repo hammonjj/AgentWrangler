@@ -153,13 +153,13 @@ export const SETTINGS: SettingSpec[] = [
     // Every Claude conversation runs in a session host that outlives the app
     // (#122), so this applies to all of them: it no longer hangs off a switch.
     key: 'lifecycle.orphanIdleHours',
-    label: 'End idle sessions with no Agent Wrangler connected after (hours)',
+    label: 'End conversations left idle for (hours)',
     group: 'Conversations',
     type: 'number',
     default: 24,
     minimum: 0,
     description:
-      'Claude conversations keep running in the background when Agent Wrangler quits. One left that way is ended after this many hours with nothing connected to it, but only if it is idle: never one that is working, waiting on a question or permission, or running background tasks. It can be resumed afterwards with nothing lost. Time the machine spends asleep does not count. 0 = never.',
+      'Every Claude conversation keeps its claude process and MCP servers running in the background, several hundred MB each. One nobody has sent a message to or answered for this many hours is ended to free that memory, but only if it is idle: never one that is working, waiting on a question or permission, or running background tasks. Having it open in a tab does not count as use. Sending it a message resumes it with nothing lost. Time the machine spends asleep does not count. 0 = never (conversations then pile up until they are closed).',
   },
   {
     key: 'orchestration.enabled',

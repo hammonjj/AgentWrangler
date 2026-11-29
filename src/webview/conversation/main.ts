@@ -70,6 +70,8 @@ const post = (msg: ConversationToHost) => vscodeApi.post(msg);
 
 /** Rendered blocks kept in the DOM. Older ones are dropped with a notch. */
 const MAX_BLOCK_NODES = 400;
+/** The ceiling while the reader is scrolled up (or has loaded earlier pages): see `trimAboveView`. */
+const MAX_BLOCK_NODES_SCROLLED = 1500;
 /** Treat the view as "at the bottom" within this many pixels. */
 const STICK_PX = 56;
 /** Composer grows with the message up to this, then scrolls. */
@@ -901,6 +903,36 @@ findInput.addEventListener('keydown', (e) => {
 
 // ---- list maintenance ----
 
+/** Take a top-level block (and anything nested in it) out of the DOM and the maps; "Load earlier" brings it back. */
+function dropBlockNode(first: HTMLElement): void {
+  blocksEl.removeChild(first);
+  for (const item of [first, ...Array.from(first.querySelectorAll<HTMLElement>('[data-id]'))]) {
+    if (item.dataset.id) { nodes.delete(item.dataset.id); blockState.delete(item.dataset.id); }
+  }
+  notch.hidden = false;
+}
+
+/**
+ * Scrolled up, the list still has a ceiling. Without one, a tab left reading
+ * back while an agent kept working grew by every block that arrived, for as
+ * long as the tab stayed open. Only blocks wholly more than a screen above
+ * the view go, and the view is held still against the newest block, so
+ * nothing the reader sees moves (whether or not the browser anchors scrolling
+ * itself). A reader parked at the very top keeps everything until they move.
+ */
+function trimAboveView(): void {
+  const ref = blocksEl.lastElementChild as HTMLElement | null;
+  if (!ref) return;
+  const before = ref.getBoundingClientRect().top;
+  const limit = scroller.getBoundingClientRect().top - scroller.clientHeight;
+  while (blocksEl.children.length > MAX_BLOCK_NODES_SCROLLED) {
+    const first = blocksEl.firstElementChild as HTMLElement | null;
+    if (!first || first === ref || first.getBoundingClientRect().bottom > limit) break;
+    dropBlockNode(first);
+  }
+  scroller.scrollTop += ref.getBoundingClientRect().top - before;
+}
+
 function appendBlocks(blocks: ConvBlock[]): void {
   for (const b of blocks) {
     const existing = nodes.get(b.id);
@@ -926,12 +958,9 @@ function appendBlocks(blocks: ConvBlock[]): void {
   while (stick && blocksEl.children.length > MAX_BLOCK_NODES) {
     const first = blocksEl.firstElementChild as HTMLElement | null;
     if (!first) break;
-    blocksEl.removeChild(first);
-    for (const item of [first, ...Array.from(first.querySelectorAll<HTMLElement>('[data-id]'))]) {
-      if (item.dataset.id) { nodes.delete(item.dataset.id); blockState.delete(item.dataset.id); }
-    }
-    notch.hidden = false;
+    dropBlockNode(first);
   }
+  if (!stick && blocksEl.children.length > MAX_BLOCK_NODES_SCROLLED) trimAboveView();
   // An arriving ask is the one block the bottom of the view is the wrong place
   // to land on: a plan or a multi-part question is usually taller than the
   // pane, so scrolling to the end of the conversation means scrolling past the

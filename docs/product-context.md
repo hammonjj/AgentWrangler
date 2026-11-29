@@ -99,8 +99,8 @@ ended sessions, auto-resume of the most recently interrupted session when the da
 keeps running with no browser open; closing every tab stops nothing. Claude conversations run
 in **session hosts** (one small detached process each; since #122 the only way, with no
 setting): they survive a daemon stop, a crash and a reinstall, reattach when the daemon starts,
-move to the new build on their next idle message, and are parked after *End idle sessions with
-no Agent Wrangler connected after* (default 24 h) while the daemon is stopped.
+move to the new build on their next idle message, and are parked after *End conversations left
+idle for* (default 24 h) with no message or answer, daemon running or not.
 `aw daemon stop --all` ends them; a logout or reboot does too. Codex threads run in one
 background `codex app-server` and survive the same way. A crashed host's orphaned `claude` is
 found and ended before its session resumes. Security is same-user: hosts keep other users out

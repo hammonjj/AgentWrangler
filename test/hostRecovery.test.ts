@@ -152,11 +152,41 @@ describe('IdleRule (§7.5)', () => {
     }
   });
 
-  it('starts the clock again whenever a client is connected', () => {
+  it('starts the clock again whenever a client that is not passive is connected', () => {
     const rule = new IdleRule(1, 0);
     expect(rule.check(0.9 * HOUR, { ...idle, clients: 1 })).toBe(false);
     expect(rule.check(1.5 * HOUR, idle)).toBe(false);
     expect(rule.check(1.9 * HOUR, idle)).toBe(true);
+  });
+
+  it('counts the idle stretch from the end of a turn, an ask or background work, not from its start', () => {
+    for (const busy of [{ state: 'running' as const }, { pendingAsks: 1 }, { backgroundTasks: 1 }]) {
+      const rule = new IdleRule(1, 0);
+      // Busy for ten hours: never due, and the clock follows it.
+      expect(rule.check(10 * HOUR, { ...idle, ...busy })).toBe(false);
+      expect(rule.check(10.5 * HOUR, idle)).toBe(false);
+      expect(rule.check(11 * HOUR, idle)).toBe(true);
+    }
+  });
+
+  it('a send or an answer (touch) starts the clock again', () => {
+    const rule = new IdleRule(1, 0);
+    rule.touch(0.8 * HOUR);
+    expect(rule.check(1.5 * HOUR, idle)).toBe(false);
+    expect(rule.check(1.8 * HOUR, idle)).toBe(true);
+  });
+
+  it('a long-lived host used now and then is parked only after a full idle stretch, each time it is checked', () => {
+    // The 2026-11-28 regression: with a permanent connection counted, a host never parked.
+    // With only use counted, a host idle for days is parked; one used every few hours is not.
+    const used = new IdleRule(24, 0);
+    for (let h = 0; h < 24 * 7; h++) {
+      if (h % 6 === 0) used.touch(h * HOUR);
+      expect(used.check(h * HOUR + 1, idle)).toBe(false);
+    }
+    const unused = new IdleRule(24, 0);
+    expect(unused.check(23 * HOUR, idle)).toBe(false);
+    expect(unused.check(24 * HOUR, idle)).toBe(true);
   });
 
   it('0, negatives and nonsense mean never', () => {

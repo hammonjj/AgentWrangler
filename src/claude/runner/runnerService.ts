@@ -16,7 +16,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Emitter, type Disposable } from '../../core/events';
-import { HOST_LOST } from '../../core/session/recovery';
+import { HOST_LOST, IDLE_PARKED } from '../../core/session/recovery';
 import { adoptHostedClaude, spawnHostedClaude, type SessionHosts } from '../../core/session/remoteClaudeHandle';
 import type { LaunchRequest, SessionExecutor } from '../../core/session/sessionHandle';
 import { resumePolicy, type ExecutorRegistry, type SessionRecord } from '../../core/session/sessionRegistry';
@@ -282,7 +282,11 @@ export class RunnerService implements SessionExecutor, Disposable {
       }
       // Ended on its own. A deliberate `end` has already said `stopped`.
       if (id && this.sessions.has(session) && !this.ending.has(session)) {
-        if (lifecycle === 'ended') this.deps.registry?.setState(id, 'ended');
+        if (lifecycle === 'ended') {
+          // Parked by the idle-orphan rule (§7.5): stopped and resumable, as a restart would classify it.
+          if (session.lastExit?.trigger === 'idleTimeout') this.deps.registry?.setState(id, 'stopped', IDLE_PARKED);
+          else this.deps.registry?.setState(id, 'ended');
+        }
         if (lifecycle === 'error') {
           // A host that died without an exit record may have left its agent
           // running mid-turn: the conversation is resumable, so say interrupted.
