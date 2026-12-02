@@ -456,9 +456,12 @@ const counts = (m: Record<string, number>) =>
 
 /** The summary as `aw metrics attention` prints it. */
 export function formatAttentionSummary(s: AttentionSummary): string {
-  const days = Math.round(((s.window.until - s.window.since) / (24 * HOUR)) * 10) / 10;
+  const span = s.window.until - s.window.since;
+  const days = Math.round((span / (24 * HOUR)) * 10) / 10;
   const out: string[] = [];
-  out.push(`Attention, last ${days} days: ${s.window.records} records, ${s.window.sessions} sessions in ${s.window.projects} projects`);
+  out.push(
+    `Attention, last ${span < 2 * 24 * HOUR ? formatDuration(span) : `${days} days`}: ${s.window.records} records, ${s.window.sessions} sessions in ${s.window.projects} projects`,
+  );
   if (s.window.records === 0) {
     out.push('', 'Nothing recorded yet. Use the workbench as usual (telemetry.attention must be on), then run this again.');
     return out.join('\n');
