@@ -12,6 +12,7 @@
  */
 
 import { parseTraceReport, type TraceReport } from './trace';
+import { parseAttentionReport, type AttentionReport } from './attention';
 
 export const SHELL_PANE = 'shell';
 
@@ -141,6 +142,8 @@ export type ShellToHost =
   | { type: 'visibility'; hidden: boolean; /** The table's pane is on screen (#191). Absent from an older page. */ table?: boolean }
   /** What a row click cost in this tab, once the conversation rendered (#190). Ids and numbers only. */
   | ({ type: 'trace' } & TraceReport)
+  /** An attention record from this tab (#201): ids, enums and durations only. Appended to a local log. */
+  | { type: 'attention'; report: AttentionReport }
   /** The tab is back after its previous socket closed: why it closed, and how long it was down. For the log only. */
   | { type: 'reconnected'; reason: string; downMs: number }
   /**
@@ -155,6 +158,10 @@ export function parseShellToHost(body: unknown): ShellToHost | undefined {
   if ((body as { type?: unknown }).type === 'trace') {
     const report = parseTraceReport(body);
     return report ? { type: 'trace', ...report } : undefined;
+  }
+  if ((body as { type?: unknown }).type === 'attention') {
+    const report = parseAttentionReport((body as { report?: unknown }).report);
+    return report ? { type: 'attention', report } : undefined;
   }
   const m = body as { type?: unknown; id?: unknown; value?: unknown; protocol?: unknown; build?: unknown; hidden?: unknown };
   if (m.type === 'hello') {

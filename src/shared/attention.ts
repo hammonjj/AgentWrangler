@@ -1,0 +1,162 @@
+/**
+ * Attention records (#201; `docs/plans/attention-metrics.md`): how sessions that need you get
+ * noticed and handled, so the Sessions redesign is based on numbers.
+ *
+ * Metadata only: ids, enums, timestamps and durations. Never a prompt, a reply, a title, a
+ * nickname, a path, a tool input or a hook payload. `session` is the session key, `project` the
+ * repo name the Project column shows.
+ *
+ * Kinds are namespaced and stable; a reader ignores kinds it does not know, so later ones
+ * (`session.reviewed`, `session.snoozed`, `inbox.next`) need no schema change.
+ *
+ * No Node and no DOM: bundled into the daemon and the browser.
+ */
+
+export const ATTENTION_VERSION = 1;
+
+export type AttentionClient = 'loopback' | 'lan' | 'relay' | 'discord' | 'cli' | 'daemon';
+export type AskKind = 'permission' | 'question' | 'plan';
+export type AskAnswer = 'allow' | 'always' | 'deny' | 'answered' | 'approved' | 'changes';
+/**
+ * Which rule filed an idle turn under Waiting or Done (`needsReplyReason`). Never the text.
+ * `none`: nothing asked, so Done. `unknown`: the provider did not say.
+ */
+export type IdleReason = 'question' | 'phrase' | 'request' | 'empty' | 'failed' | 'none' | 'unknown';
+export type LifecycleAction =
+  | 'started'
+  | 'ended'
+  | 'closed'
+  | 'archived'
+  | 'unarchived'
+  | 'paused'
+  | 'resumed'
+  | 'taken-over'
+  | 'released'
+  | 'assigned'
+  | 'unassigned';
+export type StartedWhere = 'aw' | 'terminal' | 'editor' | 'other';
+export type NotifyKind = 'waiting' | 'done' | 'ask';
+export type NotifyChannel = 'tab' | 'mac' | 'discord' | 'push';
+export type PaneVia = 'row' | 'notification' | 'keyboard' | 'deeplink' | 'auto-ask' | 'new-tab' | 'back' | 'other';
+export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'missions' | 'analytics' | 'preferences' | 'conversation';
+export type TabState = 'visible' | 'hidden' | 'focus' | 'blur';
+
+export const PANE_VIAS: readonly PaneVia[] = ['row', 'notification', 'keyboard', 'deeplink', 'auto-ask', 'new-tab', 'back', 'other'];
+export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation'];
+const TAB_STATES: readonly TabState[] = ['visible', 'hidden', 'focus', 'blur'];
+
+interface Base {
+  v: number;
+  id: string;
+  /** ms epoch, on the daemon's clock. */
+  at: number;
+  session?: string;
+  project?: string;
+  provider?: string;
+  client?: AttentionClient;
+}
+
+export type AttentionRecord = Base &
+  (
+    | { kind: 'status.changed'; from: string; to: string; source: 'hooks' | 'inference'; idle?: IdleReason }
+    | { kind: 'ask.opened'; ask: AskKind; askId: string }
+    | { kind: 'ask.answered'; ask: AskKind; askId?: string; answer?: AskAnswer; latencyMs?: number; outside?: true }
+    | { kind: 'session.lifecycle'; action: LifecycleAction; where?: StartedWhere; how?: 'x' | 'menu' }
+    | { kind: 'notify.sent'; notify: NotifyKind; channel: NotifyChannel }
+    | {
+        kind: 'load.sample';
+        live: number;
+        busy: number;
+        permission: number;
+        question: number;
+        plan: number;
+        waiting: number;
+        done: number;
+        stuck: number;
+        paused: number;
+        attention: number;
+      }
+    | { kind: 'pane.opened'; via: PaneVia }
+    | { kind: 'pane.left'; visibleMs: number; scrolledToEnd: boolean; replied: boolean }
+    | { kind: 'compose.sent'; queued: boolean; hadAttachment: boolean }
+    | { kind: 'tab.visibility'; state: TabState; route: TabRoute }
+    | { kind: 'notify.clicked'; nid?: string }
+  );
+
+export type AttentionKind = AttentionRecord['kind'];
+
+/** What a browser tab reports, before the daemon stamps `at` and `client`. */
+export type AttentionReport = { id: string; session?: string } & (
+  | { kind: 'pane.opened'; via: PaneVia }
+  | { kind: 'pane.left'; visibleMs: number; scrolledToEnd: boolean; replied: boolean }
+  | { kind: 'compose.sent'; queued: boolean; hadAttachment: boolean }
+  | { kind: 'tab.visibility'; state: TabState; route: TabRoute }
+  /** `tag`: the notice's tag, which the daemon maps back to its `notify.sent`. */
+  | { kind: 'notify.clicked'; tag?: string }
+);
+
+/** A report id: short, URL-safe, random; not a secret. */
+const REPORT_ID = /^[A-Za-z0-9_-]{6,32}$/;
+/** A session key as the store spells it: `<provider>:<id>`, ids only. */
+const SESSION_KEY = /^[a-z]{2,12}:[A-Za-z0-9._-]{1,128}$/;
+/** A notice tag as `createApp` writes it: `attention:<key>:<status>`. */
+const NOTICE_TAG = /^[a-z-]{1,24}:[A-Za-z0-9.:_-]{1,200}$/;
+const MAX_VISIBLE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function newReportId(random: () => number = Math.random): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let id = '';
+  for (let i = 0; i < 12; i++) id += alphabet[Math.floor(random() * alphabet.length)];
+  return id;
+}
+
+export function isSessionKey(value: unknown): value is string {
+  return typeof value === 'string' && SESSION_KEY.test(value);
+}
+
+/**
+ * A report off the wire, checked. Foreign input: unknown kinds, wrong types, ids of the wrong
+ * shape and out-of-range numbers are refused whole, and only the fields named here survive.
+ */
+export function parseAttentionReport(body: unknown): AttentionReport | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const m = body as Record<string, unknown>;
+  if (typeof m.id !== 'string' || !REPORT_ID.test(m.id)) return undefined;
+  if (m.session !== undefined && !isSessionKey(m.session)) return undefined;
+  const base = { id: m.id, ...(m.session !== undefined ? { session: m.session as string } : {}) };
+  const bool = (v: unknown): v is boolean => typeof v === 'boolean';
+  switch (m.kind) {
+    case 'pane.opened':
+      if (!base.session || !PANE_VIAS.includes(m.via as PaneVia)) return undefined;
+      return { ...base, kind: 'pane.opened', via: m.via as PaneVia };
+    case 'pane.left': {
+      const ms = m.visibleMs;
+      if (!base.session || typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0 || ms > MAX_VISIBLE_MS) return undefined;
+      if (!bool(m.scrolledToEnd) || !bool(m.replied)) return undefined;
+      return { ...base, kind: 'pane.left', visibleMs: Math.round(ms), scrolledToEnd: m.scrolledToEnd, replied: m.replied };
+    }
+    case 'compose.sent':
+      if (!base.session || !bool(m.queued) || !bool(m.hadAttachment)) return undefined;
+      return { ...base, kind: 'compose.sent', queued: m.queued, hadAttachment: m.hadAttachment };
+    case 'tab.visibility':
+      if (!TAB_STATES.includes(m.state as TabState) || !TAB_ROUTES.includes(m.route as TabRoute)) return undefined;
+      return { ...base, kind: 'tab.visibility', state: m.state as TabState, route: m.route as TabRoute };
+    case 'notify.clicked':
+      if (m.tag !== undefined && (typeof m.tag !== 'string' || !NOTICE_TAG.test(m.tag))) return undefined;
+      return { ...base, kind: 'notify.clicked', ...(m.tag !== undefined ? { tag: m.tag as string } : {}) };
+    default:
+      return undefined;
+  }
+}
+
+/** What a notice's tag says it was about (`attention:<key>:<status>`), or undefined for any other notice. */
+export function noticeKindOfTag(tag: string | undefined): { session: string; notify: NotifyKind } | undefined {
+  if (!tag?.startsWith('attention:')) return undefined;
+  const rest = tag.slice('attention:'.length);
+  const cut = rest.lastIndexOf(':');
+  if (cut <= 0) return undefined;
+  const session = rest.slice(0, cut);
+  const status = rest.slice(cut + 1);
+  const notify: NotifyKind | undefined = status === 'blocked' ? 'ask' : status === 'done' ? 'done' : status === 'waiting' ? 'waiting' : undefined;
+  return notify && isSessionKey(session) ? { session, notify } : undefined;
+}

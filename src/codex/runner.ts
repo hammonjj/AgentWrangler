@@ -8,7 +8,8 @@
 import * as path from 'node:path';
 import { projectNameFor } from '../core/checkout';
 import { Emitter, type Disposable } from '../core/events';
-import { finishedTurnStatus } from '../core/needsReply';
+import { finishedTurn } from '../core/needsReply';
+import type { IdleReason } from '../shared/attention';
 import type {
   CommandOutcome,
   LaunchRequest,
@@ -172,7 +173,7 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
   private tokenUsage?: { turnId?: string; tokenUsage: unknown };
   /** The context of the running turn's first and last request, from its usage updates (#54). */
   private turnRequests: RequestContext = {};
-  private idleStatus: 'waiting' | 'done';
+  private idleStatus: { status: 'waiting' | 'done'; reason: IdleReason };
   private lastActivityAt = Date.now();
   private seq = 0;
 
@@ -206,7 +207,7 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
     super();
     this.blocks.push(...initialBlocks);
     const lastAssistant = [...initialBlocks].reverse().find((block) => block.kind === 'assistant');
-    this.idleStatus = lastAssistant?.kind === 'assistant' ? finishedTurnStatus(lastAssistant.text) : 'waiting';
+    this.idleStatus = lastAssistant?.kind === 'assistant' ? finishedTurn(lastAssistant.text) : { status: 'waiting', reason: 'unknown' };
     this.currentModel = model;
     this.composer.model = model;
     this.subs.push(server.onNotification((event) => this.onNotification(event)), server.onRequest((event) => this.handleRequest(event)));
@@ -218,7 +219,8 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
       provider: 'codex', sessionId: this.threadId, key: `codex:${this.threadId.toLowerCase()}`,
       title: path.basename(this.cwd) || 'New Codex conversation', cwd: this.cwd, projectName: projectNameFor(this.cwd),
       model: this.currentModel,
-      status: blockedReason ? 'blocked' : this.composer.busy ? 'busy' : this.idleStatus,
+      status: blockedReason ? 'blocked' : this.composer.busy ? 'busy' : this.idleStatus.status,
+      ...(blockedReason || this.composer.busy ? {} : { idleReason: this.idleStatus.reason }),
       blockedReason,
       lastActivityAt: this.lastActivityAt,
       startedAt: this.startedAt,
@@ -410,7 +412,7 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
           ? 'interrupted'
           : 'completed';
       this.turnOutcome = outcome;
-      this.idleStatus = finishedTurnStatus(this.turnAssistantText || undefined, outcome);
+      this.idleStatus = finishedTurn(this.turnAssistantText || undefined, outcome);
       this.activeTurnId = undefined;
       this.streamingId = undefined;
       this.streamingText = '';
@@ -474,7 +476,7 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
       this.streamingText = '';
       this.streamingKind = 'assistant';
       if (!this.composer.busy) {
-        this.idleStatus = finishedTurnStatus(text || undefined, this.turnOutcome);
+        this.idleStatus = finishedTurn(text || undefined, this.turnOutcome);
         this.touch();
       }
       return;
@@ -604,7 +606,7 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
         kind: 'note', id: this.id(), tone: 'warn',
         text: 'The Codex server restarted, so the turn in progress was interrupted and its pending requests were dropped. Send again to continue.',
       });
-      this.idleStatus = 'waiting';
+      this.idleStatus = { status: 'waiting', reason: 'failed' };
     }
     this.setBusy(false);
   }
@@ -653,7 +655,7 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
     const historyIds = new Set(history.map((b) => b.id));
     this.blocks.splice(0, this.blocks.length, ...history, ...keep.filter((b) => !historyIds.has(b.id)));
     const lastAssistant = [...history].reverse().find((block) => block.kind === 'assistant');
-    if (!this.composer.busy && lastAssistant?.kind === 'assistant') this.idleStatus = finishedTurnStatus(lastAssistant.text);
+    if (!this.composer.busy && lastAssistant?.kind === 'assistant') this.idleStatus = finishedTurn(lastAssistant.text);
     this.emitReset();
     this.touch();
   }

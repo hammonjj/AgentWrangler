@@ -212,10 +212,14 @@ export class ClientRegistry {
    *
    * The same `tag` inside `NOTICE_DEDUPE_MS` is one ask, delivered once.
    */
-  notifier(native: HostServices['notify'], now: () => number = Date.now): NonNullable<HostServices['notify']> {
+  notifier(
+    native: HostServices['notify'],
+    now: () => number = Date.now,
+  ): (notice: Parameters<NonNullable<HostServices['notify']>>[0]) => 'tab' | 'mac' | undefined {
     const dedupe = new NoticeDeduper(NOTICE_DEDUPE_MS);
+    // Where it went, for #201's attention records: browser tabs, the host's own banner, or nowhere.
     return (notice) => {
-      if (notice.tag !== undefined && !dedupe.first(notice.tag, now())) return;
+      if (notice.tag !== undefined && !dedupe.first(notice.tag, now())) return undefined;
       const sent =
         notice.tag !== undefined
           ? this.notify({
@@ -225,7 +229,10 @@ export class ClientRegistry {
               ...(notice.sessionKey !== undefined ? { sessionKey: notice.sessionKey } : {}),
             })
           : 0;
-      if (sent === 0) native?.(notice);
+      if (sent > 0) return 'tab';
+      if (!native) return undefined;
+      native(notice);
+      return 'mac';
     };
   }
 

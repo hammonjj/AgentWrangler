@@ -79,7 +79,7 @@ export interface RelayService extends Disposable {
    * A "needs you" notice (#177): to every paired device with a push subscription, by Web Push,
    * while remote control is on. The same tag within a minute goes once.
    */
-  push(notice: HostNotice): void;
+  push(notice: HostNotice): boolean;
   /** The Mac woke (#186): check the lobby now, or retry a failed sign-in now. */
   wake(): void;
 }
@@ -143,11 +143,12 @@ export function startRelayService(opts: RelayServiceOptions): RelayService {
     }
   };
   const pushDedupe = new NoticeDeduper(60_000);
-  const push = (notice: HostNotice) => {
-    if (!settings().enabled) return;
-    if (notice.tag !== undefined && !pushDedupe.first(notice.tag, Date.now())) return;
+  /** True when it was handed to at least one device's push service (#201 records that). */
+  const push = (notice: HostNotice): boolean => {
+    if (!settings().enabled) return false;
+    if (notice.tag !== undefined && !pushDedupe.first(notice.tag, Date.now())) return false;
     const keys = vapidKeys();
-    if (!keys) return;
+    if (!keys) return false;
     // Short and id-only: the push service carries it encrypted, but it is shown on a lock screen.
     const payload = {
       title: notice.title.slice(0, 80),
@@ -155,12 +156,14 @@ export function startRelayService(opts: RelayServiceOptions): RelayService {
       ...(notice.tag ? { tag: notice.tag } : {}),
       ...(notice.sessionKey ? { key: notice.sessionKey } : {}),
     };
-    for (const target of devices.relayPushTargets()) {
+    const targets = devices.relayPushTargets();
+    for (const target of targets) {
       void sendPush(target.push, payload, keys, settings().site).then((outcome) => {
         if (outcome === 'gone') devices.setRelayPush(target.id, undefined);
         else if (outcome === 'failed') log(`relay: push to device ${target.id.slice(0, 8)} failed`);
       });
     }
+    return targets.length > 0;
   };
   const onPush = (deviceId: string, raw: unknown) => {
     const sub = raw === null ? undefined : parsePushSubscription(raw);

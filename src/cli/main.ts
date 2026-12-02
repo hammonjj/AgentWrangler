@@ -74,6 +74,8 @@ import {
 import { readOfflineView } from './offline';
 import { runDaemonCommand } from './daemon';
 import { coreDaemonAgentFor } from '../node/coreDaemonAgent';
+import { ATTENTION_DIR, readAttentionRecords } from '../core/telemetry/attentionLog';
+import { formatAttentionSummary, summarizeAttention } from '../core/telemetry/attentionReport';
 
 declare const AW_BUILD_ID: string | undefined;
 const BUILD_ID = typeof AW_BUILD_ID === 'string' ? AW_BUILD_ID : 'dev';
@@ -108,6 +110,8 @@ async function run(argv: string[]): Promise<number> {
   const dirs = defaultRunDirs();
   // Before connecting: the daemon commands work whether or not anything answers.
   if (cmd.kind === 'daemon') return daemonCommand(cmd, dirs);
+  // Read from the data folder: no daemon or browser needed.
+  if (cmd.kind === 'metrics') return metricsCommand(cmd, dirs.userDataDir);
   const client = await ControlClient.connect(dirs, { build: BUILD_ID });
   if (!client) return offline(cmd, dirs.userDataDir, dirs.runDir);
   if (client.hello.build !== BUILD_ID && BUILD_ID !== 'dev') {
@@ -136,6 +140,16 @@ function daemonCommand(cmd: Extract<Command, { kind: 'daemon' }>, dirs: ReturnTy
     env: process.env,
     now: Date.now,
   });
+}
+
+/** `aw metrics attention` (#201): the local attention records, summarised. */
+function metricsCommand(cmd: Extract<Command, { kind: 'metrics' }>, userDataDir: string): number {
+  const until = Date.now();
+  const since = until - cmd.sinceMs;
+  const records = readAttentionRecords(path.join(userDataDir, ATTENTION_DIR), since);
+  const summary = summarizeAttention(records, { since, until });
+  process.stdout.write(`${cmd.json ? JSON.stringify(summary, null, 2) : formatAttentionSummary(summary)}\n`);
+  return 0;
 }
 
 /** The app is quit: read what can be read, refuse the rest. */

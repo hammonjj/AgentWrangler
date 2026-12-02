@@ -52,6 +52,8 @@ import { formatRoute, tableShownForClasses } from '../../shared/appRoutes';
 import { MAX_1009_CLOSES, MAX_ASSEMBLED_CHARS, envelopeLabel, mb, oversizedResends, splitLine } from '../../shared/wireParts';
 import { REAUTH_STORAGE_KEY, REAUTH_TOKEN_PATH } from '../../shared/webReauth';
 import { ClickTrace } from '../common/clickTrace';
+import { AttentionTrace, routeOfHash } from '../common/attentionTrace';
+import { onOpenCause } from '../common/attentionCause';
 import { openUrlHere, showHostView } from '../common/hostView';
 import { overlayDock, reserveDockSpace } from '../common/overlayDock';
 
@@ -311,6 +313,7 @@ function onFrame(data: string): void {
     if (onShell(body)) return;
   }
   clickTrace.received(message);
+  attentionTrace.incoming(message);
   // Same delivery as the preload: a `message` event on the window, which is
   // what `paneApi.onMessage` listens for. Same-origin target, not `*`.
   window.postMessage(message, location.origin);
@@ -334,6 +337,24 @@ const clickTrace = new ClickTrace({
   report: (report) => sendShell({ type: 'trace', ...report }),
   reconnects: () => reconnectCount,
 });
+
+/** How sessions get noticed and handled in this tab (#201); ids, enums and durations go to the daemon. */
+const attentionTrace = new AttentionTrace({
+  now: () => Date.now(),
+  report: (report) => sendShell({ type: 'attention', report }),
+  looking: () => !document.hidden && (document.hasFocus?.() ?? true),
+  scrolledToEnd: () => {
+    const scroller = document.getElementById('scroll');
+    return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  },
+  route: () => routeOfHash(location.hash),
+  later: (run, ms) => void setTimeout(run, ms),
+});
+onOpenCause((via) => attentionTrace.noteCause(via));
+document.addEventListener('visibilitychange', () => attentionTrace.visibility(document.hidden ? 'hidden' : 'visible'));
+window.addEventListener('focus', () => attentionTrace.visibility('focus'));
+window.addEventListener('blur', () => attentionTrace.visibility('blur'));
+window.addEventListener('pagehide', () => attentionTrace.leave());
 
 function sendShell(body: ShellToHost): void {
   // Not kept for a resend: a prompt is cancelled server-side when its socket drops.
@@ -420,6 +441,7 @@ function showNotice(raw: HostToShell): void {
     n.onclick = () => {
       window.focus();
       n.close();
+      attentionTrace.notificationClicked(notice.tag, notice.sessionKey);
       // The same flow as a click in the table: the host points this tab's conversation at it.
       if (notice.sessionKey) sendShell({ type: 'show', key: notice.sessionKey });
     };
@@ -522,6 +544,7 @@ const host: Bridge = {
   remote: true,
   postMessage(original) {
     const message = clickTrace.stamp(original);
+    attentionTrace.outgoing(message);
     const line = JSON.stringify(message);
     const label = envelopeLabel(message);
     if (line.length > MAX_ASSEMBLED_CHARS) {

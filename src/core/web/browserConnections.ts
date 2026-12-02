@@ -33,6 +33,7 @@ import type { HostShell } from '../../host/hostServices';
 import { CommandResults } from './commandResults';
 import type { InteractionTracer } from './interactionTrace';
 import { parseTraceId } from '../../shared/trace';
+import type { AttentionReport } from '../../shared/attention';
 import { createShellChannel, type ShellConversation } from './shellChannel';
 import { SHELL_PANE, WIRE_PROTOCOL, isCommandId, parseShellToHost, type AppActionName, type HostToShell } from '../../shared/shellProtocol';
 import { MAX_ASSEMBLED_CHARS, MAX_SOCKET_MESSAGE_BYTES, PartAssembler, mb, parseWirePart } from '../../shared/wireParts';
@@ -148,6 +149,8 @@ export interface BrowserConnectionsOptions {
   limits?: Partial<ConnectionLimits>;
   /** Times a row click end to end (#190). Absent: nothing is traced. */
   tracer?: InteractionTracer;
+  /** An attention report from a tab (#201), parsed, with who sent it. The callee authorises it. */
+  attention?(report: AttentionReport, context: RequestContext): void;
 }
 
 export interface BrowserConnections extends Disposable {
@@ -294,6 +297,10 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
       }
       if (m.type === 'trace') {
         tracer?.complete(connectionId, m);
+        return;
+      }
+      if (m.type === 'attention') {
+        opts.attention?.(m.report, context);
         return;
       }
       if (m.type === 'oversized') {
