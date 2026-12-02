@@ -18,6 +18,7 @@ import { displayLabel, type AgentSession } from '../shared/model';
 import type { PermissionDecisionOutcome, SessionActions } from '../ui/actions';
 import type { MissionConfirmationRequest } from '../shared/orchestration/missionGrant';
 import type { MissionFinish } from '../shared/orchestration/types';
+import type { AskAnswer, AskKind } from '../shared/attention';
 
 export type ApprovalActions = Pick<SessionActions, 'decidePermission' | 'answerQuestion' | 'decidePlan'>;
 
@@ -39,6 +40,11 @@ export interface ApprovalDeps {
   /** A line for the client whose click this is (`HostDialogs.flash`, scoped by #126). */
   flash(message: string, timeoutMs?: number): void;
   log(line: string): void;
+  /**
+   * An answer reached the agent (#201's attention records): which session, which kind of ask,
+   * what the answer was. Called inside the request, so `currentRequest()` says which client.
+   */
+  answered?(key: string, ask: AskKind, answer: AskAnswer): void;
 }
 
 /** The permission cards a live session still shows as pending, oldest first. */
@@ -96,7 +102,10 @@ export function createApprovalActions(deps: ApprovalDeps): ApprovalActions {
         const target = expected !== undefined ? pending.find((id) => id === expected) : pending.length === 1 ? pending[0] : undefined;
         if (!target) return settled(expected !== undefined ? 'stale' : 'gone', label, 'prompt');
         const outcome = await live.decide(target, behavior);
-        if (outcome === 'applied') deps.log(`permission ${behavior} sent to the ${live.provider} session ${name}`);
+        if (outcome === 'applied') {
+          deps.log(`permission ${behavior} sent to the ${live.provider} session ${name}`);
+          deps.answered?.(key, 'permission', behavior);
+        }
         return settled(outcome, label, 'prompt');
       }
       if (!s || s.provider !== 'claude') return 'unsupported';
@@ -107,6 +116,7 @@ export function createApprovalActions(deps: ApprovalDeps): ApprovalActions {
       const sent = await deps.decideByHook(sessionId, behavior, expected);
       if (sent) {
         deps.log(`permission ${behavior} sent to ${name}`);
+        deps.answered?.(key, 'permission', behavior);
         if (behavior === 'always' && s.alwaysAllow) {
           tell(`Agent Wrangler: allowed ${s.alwaysAllow.rules.join(', ')} in ${s.alwaysAllow.destination}.`, 5000);
         }
@@ -125,7 +135,10 @@ export function createApprovalActions(deps: ApprovalDeps): ApprovalActions {
       const { label, name, live } = lookup(key);
       if (!live) return 'unsupported';
       const outcome = await live.answer(requestId, answers);
-      if (outcome === 'applied') deps.log(`question answered for ${name}`);
+      if (outcome === 'applied') {
+        deps.log(`question answered for ${name}`);
+        deps.answered?.(key, 'question', 'answered');
+      }
       return settled(outcome, label, 'question');
     },
 
@@ -133,7 +146,10 @@ export function createApprovalActions(deps: ApprovalDeps): ApprovalActions {
       const { label, name, live } = lookup(key);
       if (!live) return 'unsupported';
       const outcome = await live.decidePlan(requestId, approve, feedback);
-      if (outcome === 'applied') deps.log(`plan ${approve ? 'approved' : 'rejected'} for ${name}`);
+      if (outcome === 'applied') {
+        deps.log(`plan ${approve ? 'approved' : 'rejected'} for ${name}`);
+        deps.answered?.(key, 'plan', approve ? 'approved' : 'changes');
+      }
       return settled(outcome, label, 'plan');
     },
   };

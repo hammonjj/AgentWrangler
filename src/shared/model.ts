@@ -223,6 +223,11 @@ export interface AgentSession {
    * with a `~` so a guess is never mistaken for ground truth.
    */
   statusIsEstimated?: boolean;
+  /**
+   * For `waiting` and `done`: which rule of the reply heuristic filed the turn there
+   * (`needsReplyReason`), for the attention records (#201). An enum, never the text.
+   */
+  idleReason?: import('./attention').IdleReason;
   /** For `blocked`: what Claude is asking for (tool name, or an elicitation label). */
   blockedReason?: string;
   /**

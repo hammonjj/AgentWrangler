@@ -1,0 +1,513 @@
+/**
+ * `aw metrics attention` (#201; `docs/plans/attention-metrics.md` § Report): what the attention
+ * records say about how sessions that need you get noticed and handled.
+ *
+ * Pure: a record stream in, a summary out, so it is tested on synthetic streams. The summary has
+ * no session keys: aggregates and per-project counts only, safe to paste into a conversation.
+ *
+ * "Needs you" is a session going to `waiting`, `done` or `blocked` (asking). A *look* is the next
+ * `pane.opened` for it. A session already on screen in a visible tab when it changed was seen
+ * live, not looked at later.
+ */
+import type { AttentionRecord, IdleReason } from '../../shared/attention';
+import { percentile } from '../../shared/trace';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+/** A done session picked up again this soon was probably not done. */
+const QUICK_REPLY_MS = 5 * MIN;
+/** A look under this long is a glance. */
+const QUICK_LOOK_MS = 10_000;
+/** A notice nobody looked at within this long did not work. */
+const NOTICE_LOOK_MS = 30 * MIN;
+/** Needs-you this long with no look is "left sitting". */
+const SITTING_MS = 60 * MIN;
+/** No record for this long is downtime (daemon stopped, Mac asleep), not backlog. */
+const GAP_MS = 15 * MIN;
+/** A load sample stands for at most this long. */
+const SAMPLE_SPAN_MS = 10 * MIN;
+/** Notices for one session this close together are one notice (tab and push for the same change). */
+const NOTICE_SAME_MS = 60_000;
+
+export type NeedKind = 'waiting' | 'done' | 'asking';
+
+export interface Dist {
+  n: number;
+  median?: number;
+  p75?: number;
+  p90?: number;
+  max?: number;
+}
+
+export interface AttentionSummary {
+  window: { since: number; until: number; records: number; sessions: number; projects: number };
+  timeToFirstLook: {
+    /** ms from needing you to the next look. */
+    overall: Dist;
+    byStatus: Record<NeedKind, Dist>;
+    byVia: Record<string, Dist>;
+    /** Already on screen when it changed. */
+    seenLive: number;
+    /** Went back to work with no look here: answered in a terminal, Discord or `aw`. */
+    resolvedWithoutLook: number;
+    /** Closed, archived or ended with no look. */
+    closedWithoutLook: number;
+  };
+  backlog: { peak: number; median: number; minutesAtLeast3: number; minutesSampled: number };
+  decisions: Record<string, Dist & { clients: Record<string, number> }>;
+  lifecycle: {
+    sessions: number;
+    closed: number;
+    archived: number;
+    firstBusyToFirstDone: Dist;
+    firstDoneToClosed: Dist;
+    firstBusyToLastActivity: Dist;
+    /** done → busy → done cycles per closed or archived session. */
+    roundTrips: Dist;
+  };
+  load: { live: Dist; busy: Dist; needsYou: Dist; minutesSampled: number };
+  switching: { looks: number; activeHours: number; looksPerActiveHour?: number; quickLooks: number; reads: number };
+  notifications: {
+    sent: number;
+    byChannel: Record<string, number>;
+    clicked: number;
+    firstLooks: number;
+    firstLooksViaNotification: number;
+    shareViaNotification?: number;
+    /** Distinct notices (one per session per minute) with no look at their session within 30 min. */
+    notices: number;
+    unlookedWithin30m: number;
+  };
+  heuristic: {
+    doneEpisodes: number;
+    /** Done, then picked up again within 5 min: probably misfiled. */
+    doneReplyWithin5m: number;
+    waitingEpisodes: number;
+    /** Waiting, then closed, archived or ended with no reply. */
+    waitingClosedWithoutReply: number;
+    doneReasons: Partial<Record<IdleReason, number>>;
+    waitingReasons: Partial<Record<IdleReason, number>>;
+  };
+  leftSitting: { total: number; byProject: Record<string, number> };
+  projects: Record<string, { needsYou: number; looks: number; leftSitting: number }>;
+}
+
+interface SessionState {
+  project: string;
+  status?: string;
+  pending?: { since: number; kind: NeedKind };
+  viewing: boolean;
+  firstBusy?: number;
+  firstDone?: number;
+  lastActivity?: number;
+  closedAt?: number;
+  doneAt?: number;
+  sawDone: boolean;
+  busyAfterDone: boolean;
+  roundTrips: number;
+  waitingOpen: boolean;
+}
+
+export function dist(values: readonly number[]): Dist {
+  if (values.length === 0) return { n: 0 };
+  return {
+    n: values.length,
+    median: percentile(values, 0.5),
+    p75: percentile(values, 0.75),
+    p90: percentile(values, 0.9),
+    max: Math.max(...values),
+  };
+}
+
+/** Percentiles of `value` weighted by how long each held. */
+export function weightedDist(points: readonly { value: number; weight: number }[]): Dist {
+  const rows = points.filter((p) => p.weight > 0).sort((a, b) => a.value - b.value);
+  const total = rows.reduce((t, p) => t + p.weight, 0);
+  if (total === 0) return { n: 0 };
+  const at = (q: number) => {
+    let acc = 0;
+    for (const p of rows) {
+      acc += p.weight;
+      if (acc >= q * total) return p.value;
+    }
+    return rows[rows.length - 1]!.value;
+  };
+  return { n: rows.length, median: at(0.5), p75: at(0.75), p90: at(0.9), max: rows[rows.length - 1]!.value };
+}
+
+/** `7d`, `12h`, `30m`, `2w` in ms; undefined for anything else. */
+export function parseSince(text: string): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)([mhdw])$/.exec(text.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const unit = { m: MIN, h: HOUR, d: 24 * HOUR, w: 7 * 24 * HOUR }[m[2] as 'm' | 'h' | 'd' | 'w'];
+  return n > 0 ? n * unit : undefined;
+}
+
+const BROWSER = new Set(['loopback', 'lan', 'relay']);
+
+export function summarizeAttention(records: readonly AttentionRecord[], window: { since: number; until: number }): AttentionSummary {
+  const recs = records.filter((r) => r.at >= window.since && r.at <= window.until).sort((a, b) => a.at - b.at);
+  const sessions = new Map<string, SessionState>();
+  const projects: AttentionSummary['projects'] = {};
+  const projectRow = (p: string) => (projects[p] ??= { needsYou: 0, looks: 0, leftSitting: 0 });
+  const stateOf = (r: AttentionRecord): SessionState | undefined => {
+    if (!r.session) return undefined;
+    let s = sessions.get(r.session);
+    if (!s) {
+      s = { project: r.project ?? 'unknown', viewing: false, sawDone: false, busyAfterDone: false, roundTrips: 0, waitingOpen: false };
+      sessions.set(r.session, s);
+    } else if (r.project && s.project === 'unknown') s.project = r.project;
+    return s;
+  };
+
+  const ttfl: { ms: number; kind: NeedKind; via: string }[] = [];
+  let seenLive = 0;
+  let resolvedWithoutLook = 0;
+  let closedWithoutLook = 0;
+  const sitting: Record<string, number> = {};
+  let sittingTotal = 0;
+  const sat = (s: SessionState, at: number) => {
+    if (s.pending && at - s.pending.since > SITTING_MS) {
+      sitting[s.project] = (sitting[s.project] ?? 0) + 1;
+      sittingTotal++;
+      projectRow(s.project).leftSitting++;
+    }
+  };
+
+  // Backlog as a step function: how many sessions are pending, from each change on.
+  const backlogSteps: { at: number; count: number }[] = [];
+  let pendingCount = 0;
+  const setPending = (s: SessionState, at: number, next: SessionState['pending']) => {
+    const before = s.pending ? 1 : 0;
+    s.pending = next;
+    const after = next ? 1 : 0;
+    if (before !== after) {
+      pendingCount += after - before;
+      backlogSteps.push({ at, count: pendingCount });
+    }
+  };
+
+  const decisions: Record<string, { ms: number[]; clients: Record<string, number> }> = {};
+  const lookTimes = new Map<string, number[]>();
+  const noticeRecs: { session: string; at: number }[] = [];
+  const byChannel: Record<string, number> = {};
+  let sent = 0;
+  let clicked = 0;
+  let looks = 0;
+  let quickLooks = 0;
+  let reads = 0;
+  let firstLooksViaNotification = 0;
+  const activeHours = new Set<number>();
+  const samples: Extract<AttentionRecord, { kind: 'load.sample' }>[] = [];
+  let tabVisible = true;
+  let closed = 0;
+  let archived = 0;
+  let doneEpisodes = 0;
+  let doneReplyWithin5m = 0;
+  let waitingEpisodes = 0;
+  let waitingClosedWithoutReply = 0;
+  const doneReasons: Partial<Record<IdleReason, number>> = {};
+  const waitingReasons: Partial<Record<IdleReason, number>> = {};
+  const recordTimes: number[] = [];
+
+  const close = (s: SessionState, at: number) => {
+    if (s.pending) {
+      sat(s, at);
+      closedWithoutLook++;
+      setPending(s, at, undefined);
+    }
+    if (s.waitingOpen) {
+      waitingClosedWithoutReply++;
+      s.waitingOpen = false;
+    }
+  };
+
+  for (const r of recs) {
+    recordTimes.push(r.at);
+    if (r.client && BROWSER.has(r.client)) activeHours.add(Math.floor(r.at / HOUR));
+    const s = stateOf(r);
+    switch (r.kind) {
+      case 'status.changed': {
+        if (!s) break;
+        const prev = s.status;
+        s.status = r.to;
+        s.lastActivity = r.at;
+        if (r.to === 'waiting' || r.to === 'done' || r.to === 'blocked') {
+          const kind: NeedKind = r.to === 'blocked' ? 'asking' : r.to;
+          if (r.to === 'done') {
+            doneEpisodes++;
+            if (r.idle) doneReasons[r.idle] = (doneReasons[r.idle] ?? 0) + 1;
+            s.firstDone ??= r.at;
+            if (s.busyAfterDone) {
+              s.roundTrips++;
+              s.busyAfterDone = false;
+            }
+            s.sawDone = true;
+            s.doneAt = r.at;
+          }
+          if (r.to === 'waiting') {
+            waitingEpisodes++;
+            if (r.idle) waitingReasons[r.idle] = (waitingReasons[r.idle] ?? 0) + 1;
+            s.waitingOpen = true;
+          }
+          if (s.viewing && tabVisible) {
+            seenLive++;
+            setPending(s, r.at, undefined);
+          } else if (!s.pending) {
+            setPending(s, r.at, { since: r.at, kind });
+            projectRow(s.project).needsYou++;
+          }
+        } else if (r.to === 'busy' || r.to === 'stuck') {
+          if (s.pending) {
+            sat(s, r.at);
+            resolvedWithoutLook++;
+            setPending(s, r.at, undefined);
+          }
+          if (prev === 'done' && s.doneAt !== undefined && r.at - s.doneAt <= QUICK_REPLY_MS) doneReplyWithin5m++;
+          s.waitingOpen = false;
+          s.firstBusy ??= r.at;
+          if (s.sawDone) s.busyAfterDone = true;
+        } else if (r.to === 'ended') {
+          close(s, r.at);
+        }
+        break;
+      }
+      case 'session.lifecycle': {
+        if (!s) break;
+        if (r.action === 'closed' || r.action === 'archived' || r.action === 'ended') {
+          close(s, r.at);
+          if (r.action !== 'ended' && s.closedAt === undefined) {
+            s.closedAt = r.at;
+            if (r.action === 'closed') closed++;
+            else archived++;
+          }
+        }
+        break;
+      }
+      case 'ask.answered': {
+        const row = (decisions[r.ask] ??= { ms: [], clients: {} });
+        if (r.latencyMs !== undefined) row.ms.push(r.latencyMs);
+        const who = r.client ?? (r.outside ? 'outside' : 'unknown');
+        row.clients[who] = (row.clients[who] ?? 0) + 1;
+        break;
+      }
+      case 'notify.sent':
+        sent++;
+        byChannel[r.channel] = (byChannel[r.channel] ?? 0) + 1;
+        if (r.session) noticeRecs.push({ session: r.session, at: r.at });
+        break;
+      case 'notify.clicked':
+        clicked++;
+        break;
+      case 'pane.opened': {
+        if (!s || !r.session) break;
+        looks++;
+        projectRow(s.project).looks++;
+        let times = lookTimes.get(r.session);
+        if (!times) lookTimes.set(r.session, (times = []));
+        times.push(r.at);
+        if (s.pending) {
+          sat(s, r.at);
+          ttfl.push({ ms: r.at - s.pending.since, kind: s.pending.kind, via: r.via });
+          if (r.via === 'notification') firstLooksViaNotification++;
+          setPending(s, r.at, undefined);
+        }
+        // One conversation is on screen at a time: opening this one leaves the rest.
+        for (const other of sessions.values()) other.viewing = false;
+        s.viewing = true;
+        break;
+      }
+      case 'pane.left':
+        if (s) s.viewing = false;
+        if (r.visibleMs < QUICK_LOOK_MS) quickLooks++;
+        else reads++;
+        break;
+      case 'compose.sent':
+        if (s) s.waitingOpen = false;
+        break;
+      case 'tab.visibility':
+        tabVisible = r.state === 'visible' || r.state === 'focus';
+        break;
+      case 'load.sample':
+        samples.push(r);
+        break;
+      default:
+        break;
+    }
+  }
+
+  // Still needing you when the window ends.
+  for (const s of sessions.values()) sat(s, window.until);
+
+  // Backlog, a minute at a time, skipping downtime.
+  const backlogValues: number[] = [];
+  {
+    let step = 0;
+    let rec = 0;
+    let count = 0;
+    let lastRecordAt: number | undefined;
+    for (let t = window.since; t <= window.until; t += MIN) {
+      while (step < backlogSteps.length && backlogSteps[step]!.at <= t) count = backlogSteps[step++]!.count;
+      while (rec < recordTimes.length && recordTimes[rec]! <= t) lastRecordAt = recordTimes[rec++]!;
+      if (lastRecordAt === undefined || t - lastRecordAt > GAP_MS) continue;
+      backlogValues.push(count);
+    }
+  }
+
+  // Load, each sample standing until the next (at most ten minutes).
+  const weighted = (pick: (s: (typeof samples)[number]) => number) =>
+    weightedDist(
+      samples.map((s, i) => ({
+        value: pick(s),
+        weight: Math.min(samples[i + 1]?.at ?? window.until, s.at + SAMPLE_SPAN_MS, window.until) - s.at,
+      })),
+    );
+  const sampledMs = samples.reduce((t, s, i) => t + Math.max(0, Math.min(samples[i + 1]?.at ?? window.until, s.at + SAMPLE_SPAN_MS, window.until) - s.at), 0);
+
+  // Notices: one per session per minute; did anyone look within 30 min?
+  let notices = 0;
+  let unlooked = 0;
+  {
+    const lastNotice = new Map<string, number>();
+    for (const n of noticeRecs) {
+      const prev = lastNotice.get(n.session);
+      lastNotice.set(n.session, n.at);
+      if (prev !== undefined && n.at - prev < NOTICE_SAME_MS) continue;
+      notices++;
+      const looked = (lookTimes.get(n.session) ?? []).some((t) => t >= n.at && t - n.at <= NOTICE_LOOK_MS);
+      if (!looked) unlooked++;
+    }
+  }
+
+  const byStatus: Record<NeedKind, Dist> = {
+    waiting: dist(ttfl.filter((x) => x.kind === 'waiting').map((x) => x.ms)),
+    done: dist(ttfl.filter((x) => x.kind === 'done').map((x) => x.ms)),
+    asking: dist(ttfl.filter((x) => x.kind === 'asking').map((x) => x.ms)),
+  };
+  const byVia: Record<string, Dist> = {};
+  for (const via of [...new Set(ttfl.map((x) => x.via))].sort()) byVia[via] = dist(ttfl.filter((x) => x.via === via).map((x) => x.ms));
+
+  const all = [...sessions.values()];
+  const closedSessions = all.filter((s) => s.closedAt !== undefined);
+  const hours = activeHours.size;
+
+  return {
+    window: { since: window.since, until: window.until, records: recs.length, sessions: sessions.size, projects: new Set(all.map((s) => s.project)).size },
+    timeToFirstLook: { overall: dist(ttfl.map((x) => x.ms)), byStatus, byVia, seenLive, resolvedWithoutLook, closedWithoutLook },
+    backlog: {
+      peak: backlogValues.length > 0 ? Math.max(...backlogValues) : 0,
+      median: percentile(backlogValues, 0.5) ?? 0,
+      minutesAtLeast3: backlogValues.filter((v) => v >= 3).length,
+      minutesSampled: backlogValues.length,
+    },
+    decisions: Object.fromEntries(Object.entries(decisions).map(([k, v]) => [k, { ...dist(v.ms), clients: v.clients }])),
+    lifecycle: {
+      sessions: all.filter((s) => s.firstBusy !== undefined || s.firstDone !== undefined).length,
+      closed,
+      archived,
+      firstBusyToFirstDone: dist(all.flatMap((s) => (s.firstBusy !== undefined && s.firstDone !== undefined && s.firstDone >= s.firstBusy ? [s.firstDone - s.firstBusy] : []))),
+      firstDoneToClosed: dist(closedSessions.flatMap((s) => (s.firstDone !== undefined && s.closedAt! >= s.firstDone ? [s.closedAt! - s.firstDone] : []))),
+      firstBusyToLastActivity: dist(all.flatMap((s) => (s.firstBusy !== undefined && s.lastActivity !== undefined ? [s.lastActivity - s.firstBusy] : []))),
+      roundTrips: dist(closedSessions.map((s) => s.roundTrips)),
+    },
+    load: { live: weighted((s) => s.live), busy: weighted((s) => s.busy), needsYou: weighted((s) => s.attention), minutesSampled: Math.round(sampledMs / MIN) },
+    switching: {
+      looks,
+      activeHours: hours,
+      ...(hours > 0 ? { looksPerActiveHour: Math.round((looks / hours) * 10) / 10 } : {}),
+      quickLooks,
+      reads,
+    },
+    notifications: {
+      sent,
+      byChannel,
+      clicked,
+      firstLooks: ttfl.length,
+      firstLooksViaNotification,
+      ...(ttfl.length > 0 ? { shareViaNotification: Math.round((firstLooksViaNotification / ttfl.length) * 1000) / 1000 } : {}),
+      notices,
+      unlookedWithin30m: unlooked,
+    },
+    heuristic: { doneEpisodes, doneReplyWithin5m, waitingEpisodes, waitingClosedWithoutReply, doneReasons, waitingReasons },
+    leftSitting: { total: sittingTotal, byProject: sitting },
+    projects,
+  };
+}
+
+/** `42 s`, `7 min`, `2 h 5 min`. */
+export function formatDuration(ms: number | undefined): string {
+  if (ms === undefined) return '–';
+  if (ms < MIN) return `${Math.round(ms / 1000)} s`;
+  if (ms < HOUR) return `${Math.round(ms / MIN)} min`;
+  const h = Math.floor(ms / HOUR);
+  const m = Math.round((ms - h * HOUR) / MIN);
+  return m > 0 ? `${h} h ${m} min` : `${h} h`;
+}
+
+const timeDist = (d: Dist) => (d.n === 0 ? 'no data' : `median ${formatDuration(d.median)}, p75 ${formatDuration(d.p75)}, p90 ${formatDuration(d.p90)} (n=${d.n})`);
+const countDist = (d: Dist) => (d.n === 0 ? 'no data' : `median ${d.median}, p75 ${d.p75}, p90 ${d.p90}, max ${d.max}`);
+const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '–');
+const counts = (m: Record<string, number>) =>
+  Object.entries(m)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `${k} ${v}`)
+    .join(', ') || 'none';
+
+/** The summary as `aw metrics attention` prints it. */
+export function formatAttentionSummary(s: AttentionSummary): string {
+  const days = Math.round(((s.window.until - s.window.since) / (24 * HOUR)) * 10) / 10;
+  const out: string[] = [];
+  out.push(`Attention, last ${days} days: ${s.window.records} records, ${s.window.sessions} sessions in ${s.window.projects} projects`);
+  if (s.window.records === 0) {
+    out.push('', 'Nothing recorded yet. Use the workbench as usual (telemetry.attention must be on), then run this again.');
+    return out.join('\n');
+  }
+  const t = s.timeToFirstLook;
+  out.push('', 'Time to first look (needs you → conversation opened)');
+  out.push(`  all       ${timeDist(t.overall)}`);
+  for (const k of ['waiting', 'done', 'asking'] as const) out.push(`  ${k.padEnd(9)} ${timeDist(t.byStatus[k])}`);
+  for (const [via, d] of Object.entries(t.byVia)) out.push(`  via ${via.padEnd(12)} ${timeDist(d)}`);
+  out.push(`  seen live ${t.seenLive}; back to work with no look ${t.resolvedWithoutLook}; closed with no look ${t.closedWithoutLook}`);
+
+  out.push('', 'Unread backlog (needs you, not looked at since)');
+  out.push(`  peak ${s.backlog.peak}, median ${s.backlog.median}, ${s.backlog.minutesAtLeast3} min at 3 or more (of ${s.backlog.minutesSampled} min sampled)`);
+
+  out.push('', 'Decision latency');
+  const kinds = Object.keys(s.decisions);
+  if (kinds.length === 0) out.push('  no asks answered');
+  for (const k of kinds) out.push(`  ${k.padEnd(10)} ${timeDist(s.decisions[k]!)}; answered by ${counts(s.decisions[k]!.clients)}`);
+
+  const l = s.lifecycle;
+  out.push('', `Ticket lifecycle (${l.sessions} sessions; ${l.closed} closed, ${l.archived} archived)`);
+  out.push(`  first busy → first done      ${timeDist(l.firstBusyToFirstDone)}`);
+  out.push(`  first done → closed/archived ${timeDist(l.firstDoneToClosed)}`);
+  out.push(`  first busy → last activity   ${timeDist(l.firstBusyToLastActivity)}`);
+  out.push(`  done → reply → done round trips before close: ${countDist(l.roundTrips)}`);
+
+  out.push('', `Parallel load (time-weighted over ${s.load.minutesSampled} min)`);
+  out.push(`  live      ${countDist(s.load.live)}`);
+  out.push(`  busy      ${countDist(s.load.busy)}`);
+  out.push(`  needs you ${countDist(s.load.needsYou)}`);
+
+  const w = s.switching;
+  out.push('', 'Switching');
+  out.push(`  ${w.looks} conversations opened over ${w.activeHours} active hours${w.looksPerActiveHour !== undefined ? ` (${w.looksPerActiveHour} an hour)` : ''}`);
+  out.push(`  quick looks (< 10 s) ${w.quickLooks}, reads ${w.reads} (${pct(w.quickLooks, w.quickLooks + w.reads)} quick)`);
+
+  const n = s.notifications;
+  out.push('', 'Notifications');
+  out.push(`  sent ${n.sent} (${counts(n.byChannel)}), tapped ${n.clicked}`);
+  out.push(`  first looks via a notification: ${n.firstLooksViaNotification} of ${n.firstLooks} (${pct(n.firstLooksViaNotification, n.firstLooks)})`);
+  out.push(`  notices with no look within 30 min: ${n.unlookedWithin30m} of ${n.notices}`);
+
+  const h = s.heuristic;
+  out.push('', 'Waiting/Done heuristic check');
+  out.push(`  done, then picked up again within 5 min (probably misfiled): ${h.doneReplyWithin5m} of ${h.doneEpisodes}`);
+  out.push(`  waiting, then closed with no reply: ${h.waitingClosedWithoutReply} of ${h.waitingEpisodes}`);
+  out.push(`  why waiting: ${counts(h.waitingReasons as Record<string, number>)}`);
+
+  out.push('', `Sessions left sitting (needs you > 60 min, no look): ${s.leftSitting.total}`);
+  if (s.leftSitting.total > 0) out.push(`  ${counts(s.leftSitting.byProject)}`);
+  return out.join('\n');
+}

@@ -45,6 +45,7 @@ import { renderBrowserWorkbenchHtml } from '../ui/html';
 import { isMutatingPaneMessage } from '../ui/paneMutations';
 import { RELAY_PING_MS } from '../shared/relay';
 import { InteractionTracer } from '../core/web/interactionTrace';
+import { clientOf } from '../core/telemetry/attentionRecorder';
 
 export interface BrowserClientsOptions {
   app: AgentWranglerApp;
@@ -105,6 +106,11 @@ export function createBrowserClients(opts: BrowserClientsOptions): BrowserClient
       const run = action === 'restartCodex' ? app.restartCodexServer() : app.uninstallHooks();
       run.catch((e) => log(`web: ${action} failed: ${e instanceof Error ? e.message : String(e)}`));
     },
+    // Attention reports (#201): admitted like any inbound message, then one line in the local log.
+    attention: (report, context) => {
+      if (!app.access.admit(context, 'attention.report')) return;
+      app.attention.report(report, clientOf(context));
+    },
     createPanes: (transport, context) => createWorkbenchHosts(app, host, ui, transport, context, opts.preferences),
   });
 }
@@ -154,7 +160,7 @@ export interface WebWorkbench extends Disposable {
   /** Remote control over the relay (#173), as Preferences shows it. */
   relayStatus(): { ok: boolean; lines: string[] };
   /** A "needs you" notice to paired remote devices by Web Push (#177). */
-  relayPush(notice: HostNotice): void;
+  relayPush(notice: HostNotice): boolean;
 }
 
 interface Running {
@@ -335,7 +341,7 @@ export function startWebWorkbench(opts: WebWorkbenchOptions): WebWorkbench {
     devices,
     pairingOffer: () => web?.server.pairingOffer(),
     relayStatus: () => relay?.status() ?? { ok: true, lines: ['Off.'] },
-    relayPush: (notice) => relay?.push(notice),
+    relayPush: (notice) => relay?.push(notice) === true,
     dispose: () => {
       if (disposed) return;
       disposed = true;

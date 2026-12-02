@@ -48,6 +48,7 @@ import { attentionTotal } from '../../shared/tabAttention';
 import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
 import { onLongPress, trackTouch } from '../common/phone';
+import { noteOpenCause } from '../common/attentionCause';
 import {
   askLine,
   capitalize,
@@ -2094,6 +2095,8 @@ app.addEventListener('keydown', (e) => {
   const target = e.target as HTMLElement;
   if (!(target instanceof HTMLTableRowElement) || !target.matches('tr.row, tr.sec, tr.subrow-item.openable')) return;
   e.preventDefault();
+  // #201's records tell a keyboard open from a pointer one.
+  noteOpenCause('keyboard');
   target.click();
 });
 

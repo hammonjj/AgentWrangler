@@ -271,6 +271,15 @@ export const SETTINGS: SettingSpec[] = [
     description:
       'Keep a local record of each turn in the conversations Agent Wrangler runs: models used, tokens, estimated cost, effort, durations, tool counts and time spent waiting on you. Metadata only, never what was said. It stays on this machine, in the app\'s data folder under orchestration/telemetry, and nothing is sent anywhere. Delete the folder to remove it. Off records nothing.',
   },
+  {
+    key: 'telemetry.attention',
+    label: 'Record how sessions get noticed',
+    group: 'Telemetry',
+    type: 'boolean',
+    default: true,
+    description:
+      'Keep a local record of how sessions that need you get noticed and handled: status changes, how long asks wait and which client answers, notices sent, which conversation you open and for how long, and how many agents are busy or waiting. Ids, times and counts only, never what was said, titles or paths. It stays on this machine, in the app\'s data folder under attention, is kept for 90 days, and nothing is sent anywhere. aw metrics attention summarises it. Off records nothing.',
+  },
 
   // ---- Plan usage ----
   {

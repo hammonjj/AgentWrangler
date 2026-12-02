@@ -1,0 +1,104 @@
+# Attention metrics (#201)
+
+Before the Sessions view is redesigned (a triage inbox, a handoff card for finished work, a
+"next item" flow), measure how the workbench is used today: how long a session that needs you
+waits before you look, how many pile up, how fast asks are answered and from where, and whether
+notifications get looked at. This is **instrumentation and a report only**. No table section,
+status, notification or other UX changes.
+
+## Shape
+
+One more local log beside the per-turn telemetry, written the same way (`TelemetryLog`'s
+pattern: append-only monthly JSONL, idempotent by `id`), and one report command.
+
+| Piece | Where | What |
+|---|---|---|
+| Record types and the browser report parser | `src/shared/attention.ts` | Pure: no Node, no DOM. `parseAttentionReport` is strict, in the style of `parseTraceReport` |
+| The log | `src/core/telemetry/attentionLog.ts` | `<data>/attention/YYYY-MM.jsonl`; writes nothing while `telemetry.attention` is off; prunes files older than 90 days at daemon start |
+| The daemon's recorder | `src/core/telemetry/attentionRecorder.ts` | Turns session snapshots into status, ask and lifecycle records; takes ask answers, notices and browser reports; writes load samples |
+| The report | `src/core/telemetry/attentionReport.ts` | Pure aggregation over a record stream, plus the text form |
+| The browser half | `src/webview/common/attentionTrace.ts` | Like `ClickTrace`: clock and DOM injected, reports go to the daemon on the shell channel |
+| `aw metrics attention` | `src/cli` | Reads the files directly, so it works with the daemon stopped and no browser open |
+
+## Record
+
+Every record: `{ v: 1, id, at, kind, session?, project?, provider?, client? }`, plus the
+fields of its kind below. `session` is the session key (`claude:<id>`), `project` the repo name
+the Project column shows (`projectName`), never a path. `client` is
+`loopback | lan | relay | discord | cli | daemon`: for a browser, the listener its device signed
+in on.
+
+Kinds are namespaced and stable. A reader ignores kinds it does not know, so later events
+(`session.reviewed`, `session.snoozed`, `inbox.next`) slot in without a schema change.
+
+### Daemon side (authoritative)
+
+| Kind | Fields | Emitted from |
+|---|---|---|
+| `status.changed` | `from`, `to`, `source: hooks \| inference`, and for `waiting`/`done`: `idle: question \| phrase \| request \| empty \| failed \| unknown` | The recorder, diffing the decorated session list (`remoteSessions` in `createApp`: archive, pause and runner state applied) on every change |
+| `ask.opened` | `ask: permission \| question \| plan`, `askId` | Same diff: a session entering `blocked`, or its pending request id changing |
+| `ask.answered` | `ask`, `askId`, `answer: allow \| always \| deny \| answered \| approved \| changes`, `latencyMs`; or `outside: true` with no client when it was settled where we cannot see (Claude Code's own dialog) | `src/app/approvals.ts` reports every applied answer, from every client, with the client read from the request scope. An ask that closes with no answer through there is written by the diff as `outside` |
+| `session.lifecycle` | `action: started \| ended \| closed \| archived \| unarchived \| paused \| resumed \| taken-over \| released \| assigned \| unassigned`; `where: aw \| terminal \| editor \| other` on `started`; `how: x \| menu` on `closed` | `started`, `ended`, `archived`, `unarchived`, `paused`, `resumed`, `taken-over`, `released`: the diff (new session; status `ended` or gone; the `archived`, `paused` and `runnerOwned` decorations). `closed`: `SessionActions.closeSession` when it really closed. `assigned`/`unassigned`: the durable agents' `assign` |
+| `notify.sent` | `notify: waiting \| done \| ask`, `channel: tab \| mac \| discord \| push` | `daemon/clients.ts` for tabs, the host's own banner and Web Push (only `attention:` notices, and only when one was actually delivered); `createApp`'s done notice for Discord |
+| `load.sample` | `live`, `busy`, `permission`, `question`, `plan`, `waiting`, `done`, `stuck`, `paused`, `attention` (`attentionTotal`) | The recorder, every 60 s while any session is live; skipped when nothing changed since the last one, but written at least every 10 min |
+
+"Added to a section" from the brief has no source today: sections follow status, and there is
+no user action that files a session into one. The kind is reserved for when there is.
+Discord's ask cards are not logged as notices: they mirror an open ask (`ask.opened` covers
+it) rather than announce a change.
+
+### Browser side (reported, then validated and stamped)
+
+The webshim watches the envelopes it already carries (a row click going out, a conversation's
+`init` coming in, a composer `send`, a tapped notification) and the Page Visibility API, and
+sends `{ type: 'attention', ... }` on the shell channel. The daemon parses it with
+`parseAttentionReport` (unknown kinds, fields of the wrong type, ids of the wrong shape and
+anything oversized are dropped), admits it through `authorize()` as `attention.report`, stamps
+`at` (daemon clock) and `client`, and appends it. A report can only add a line to this log.
+
+| Kind | Fields |
+|---|---|
+| `pane.opened` | `via: row \| notification \| keyboard \| deeplink \| auto-ask \| new-tab \| back \| other` |
+| `pane.left` | `visibleMs` (counted only while the tab is visible and focused), `scrolledToEnd`, `replied` |
+| `compose.sent` | `queued` (the session was busy, so the message waits), `hadAttachment`. No text |
+| `tab.visibility` | `state: visible \| hidden \| focus \| blur`, `route: sessions \| agents \| jobs \| missions \| analytics \| preferences \| conversation`; repeats dropped, at most one a second |
+| `notify.clicked` | `nid`: the `notify.sent` record it answers, when the daemon still has it |
+
+`via` is known from what caused the conversation to change: the table's row click or a
+keyboard Enter on a row (a DOM event from the table to the shim), the shell's route
+(`deeplink` on load, `back` on history back), a tapped notification, *Open in tab*. A
+conversation that arrives with no cause is `auto-ask` when the session is asking, else
+`other`. A re-`init` of the conversation already shown (a reconnect) is not a new look.
+
+## Privacy
+
+Metadata only: ids, enums, timestamps and durations. **Never** prompts, replies, titles,
+nicknames, paths, tool inputs or hook payloads. The project is the repo name the table already
+shows. The idle classification records *which rule* matched, not the text.
+
+Local only: nothing is sent anywhere, no relay, no Discord. `telemetry.attention` (on by
+default) stops every write when off. The `--json` report has no session keys: aggregates and
+per-project counts only, so it is safe to paste into a conversation.
+
+## Retention
+
+At daemon start, month files older than 90 days are deleted (a month's file goes once its
+last day is 90 days past). Deleting the `attention` folder removes everything.
+
+## Report: `aw metrics attention [--since 7d] [--json]`
+
+"Needs you" means a session went to `waiting`, `done` or `blocked`. A *look* is the next
+`pane.opened` for that session. A session already on screen in a visible tab when it changed
+counts as seen live, not as a look.
+
+| Section | How |
+|---|---|
+| Time to first look | Median, p75, p90 from becoming needs-you to the next look; by status and by `via` |
+| Unread backlog | Needs-you sessions with no look since, sampled each minute (gaps over 15 min without records are skipped as downtime): peak, median, minutes at ≥3 |
+| Decision latency | Per ask kind from `ask.answered.latencyMs`, and which client answered |
+| Ticket lifecycle | First busy → first done → last status change → closed or archived; done → busy → done round trips before close |
+| Parallel load | Time-weighted distribution of `live`, `busy` and needs-you from `load.sample` |
+| Switching | Looks per active hour (hours with any browser record); quick looks (< 10 s visible) vs reads |
+| Notification effectiveness | Share of first looks via a notification; notices with no look at their session within 30 min |
+| Waiting/Done heuristic check | Done sessions picked up again (busy) within 5 min: probably misfiled; Waiting sessions closed, archived or ended with no reply |
+| Sessions left sitting | Needs-you for over 60 min with no look, by project |

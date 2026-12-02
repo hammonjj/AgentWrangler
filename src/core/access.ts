@@ -156,6 +156,11 @@ export const ACTIONS = {
   'session.open': 'ui',
   'host.open': 'ui',
   'dictation.use': 'ui',
+  /**
+   * A browser's attention report (#201): one metadata line appended to the local attention
+   * log, nothing else. `ui` so a line per conversation switch is not audited; refusals are.
+   */
+  'attention.report': 'ui',
   'session.start': 'mutate',
   'session.send': 'mutate',
   'session.interrupt': 'mutate',

@@ -61,6 +61,8 @@ export interface DurableAgentDeps {
   /** Child conversations (#198): listed under their agent, never assignable to one. */
   children?: Pick<ChildConversations, 'list' | 'isChild' | 'resumeInstructions' | 'rowInfo'>;
   log: (line: string) => void;
+  /** A session was assigned to an agent or taken off one, by hand (#201's attention records). */
+  assigned?(sessionKey: string, assigned: boolean): void;
 }
 
 export interface DurableAgents {
@@ -245,6 +247,7 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       if (agentId === undefined) {
         agents.unassign({ provider: ref.provider, sessionId });
         deps.log(`unassigned a ${ref.provider} session from its durable agent`);
+        deps.assigned?.(sessionKey, false);
         return {};
       }
       const agent = agents.get(agentId);
@@ -257,6 +260,7 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       }
       agents.assign(agentId, { provider: s.provider, sessionId });
       deps.log(`assigned a ${s.provider} session to durable agent ${agentId}`);
+      deps.assigned?.(sessionKey, true);
       return {};
     },
     onDidChange: (listener) => agents.onDidChange(listener),

@@ -22,7 +22,9 @@ import {
   type LiveBackgroundWork,
 } from './backgroundTasks';
 import { claudeRateLimitFromTranscript } from './rateLimit';
-import { blockClearedByClaude, deriveStatus, holdForBackground, turnOver, turnStartFor } from './status';
+import { blockClearedByClaude, deriveStatus, holdForBackground, turnStartFor } from './status';
+import { finishedTurn } from '../core/needsReply';
+import type { IdleReason } from '../shared/attention';
 import { TranscriptIndex, type IndexedTranscript } from './transcriptIndex';
 import type { TranscriptSummary } from './transcriptTail';
 
@@ -253,7 +255,12 @@ export class ClaudeProvider implements AgentProvider {
       // depends on what the reply said, which the hook carries on Stop. A
       // resumed session has no Stop of ours yet, so the transcript's last
       // reply stands in.
-      if (hook && status === 'waiting') status = this.idleStatus(hook, s);
+      let idleReason: IdleReason | undefined;
+      if (hook && status === 'waiting') {
+        const turn = this.idleTurn(hook, s);
+        status = turn.status;
+        idleReason = turn.reason;
+      }
 
       // Turn over, but work it launched is still running: not Done yet.
       const background = backgroundTasksFor(hook, s, r.startedAt);
@@ -261,7 +268,11 @@ export class ClaudeProvider implements AgentProvider {
       const heldFor = held !== status ? countTasks(background) : undefined;
       status = held;
 
-      sessions.push({ ...this.buildSession(r, idx, status, now, hook), backgroundTasks: heldFor });
+      sessions.push({
+        ...this.buildSession(r, idx, status, now, hook),
+        backgroundTasks: heldFor,
+        ...(status === 'waiting' || status === 'done' ? { idleReason: idleReason ?? 'unknown' } : {}),
+      });
     }
 
     const endedCutoff = now - cfg.endedWindowHours * 3_600_000;
@@ -337,12 +348,12 @@ export class ClaudeProvider implements AgentProvider {
    * transcript — but only a transcript whose last line is a finished reply,
    * since a resumed mid-turn session has no reply to judge.
    */
-  private idleStatus(hook: HookSessionState, s: TranscriptSummary | undefined): AgentSession['status'] {
-    if (hook.turnFailed) return 'waiting';
-    if (hook.lastReply !== undefined) return turnOver(hook.lastReply);
+  private idleTurn(hook: HookSessionState, s: TranscriptSummary | undefined): { status: 'waiting' | 'done'; reason: IdleReason } {
+    if (hook.turnFailed) return { status: 'waiting', reason: 'failed' };
+    if (hook.lastReply !== undefined) return finishedTurn(hook.lastReply);
     const lm = s?.lastMeaningful;
     const finished = lm?.kind === 'assistant' && lm.stopReason != null && lm.stopReason !== 'tool_use';
-    return turnOver(finished ? s?.lastAssistantText : undefined);
+    return finishedTurn(finished ? s?.lastAssistantText : undefined);
   }
 
   /**

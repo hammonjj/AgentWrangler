@@ -17,6 +17,7 @@ import type { AgentWranglerApp } from '../app/createApp';
 import { startWebWorkbench, type WebWorkbench } from '../app/webWorkbench';
 import { workbenchUi } from '../app/workbenchHosts';
 import { ClientRegistry } from '../core/clients';
+import { noticeKindOfTag } from '../shared/attention';
 import type { ControlWebLinkResult } from '../core/control/protocol';
 import type { Disposable } from '../core/events';
 import { createDefaultClientBroker } from '../node/clientBroker';
@@ -59,8 +60,14 @@ export function startDaemonClients(opts: DaemonClientsOptions): DaemonClients {
     dialogs: registry.dialogs,
     shell: registry.shell,
     notify: (notice) => {
-      toTabs(notice);
-      if (notice.tag !== undefined) web?.relayPush(notice);
+      const channel = toTabs(notice);
+      const pushed = notice.tag !== undefined ? web?.relayPush(notice) === true : false;
+      // Attention records (#201): "needs you" notices only, and only where one was delivered.
+      const about = noticeKindOfTag(notice.tag);
+      if (about) {
+        if (channel) app.attention.notifySent(about.session, about.notify, channel, notice.tag);
+        if (pushed) app.attention.notifySent(about.session, about.notify, 'push', notice.tag);
+      }
     },
   });
   app.attachSurface(registry.surface);

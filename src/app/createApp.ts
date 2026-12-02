@@ -102,6 +102,8 @@ import {
   type DelegationOutcome,
 } from '../orchestration/view/proposalView';
 import { TelemetryLog } from '../core/telemetry/telemetryLog';
+import { ATTENTION_DIR, ATTENTION_RETENTION_DAYS, ATTENTION_SETTING_KEY, AttentionLog } from '../core/telemetry/attentionLog';
+import { AttentionRecorder, clientOf } from '../core/telemetry/attentionRecorder';
 import { TELEMETRY_ENABLED_KEY, TELEMETRY_PRICES_KEY, TurnTelemetry } from '../core/telemetry/turnTelemetry';
 import type { PriceTable } from '../core/telemetry/turnUsage';
 import { SessionUsageIndex } from '../core/telemetry/sessionUsageIndex';
@@ -141,7 +143,7 @@ import { createInProcessRemoteControl, type InProcessRemoteControl } from '../re
 import { DISCORD_BOT_TOKEN_KEY, accessAuditFile } from '../remote/paths';
 import { FileAuditLog } from '../remote/audit';
 import { createAccessGate, ownerContext, type AccessGate } from '../core/access';
-import { outsideRequest } from '../core/requestScope';
+import { currentRequest, outsideRequest } from '../core/requestScope';
 import { createApprovalActions } from './approvals';
 import { doneNoticeFor, type RemoteNotice } from '../shared/remote';
 import type { PermissionModeName } from '../shared/conversation';
@@ -271,6 +273,8 @@ export interface AgentWranglerApp {
   actions: SessionActions;
   /** The access gate: `authorize` plus the audit. See `core/access.ts`. */
   access: AccessGate;
+  /** Attention records (#201): the notifier and browser reports write through it. */
+  attention: AttentionRecorder;
   getConfig: ConfigGetter;
 
   /**
@@ -743,6 +747,18 @@ export function createApp(host: HostServices): AgentWranglerApp {
   // on by default and switched off by `telemetry.enabled`. Attempt records (#33) go in the same log.
   const telemetryDir = path.join(host.dataDir, 'orchestration', 'telemetry');
   const telemetryLog = new TelemetryLog(telemetryDir);
+  // Attention records (#201): how sessions that need you get noticed and handled. Local JSONL,
+  // metadata only, on by default and switched off by `telemetry.attention`; 90 days kept.
+  const attentionLog = new AttentionLog(path.join(host.dataDir, ATTENTION_DIR), {
+    enabled: () => host.settings.get<boolean>(ATTENTION_SETTING_KEY, true) !== false,
+    log,
+  });
+  {
+    const removed = attentionLog.prune(Date.now());
+    if (removed.length > 0) log(`attention: removed ${removed.length} month file(s) past ${ATTENTION_RETENTION_DAYS} days`);
+  }
+  const attention = new AttentionRecorder({ log: attentionLog }).start();
+  host.subscribe(attention);
   // Local observability (§19.4, #51): attempt and local-call records, folded per local model.
   const localMetrics = new LocalMetricsIndex();
   host.subscribe(localMetrics);
@@ -2038,6 +2054,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     globalDir: globalConversationDir,
     children,
     log,
+    assigned: (key, assigned) => attention.lifecycle(key, assigned ? 'assigned' : 'unassigned', { client: clientOf(currentRequest()) }),
   });
   host.subscribe({ dispose: () => durableAgents.dispose() });
 
@@ -2885,7 +2902,12 @@ export function createApp(host: HostServices): AgentWranglerApp {
     closeSession(key, opts) {
       const s = store.get(key);
       if (!s) return Promise.resolve(false);
-      return confirmAndCloseSession(s, opts ?? {});
+      const client = clientOf(currentRequest());
+      return confirmAndCloseSession(s, opts ?? {}).then((closed) => {
+        // The row's × passes `confirmOnlyIfWorking`; the menu, the tray and `aw stop` do not.
+        if (closed) attention.lifecycle(key, 'closed', { how: opts?.confirmOnlyIfWorking ? 'x' : 'menu', client });
+        return closed;
+      });
     },
     pauseSession(key, wanted) {
       const s = store.get(key);
@@ -2942,6 +2964,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
       decideByHook: (id, behavior, expected) => provider.decidePermission(id, behavior, expected),
       flash: (message, timeoutMs) => dialogs.flash(message, timeoutMs),
       log,
+      answered: (key, ask, answer) => attention.askAnswered(key, ask, answer, clientOf(currentRequest())),
     }),
   };
 
@@ -2992,6 +3015,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
     [archive, pause, runnerOwnership],
   );
   host.subscribe(remoteSessions);
+  // Attention records (#201) diff the decorated list: archive, pause and runner state included.
+  host.subscribe(remoteSessions.onDidUpdate(() => attention.observe(remoteSessions.sessions)));
   /**
    * Remote control (`host.remoteInProcess`: the core daemon, #138). The core
    * does not come and go, so Discord runs right here:
@@ -3147,6 +3172,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
         }
         lastDoneNoticeAt.set(s.key, now);
         announceRemote?.(notice);
+        attention.notifySent(s.key, 'done', 'discord');
       }
     }),
   );
@@ -3487,6 +3513,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     files,
     actions,
     access,
+    attention,
     getConfig,
 
     attachSurface(next) {

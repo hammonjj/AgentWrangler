@@ -415,6 +415,37 @@ nothing, not zeroes.
 
   Codex's per-thread usage estimate (`account/usage/read`) is not used yet: it is unverified.
 
+### Attention records
+
+A second local log records how sessions that need you get noticed and handled, so the Sessions
+view can be redesigned from numbers rather than guesses (#201, `docs/plans/attention-metrics.md`).
+
+- **What's recorded.** The core daemon records status changes (with which rule filed an idle
+  turn as Waiting or Done), asks opened and answered (latency, and which client answered:
+  this Mac's browser, a LAN or remote device, Discord or `aw`), session lifecycle actions
+  (started, ended, closed, archived, paused, taken over, assigned), "needs you" notices sent
+  and on which channel, and a load sample every minute while anything is live (how many are
+  busy, waiting or asking). The browser reports which conversation it showed and why (row,
+  keyboard, notification, link, back), how long it was on screen in a visible, focused tab,
+  whether you scrolled to the end or replied, that a message was sent (queued or not, with or
+  without an attachment), the tab being shown or hidden, and a notification being tapped. The
+  daemon checks every browser report against a strict parser before writing it.
+- **What isn't.** Ids, enums, times and counts only. No prompts, replies, message text,
+  session titles or nicknames, file paths, tool inputs or hook payloads. A session is its key;
+  a project is the repo name the Project column shows.
+- **Where.** `attention/YYYY-MM.jsonl` under the app's support folder. Nothing leaves the
+  machine: not to the relay, not to Discord. Files older than 90 days are deleted when the
+  daemon starts; delete the folder to remove everything.
+- **Turning it off.** *Record how sessions get noticed* (`telemetry.attention`, on by default)
+  in Preferences › Telemetry. Off writes nothing.
+- **Reading it.** `aw metrics attention [--since 7d] [--json]` works with no browser open
+  (and with the daemon stopped). It prints time to first look (median, p75, p90, by status and
+  by how the conversation was opened), the unread backlog over time, decision latency per ask
+  kind and who answers, ticket lifecycle and round trips, parallel load, switching (quick looks
+  under 10 s against reads), notification effectiveness, a check on the Waiting/Done heuristic,
+  and sessions left sitting over an hour, by project. `--json` has no session keys, only
+  aggregates and per-project counts, so it is safe to paste into a conversation.
+
 ## Scheduled jobs (#164)
 
 A job starts a conversation at a set time without a click: weekdays and a time of day on the

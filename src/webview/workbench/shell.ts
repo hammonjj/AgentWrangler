@@ -51,6 +51,8 @@ import { trackViewport } from '../common/phone';
 import { mountConnectPage } from './connectPage';
 import { createModalHost } from './modalHost';
 import { showToast } from './toastHost';
+import { noteOpenCause } from '../common/attentionCause';
+import type { PaneVia } from '../../shared/attention';
 
 const SURFACES: ShellSurface[] = ['split', 'table', 'conversation', 'page', 'analytics'];
 
@@ -244,6 +246,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   let hasMissions = true;
   let settled = false;
   let attention = 0;
+  /** Why a conversation the router shows is being shown (#201): the load's URL, history back, or anything else. */
+  let openVia: PaneVia = 'other';
   const wide = window.matchMedia(`(min-width: ${SPLIT_MIN_VIEWPORT_PX}px)`);
   const layout = () => layoutFor(wide.matches ? SPLIT_MIN_VIEWPORT_PX : 0);
 
@@ -269,6 +273,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       }
       case 'showConversation':
         // Exactly what clicking its row does: the host points this tab's conversation there.
+        noteOpenCause(openVia);
         dashboard.post({ type: 'rowClick', key: effect.key });
         return;
       case 'tableView':
@@ -363,6 +368,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   window.addEventListener('hashchange', () => {
     // A link or a typed hash makes an entry with no mark: it is one deeper.
     const marked = depthOf(history.state);
+    // For #201's records: an entry we made, shallower than where we were, is the user going back.
+    openVia = marked !== undefined && marked < depth ? 'back' : 'deeplink';
     if (marked === undefined) {
       depth++;
       history.replaceState({ awDepth: depth } satisfies HistoryMark, '');
@@ -370,11 +377,15 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       depth = marked;
     }
     feed({ type: 'hash', route: parseRoute(location.hash) });
+    openVia = 'other';
   });
   wide.addEventListener('change', () => paint());
 
   if (depthOf(history.state) === undefined) history.replaceState({ awDepth: depth } satisfies HistoryMark, '');
-  feed({ type: 'start', route: parseRoute(location.hash), savedKey: conversationState.getState()?.key });
+  const startRoute = parseRoute(location.hash);
+  openVia = startRoute.kind === 'conversation' ? 'deeplink' : 'other';
+  feed({ type: 'start', route: startRoute, savedKey: conversationState.getState()?.key });
+  openVia = 'other';
 
   // After the start, so what the panes already announced (replayed on
   // subscribing) is read against the URL's route, not the default one.

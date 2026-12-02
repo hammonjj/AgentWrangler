@@ -1,6 +1,7 @@
 /**
  * `aw`'s command line, parsed. Pure.
  */
+import { parseSince } from '../core/telemetry/attentionReport';
 
 export type Command =
   | { kind: 'help' }
@@ -60,6 +61,11 @@ export type Command =
    * and probes its socket. None of them need the control socket to answer.
    */
   | { kind: 'daemon'; action: 'start' | 'stop' | 'status'; all: boolean; json: boolean }
+  /**
+   * `aw metrics attention` (#201): the attention records summarised, read straight from the
+   * data folder, so it works with the daemon stopped. `sinceMs`: how far back.
+   */
+  | { kind: 'metrics'; what: 'attention'; sinceMs: number; json: boolean }
   /**
    * Child conversations (#198), from inside a durable agent's conversation
    * only, on its own children only (scoped by the core, not here). `prompt` /
@@ -133,6 +139,10 @@ Usage:
   aw daemon stop [--all]    stop it; conversations in session hosts keep running
                             (--all: end them too)
   aw daemon status          whether it is running: pid, build, uptime
+  aw metrics attention [--since 7d] [--json]
+                            how sessions that need you got noticed and handled: time to first
+                            look, unread backlog, decision latency, load, notifications. Read
+                            from the local attention records; --json has no session ids
 
 <id> is a session id, a unique prefix of one (4+ characters), or a key like claude:<id>.
 --json prints the raw result for status, sessions, session, projects, delegate, task, tasks, missions, mission, rename and web devices.
@@ -149,6 +159,8 @@ export function parseArgs(argv: readonly string[]): Command | { error: string } 
   if (argv[0] === 'mission') return parseMission(argv.slice(1));
   // Free text after the id or among options.
   if (argv[0] === 'child') return parseChild(argv.slice(1));
+  // `--since` takes a value.
+  if (argv[0] === 'metrics') return parseMetrics(argv.slice(1));
   const flags = new Set(argv.filter((a) => a.startsWith('--')));
   const words = argv.filter((a) => !a.startsWith('--') || a === '--');
   if (flags.has('--help') || argv.includes('-h')) return { kind: 'help' };
@@ -430,6 +442,28 @@ export function parseChild(tail: readonly string[]): Command | { error: string }
 }
 
 /** `aw rename [--session <id>] [--json] <name…>` or `aw rename [--session <id>] --clear`. `--` ends the options. */
+const DEFAULT_METRICS_SINCE = '7d';
+
+function parseMetrics(tail: readonly string[]): Command | { error: string } {
+  if (tail.includes('--help') || tail.includes('-h')) return { kind: 'help' };
+  const [what, ...rest] = tail;
+  if (what !== 'attention') return { error: 'aw metrics: which? (aw metrics attention [--since 7d] [--json])' };
+  let since = DEFAULT_METRICS_SINCE;
+  let json = false;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === '--json') json = true;
+    else if (a === '--since' || a.startsWith('--since=')) {
+      const value = a === '--since' ? rest[++i] : a.slice('--since='.length);
+      if (!value) return { error: 'aw metrics attention: --since needs a value, like 7d, 12h or 2w' };
+      since = value;
+    } else return { error: `aw metrics attention: ${a.startsWith('-') ? 'unknown option' : 'unexpected'} ${a}` };
+  }
+  const sinceMs = parseSince(since);
+  if (sinceMs === undefined) return { error: `aw metrics attention: --since ${since} is not a duration (try 7d, 12h, 30m or 2w)` };
+  return { kind: 'metrics', what: 'attention', sinceMs, json };
+}
+
 function parseRename(tail: readonly string[]): Command | { error: string } {
   const words: string[] = [];
   let ref: string | undefined;

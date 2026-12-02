@@ -12,6 +12,8 @@
  * provider whose turn end carries the reply.
  */
 
+import type { IdleReason } from '../shared/attention';
+
 /**
  * Phrases that ask for a decision without a question mark. Matched against the
  * tail of the message only, where a closing ask sits.
@@ -44,9 +46,18 @@ function stripNoise(text: string): string {
  * this fail?" in the middle of a report is exposition, not a request.
  */
 export function needsReply(text: string | undefined): boolean {
-  if (text === undefined) return true;
+  return needsReplyReason(text) !== undefined;
+}
+
+/**
+ * Which rule makes the message need a reply (#201 records it, never the text): `empty` for no
+ * message, `question` for a closing question mark, `phrase` for an asking phrase, `request` for
+ * an imperative request. Undefined when none matched: the turn is Done.
+ */
+export function needsReplyReason(text: string | undefined): 'empty' | 'question' | 'phrase' | 'request' | undefined {
+  if (text === undefined) return 'empty';
   const clean = stripNoise(text).trim();
-  if (clean.length === 0) return true;
+  if (clean.length === 0) return 'empty';
 
   const paragraphs = clean
     .split(/\n\s*\n/)
@@ -54,7 +65,10 @@ export function needsReply(text: string | undefined): boolean {
     .filter((p) => p.length > 0);
   const tail = paragraphs.slice(-2).join('\n');
 
-  return QUESTION_LINE.test(tail) || ASK_PHRASES.test(tail) || REQUEST_LINE.test(tail);
+  if (QUESTION_LINE.test(tail)) return 'question';
+  if (ASK_PHRASES.test(tail)) return 'phrase';
+  if (REQUEST_LINE.test(tail)) return 'request';
+  return undefined;
 }
 
 /** Provider-neutral result of an idle turn: failures need review; completed reports may simply be done. */
@@ -62,6 +76,15 @@ export function finishedTurnStatus(
   text: string | undefined,
   outcome: 'completed' | 'failed' | 'interrupted' = 'completed',
 ): 'waiting' | 'done' {
-  if (outcome !== 'completed') return 'waiting';
-  return needsReply(text) ? 'waiting' : 'done';
+  return finishedTurn(text, outcome).status;
+}
+
+/** `finishedTurnStatus` and why: the rule that filed it (`none` when nothing asked, so Done). */
+export function finishedTurn(
+  text: string | undefined,
+  outcome: 'completed' | 'failed' | 'interrupted' = 'completed',
+): { status: 'waiting' | 'done'; reason: IdleReason } {
+  if (outcome !== 'completed') return { status: 'waiting', reason: 'failed' };
+  const reason = needsReplyReason(text);
+  return reason ? { status: 'waiting', reason } : { status: 'done', reason: 'none' };
 }
