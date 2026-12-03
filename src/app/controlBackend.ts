@@ -9,6 +9,7 @@ import type { SessionHandle, SessionViewEvent } from '../core/session/sessionHan
 import type { SessionExecutors } from '../core/session/sessionExecutors';
 import {
   RPC_AMBIGUOUS,
+  RPC_INVALID_PARAMS,
   RPC_NOT_FOUND,
   RPC_UNAUTHORIZED,
   RPC_UNSUPPORTED,
@@ -447,6 +448,16 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       } catch (err) {
         throw new ControlError(RPC_UNSUPPORTED, err instanceof Error ? err.message : String(err));
       }
+    },
+
+    // Always OFF: `save` never enables, and no control method does. The user turns it on in Jobs.
+    jobCreate(params) {
+      admit('job.write');
+      const saved = app.jobs.save(undefined, params.job);
+      if ('error' in saved) throw new ControlError(RPC_INVALID_PARAMS, saved.error);
+      const view = app.jobs.views().find((j) => j.id === saved.id);
+      deps.flash?.(`aw added the job "${view?.name ?? 'new job'}" (off): review and turn it on in Jobs`);
+      return { id: saved.id, name: view?.name ?? '', enabled: false, scheduleText: view?.scheduleText ?? '' };
     },
 
     webRevoke: (ref) => {

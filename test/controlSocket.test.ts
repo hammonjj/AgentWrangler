@@ -156,6 +156,11 @@ function fakeBackend() {
       calls.push(`childDone ${p.ref} ${p.discard}`);
       return { outcome: 'refused', message: 'unmerged', child: childView };
     },
+    jobCreate: (p) => {
+      calls.push(`jobCreate ${String(p.job.name)} ${String(p.job.prompt)}`);
+      if (p.job.name === 'bad') throw new ControlError(RPC_INVALID_PARAMS, 'Pick at least one day.');
+      return { id: 'j-1', name: String(p.job.name), enabled: false, scheduleText: 'Weekdays at 07:30' };
+    },
   };
   return { backend, calls, origins, emit: (e: SessionViewEvent) => emit?.(e), close: (r: 'ended') => close?.(r), disposed: () => disposed };
 }
@@ -332,6 +337,22 @@ describe('control socket', () => {
     server!.stopMutations();
     expect(await codeOf(client.request('task.propose', { folder: '/Users/test/proj', objective: 'x' }))).toBe(RPC_UNSUPPORTED);
     expect((await client.request<ControlTasksResult>('tasks')).tasks).toEqual([taskView]);
+    client.close();
+  });
+
+  it('creates a job, logs it without its prompt, and refuses a bad one or a quitting app', async () => {
+    const fake = fakeBackend();
+    await serve(fake.backend);
+    const client = (await ControlClient.connect(dirs, { build: 'test' }))!;
+    expect(await client.request('job.create', { job: { name: 'brief', prompt: 'secret prompt' } })).toEqual({ id: 'j-1', name: 'brief', enabled: false, scheduleText: 'Weekdays at 07:30' });
+    expect(fake.calls).toEqual(['jobCreate brief secret prompt']);
+    expect(logs).toEqual([`control socket: job.create job by aw pid ${process.pid}`]);
+    expect(logs.join('\n')).not.toContain('secret');
+    expect(await codeOf(client.request('job.create', {}))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('job.create', { job: [] }))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('job.create', { job: { name: 'bad' } }))).toBe(RPC_INVALID_PARAMS);
+    server!.stopMutations();
+    expect(await codeOf(client.request('job.create', { job: { name: 'brief' } }))).toBe(RPC_UNSUPPORTED);
     client.close();
   });
 

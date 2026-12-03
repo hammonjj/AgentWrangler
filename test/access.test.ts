@@ -455,6 +455,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
       proposeTask: spy('proposeTask', {}),
       proposeAgentMemory: spy('proposeAgentMemory', { agentName: 'PO' }),
       delegate: spy('delegate', {}),
+      jobs: { save: spy('jobs.save', { id: 'j-1' }), views: () => [] },
       taskList: () => {
         calls.push('taskList');
         return [];
@@ -537,6 +538,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
     childRead: (b) => b.childRead({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, ref: 'kid' }),
     childStop: (b) => b.childStop({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, ref: 'kid' }),
     childDone: (b) => b.childDone({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, ref: 'kid' }),
+    jobCreate: (b) => b.jobCreate({ job: { name: 'synthetic' } }),
   };
 
   it.each(Object.entries(METHODS))('%s: refused → RPC_UNAUTHORIZED via cli, and nothing ran', async (name, call) => {

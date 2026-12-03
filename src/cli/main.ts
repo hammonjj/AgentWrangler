@@ -44,10 +44,13 @@ import {
   type ControlChildReadParams,
   type ControlChildReadResult,
   type ControlChildDoneResult,
+  type ControlJobCreateParams,
+  type ControlJobCreateResult,
 } from '../core/control/protocol';
 import { encodeQr, qrToTerminal } from '../core/web/qr';
 import { execFile } from 'node:child_process';
 import * as path from 'node:path';
+import { GLOBAL_PROJECT_DIR } from '../shared/model';
 import { agentEnvironment, agentShellRefusal, originOf, parseArgs, USAGE, type Command } from './args';
 import { ATTACH_BACKLOG, AttachRenderer } from './attach';
 import { ControlClient } from './client';
@@ -297,6 +300,21 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
       const r = await client.request<ControlMissionActResult>('mission.act', params, { timeoutMs: 180_000 });
       print(r, () => formatMissionAct(r), cmd.json);
       return r.outcome === 'done' || r.outcome === 'requested' ? 0 : 1;
+    }
+    case 'jobAdd': {
+      const prompt = cmd.prompt === undefined || cmd.prompt === '-' ? await readStdin() : cmd.prompt;
+      if (prompt.trim().length === 0) {
+        process.stderr.write('aw job add: the prompt is empty. Pass --prompt "<text>", or pipe it on stdin.\n');
+        return 2;
+      }
+      const folder = cmd.folder === 'global' ? GLOBAL_PROJECT_DIR : path.resolve(cmd.folder ?? process.cwd());
+      const r = await client.request<ControlJobCreateResult>('job.create', { job: { ...cmd.input, folder, prompt } } satisfies ControlJobCreateParams);
+      print(
+        r,
+        () => `Job added, OFF: ${safe(r.name)} (${safe(r.scheduleText)}).\nNothing runs until the user turns it on in Agent Wrangler: aw web open, then Jobs (#/jobs). Carry on without waiting.`,
+        cmd.json,
+      );
+      return 0;
     }
     case 'remember':
     case 'forget': {
