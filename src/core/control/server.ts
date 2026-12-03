@@ -66,6 +66,8 @@ import {
   type ControlChildStopParams,
   type ControlChildDoneParams,
   type ControlChildDoneResult,
+  type ControlJobCreateParams,
+  type ControlJobCreateResult,
   MAX_TASK_OBJECTIVE_CHARS,
   MAX_CHILD_TEXT_CHARS,
 } from './protocol';
@@ -130,6 +132,8 @@ export interface ControlBackend {
   childRead(params: ControlChildReadParams): ControlChildReadResult;
   childStop(params: ControlChildStopParams): Promise<StopOutcome>;
   childDone(params: ControlChildDoneParams): Promise<ControlChildDoneResult>;
+  /** Create a scheduled job, OFF. Throws `ControlError` when the job is not valid. */
+  jobCreate(params: ControlJobCreateParams): ControlJobCreateResult;
 }
 
 export interface ControlServerOptions {
@@ -266,7 +270,9 @@ export class ControlServer implements Disposable {
     if (mutating || method === 'subscribe') {
       // The session, or the repository a task is for; never the text.
       const target =
-        method === 'task.propose' || method === 'delegate'
+        method === 'job.create'
+          ? 'job'
+          : method === 'task.propose' || method === 'delegate'
           ? path.basename(String(p.folder ?? ''))
           : method === 'agent.propose'
             ? `memory ${p.op === 'forget' ? 'forget' : 'add'}`
@@ -346,6 +352,10 @@ export class ControlServer implements Disposable {
         return { outcome: await backend.childStop({ origin: childOrigin(p), ref: ref(p), force: p.force === true }) };
       case 'child.done':
         return (await backend.childDone({ origin: childOrigin(p), ref: ref(p), discard: p.discard === true })) satisfies ControlChildDoneResult;
+      case 'job.create': {
+        if (!p.job || typeof p.job !== 'object' || Array.isArray(p.job)) throw new ControlError(RPC_INVALID_PARAMS, 'job is required');
+        return backend.jobCreate({ job: p.job as Record<string, unknown> }) satisfies ControlJobCreateResult;
+      }
       default:
         throw new ControlError(RPC_METHOD_NOT_FOUND, `no method ${req.method}`);
     }

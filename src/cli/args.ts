@@ -77,7 +77,13 @@ export type Command =
   | { kind: 'childSend'; ref: string; text: string | undefined }
   | { kind: 'childRead'; ref: string; last?: number; json: boolean }
   | { kind: 'childStop'; ref: string; force: boolean }
-  | { kind: 'childDone'; ref: string; discard: boolean; json: boolean };
+  | { kind: 'childDone'; ref: string; discard: boolean; json: boolean }
+  /**
+   * `aw job add`: create a scheduled job. It is created OFF; only the user turns it
+   * on, in Jobs. `prompt` undefined: read stdin. `folder` undefined: the current directory.
+   * `input` is the job form's shape, checked again by the core (`sanitizeJobInput`).
+   */
+  | { kind: 'jobAdd'; prompt: string | undefined; folder: string | undefined; input: Record<string, unknown>; json: boolean };
 
 export const USAGE = `aw — Agent Wrangler from a terminal
 
@@ -128,8 +134,20 @@ Usage:
   aw child done <id> [--discard] once you merged its branch: remove its worktree and archive
                             it. Refuses while its branch is unmerged or its tree is dirty
                             (--discard: throw that work away; an unmerged branch is kept)
+  aw job add <name…> --at HH:MM --prompt "<text>"   create a scheduled job. It is created OFF:
+                            you review and turn it on in Jobs (#/jobs); nothing runs before
+      --days <days>         daily, weekdays (default), weekends, or a list: mon,wed,fri
+      --every <30m|2h> --until HH:MM   repeat through the day from --at
+      --prompt "<text>"     what the session is told ("-" or omitted: read stdin)
+      --folder <dir>        where it works (default: the current directory), or "global"
+      --claude | --codex    which agent (default: claude)
+      --model <m> --effort <e>   as the launcher's pickers
+      --mode <mode>         default, acceptEdits, plan or dontAsk (Claude; default: default)
+      --allow "<rule>"      a permission rule approved without asking, e.g. "Bash(gh pr view:*)"; repeatable
+      --notify              say when a run finishes its turn
+      --overlap             start a slot even while the last run is still working
   aw web open               open the workbench in your default browser, signed in
-  aw web url                print a single-use sign-in link instead (good once, for 2 minutes)
+  aw web url               print a single-use sign-in link instead (good once, for 2 minutes)
   aw web pair               pair a phone or tablet on your home network: shows a QR code to
                             scan and a code to type (good once, for 5 minutes)
   aw web devices            the browsers that can sign in, on this Mac and paired
@@ -154,6 +172,7 @@ export function parseArgs(argv: readonly string[]): Command | { error: string } 
   // First too: its options take values, and the objective is free text.
   if (argv[0] === 'task' || argv[0] === 'delegate') return parseHandoff(argv[0], argv.slice(1));
   if (argv[0] === 'remember') return parseRemember(argv.slice(1));
+  if (argv[0] === 'job') return parseJob(argv.slice(1));
   if (argv[0] === 'rename') return parseRename(argv.slice(1));
   // Its options take values (`--task t1`, `--finish keep`).
   if (argv[0] === 'mission') return parseMission(argv.slice(1));
@@ -290,6 +309,94 @@ function parseRemember(tail: readonly string[]): Command | { error: string } {
   const text = words.join(' ');
   if (text.trim().length === 0) return { error: 'aw remember: the note is empty.' };
   return { kind: 'remember', text, memoryKind, json };
+}
+
+const DAY_INDEX: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+
+/** `--days`: daily, weekdays, weekends, or a comma list of day names. Undefined: not understood. */
+export function parseDays(v: string): number[] | undefined {
+  const s = v.trim().toLowerCase();
+  if (s === 'daily' || s === 'every' || s === 'everyday') return [0, 1, 2, 3, 4, 5, 6];
+  if (s === 'weekdays') return [1, 2, 3, 4, 5];
+  if (s === 'weekends') return [0, 6];
+  const out = new Set<number>();
+  for (const part of s.split(',')) {
+    const d = DAY_INDEX[part.trim().slice(0, 3)];
+    if (d === undefined || part.trim().length < 3) return undefined;
+    out.add(d);
+  }
+  return out.size ? [...out].sort((a, b) => a - b) : undefined;
+}
+
+/** `--every`: `30m`, `2h`, or bare minutes. Undefined: not understood. */
+export function parseEvery(v: string): number | undefined {
+  const m = /^(\d+)\s*(m|min|h|hr)?$/i.exec(v.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return m[2] && m[2].toLowerCase().startsWith('h') ? n * 60 : n;
+}
+
+/** `aw job add <name…> --at HH:MM [options]`. Values are checked for shape here and again by the core. */
+function parseJob(tail: readonly string[]): Command | { error: string } {
+  const [action, ...rest] = tail;
+  if (action === undefined || action === '--help' || action === '-h' || action === 'help') return action ? { kind: 'help' } : { error: 'aw job: say what to do: aw job add <name…> --at HH:MM --prompt "<text>"' };
+  if (action !== 'add') return { error: `aw job: unknown action "${action}". Try aw job add.` };
+  const words: string[] = [];
+  const allowed: string[] = [];
+  const v: Record<string, string> = {};
+  let provider: 'claude' | 'codex' = 'claude';
+  let notify = false;
+  let overlap = false;
+  let json = false;
+  const valued = new Set(['--at', '--days', '--every', '--until', '--prompt', '--folder', '--model', '--effort', '--mode', '--allow']);
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === '--') {
+      words.push(...rest.slice(i + 1));
+      break;
+    }
+    if (valued.has(a)) {
+      const value = rest[i + 1];
+      // A prompt or rule may begin with "-" (`-` alone is stdin), so only another long option is refused.
+      if (value === undefined || value.startsWith('--')) return { error: `aw job add: ${a} needs a value.` };
+      if (a === '--allow') allowed.push(value);
+      else v[a] = value;
+      i++;
+      continue;
+    }
+    if (a === '--claude') provider = 'claude';
+    else if (a === '--codex') provider = 'codex';
+    else if (a === '--notify') notify = true;
+    else if (a === '--overlap') overlap = true;
+    else if (a === '--json') json = true;
+    else if (a === '--help' || a === '-h') return { kind: 'help' };
+    else if (a.startsWith('--')) return { error: `aw job add: unknown option ${a}` };
+    else words.push(a);
+  }
+  const name = words.join(' ').trim();
+  if (!name) return { error: 'aw job add: give the job a name.' };
+  if (!v['--at']) return { error: 'aw job add: --at HH:MM is required (24-hour, the Mac\'s local time).' };
+  const weekdays = parseDays(v['--days'] ?? 'weekdays');
+  if (!weekdays) return { error: 'aw job add: --days is daily, weekdays, weekends, or a list like mon,wed,fri.' };
+  if ((v['--every'] === undefined) !== (v['--until'] === undefined)) return { error: 'aw job add: --every and --until go together.' };
+  const schedule: Record<string, unknown> = { weekdays, time: v['--at'] };
+  if (v['--every'] !== undefined) {
+    const minutes = parseEvery(v['--every']);
+    if (minutes === undefined) return { error: 'aw job add: --every is a number of minutes, or 30m / 2h.' };
+    schedule.every = { minutes, until: v['--until'] };
+  }
+  const input: Record<string, unknown> = {
+    name,
+    schedule,
+    provider,
+    ...(v['--model'] ? { model: v['--model'] } : {}),
+    ...(v['--effort'] ? { effort: v['--effort'] } : {}),
+    ...(v['--mode'] ? { permissionMode: v['--mode'] } : {}),
+    ...(allowed.length ? { allowedTools: allowed } : {}),
+    ...(notify ? { notifyOnDone: true } : {}),
+    ...(overlap ? { allowOverlap: true } : {}),
+  };
+  return { kind: 'jobAdd', prompt: v['--prompt'], folder: v['--folder'], input, json };
 }
 
 const FINISHES = ['merge-local', 'pull-request', 'keep', 'discard'] as const;

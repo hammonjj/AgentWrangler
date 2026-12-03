@@ -53,10 +53,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'child.spawn', 'child.send', 'child.stop', 'child.done'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -538,6 +538,25 @@ export interface ControlChildStopParams extends ControlChildRefParams {
 export interface ControlChildDoneParams extends ControlChildRefParams {
   /** Remove it even with uncommitted or unmerged work, which is lost (an unmerged branch is kept). */
   discard?: boolean;
+}
+
+/**
+ * `job.create` (`aw job add`): add a scheduled job. The job is always created
+ * OFF: a client cannot turn one on (the user does, in Jobs), so a prompt
+ * injected into an agent cannot start unattended work by itself. `job` is the
+ * job form's shape and is checked by the core (`sanitizeJobInput`); the folder
+ * must be absolute (or the Global folder), as the app has no cwd of the caller's.
+ */
+export interface ControlJobCreateParams {
+  job: Record<string, unknown>;
+}
+
+export interface ControlJobCreateResult {
+  id: string;
+  name: string;
+  /** Always false. */
+  enabled: boolean;
+  scheduleText: string;
 }
 
 export interface ControlChildDoneResult {

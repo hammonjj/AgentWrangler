@@ -332,6 +332,40 @@ describe('aw remember / aw forget (#180)', () => {
   });
 });
 
+describe('aw job add', () => {
+  it('builds the job form shape from options', () => {
+    expect(parseArgs(['job', 'add', 'Morning', 'brief', '--at', '07:30', '--prompt', 'Summarise', '--days', 'mon,wed', '--codex', '--notify', '--allow', 'Bash(gh pr view:*)', '--allow', 'Read'])).toEqual({
+      kind: 'jobAdd',
+      prompt: 'Summarise',
+      folder: undefined,
+      json: false,
+      input: {
+        name: 'Morning brief',
+        schedule: { weekdays: [1, 3], time: '07:30' },
+        provider: 'codex',
+        allowedTools: ['Bash(gh pr view:*)', 'Read'],
+        notifyOnDone: true,
+      },
+    });
+  });
+
+  it('defaults to weekdays on Claude and reads a repeat', () => {
+    const cmd = parseArgs(['job', 'add', 'Poll', '--at', '09:00', '--every', '2h', '--until', '17:00', '--folder', 'global', '--prompt', '-']);
+    expect(cmd).toMatchObject({ kind: 'jobAdd', prompt: '-', folder: 'global', input: { provider: 'claude', schedule: { weekdays: [1, 2, 3, 4, 5], time: '09:00', every: { minutes: 120, until: '17:00' } } } });
+  });
+
+  it('explains what is missing or wrong', () => {
+    expect(parseArgs(['job'])).toHaveProperty('error');
+    expect(parseArgs(['job', 'remove'])).toHaveProperty('error');
+    expect(parseArgs(['job', 'add', '--at', '07:30'])).toEqual({ error: 'aw job add: give the job a name.' });
+    expect(parseArgs(['job', 'add', 'X'])).toHaveProperty('error');
+    expect(parseArgs(['job', 'add', 'X', '--at', '07:30', '--days', 'funday'])).toHaveProperty('error');
+    expect(parseArgs(['job', 'add', 'X', '--at', '07:30', '--every', '30m'])).toEqual({ error: 'aw job add: --every and --until go together.' });
+    expect(parseArgs(['job', 'add', 'X', '--at'])).toEqual({ error: 'aw job add: --at needs a value.' });
+    expect(parseArgs(['job', 'add', 'X', '--at', '07:30', '--enable'])).toEqual({ error: 'aw job add: unknown option --enable' });
+  });
+});
+
 describe('aw rename', () => {
   it('takes the free words as the name, for this conversation or another', () => {
     expect(parseArgs(['rename', 'Issue', '#7:', 'Fix', 'tray'])).toEqual({ kind: 'rename', ref: undefined, name: 'Issue #7: Fix tray', json: false });
