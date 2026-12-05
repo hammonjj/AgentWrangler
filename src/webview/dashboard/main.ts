@@ -34,7 +34,9 @@ import { analyticsClickRef, analyticsDecision, analyticsFilterChange, analyticsH
 import { agentsHtml, blankForm, formFor, formInput, newAgentsUiState, readForm, readMemoryForm } from './agents';
 import { createJobsController } from './jobs';
 import { inboxClick, inboxHtml, inboxSignature, newInboxUiState, saveInboxFilter } from './inbox';
-import { DEFAULT_INBOX_SETTINGS, type InboxGroup, type InboxSettings } from '../../shared/inbox';
+import { DEFAULT_INBOX_SETTINGS, buildInbox, type InboxGroup, type InboxSettings } from '../../shared/inbox';
+import { ThrottledAnnouncer } from '../../shared/inboxNext';
+import { createInboxKeys } from './inboxKeys';
 import { RowPeekTracker, etaPct, type InboxAskButton } from '../../shared/inboxRow';
 import { modelOptionsHtml } from './modelSelect';
 import type { JobView } from '../../shared/scheduledJobs';
@@ -304,6 +306,37 @@ function runInboxAsk(key: string, button: InboxAskButton, requestId: string | un
       return;
   }
 }
+
+/** The Inbox keyboard (#209): next item, J/K, R, S, A, D, X, P, ?; and the up-next bar it feeds. */
+const inboxKeys = createInboxKeys({
+  app,
+  sessions: () => sessions,
+  view: (now) => buildInbox(sessions, now, inboxSettings, inboxUi.filter),
+  active: () => tableView === 'inbox',
+  foldOpen: () => inboxUi.foldOpen,
+  selectedKey: () => inboxUi.selectedKey,
+  openRow: (key) => {
+    rowPeeks.opened();
+    openRow(key);
+  },
+  post,
+  close: (key, action) => dismissRow(key, action),
+  closeAction: (s) => dismissAction(s, sessionView()),
+  menuOpen: () => rowMenu !== undefined || menuPosition !== undefined || menuOpen,
+  render: () => render(),
+});
+
+/** The polite live region (§6.3): count changes, spoken at most once every 10 s. Outside `#app`, which is redrawn. */
+const liveCount = document.createElement('div');
+liveCount.className = 'aw-live-region';
+liveCount.setAttribute('role', 'status');
+liveCount.setAttribute('aria-live', 'polite');
+document.body.appendChild(liveCount);
+const countAnnouncer = new ThrottledAnnouncer(
+  (text) => (liveCount.textContent = text),
+  () => Date.now(),
+  (run, ms) => void setTimeout(run, ms),
+);
 
 /** Tell the shell whether the Inbox is the home route (#205). Its badge is the attention count. */
 function announceInboxState(): void {
@@ -1834,6 +1867,7 @@ function render(): void {
   // Orchestration was turned off (or never on): there is no Missions view to be on.
   if ((tableView === 'missions' || tableView === 'analytics') && !missionsSnap) tableView = sessionGrouping;
   announce(false);
+  inboxKeys.publish();
   if (tableView === 'inbox') {
     menuPosition = undefined; // no column picker here; the row menu stays (it is drawn by `rowMenuHtml`)
     const now = Date.now();
@@ -2031,7 +2065,9 @@ vscodeApi.onMessage((body) => {
     inboxAnswering.clear();
     for (const key of inboxReplyOpen) if (!sessions.some((s) => s.key === key && s.pendingQuestion)) inboxReplyOpen.delete(key);
     missionsSnap = m.missions;
-    announceAttention(attentionTotal(sessions, missionsSnap?.attention ?? 0));
+    const attention = attentionTotal(sessions, missionsSnap?.attention ?? 0);
+    announceAttention(attention);
+    countAnnouncer.update(attention);
     if (m.inbox) inboxSettings = m.inbox;
     announceInboxState();
     // A route that asked for Missions before anything said whether there are any.
@@ -2217,14 +2253,21 @@ app.addEventListener('contextmenu', (e) => {
 onLongPress(app, 'tr.row', (row, x, y) => openRowMenu(row.dataset.key!, x, y));
 onLongPress(app, 'li.irow', (row, x, y) => openRowMenu(row.dataset.key!, x, y));
 
+// Escape closes the table's menus; with none open it lets go of the focused Inbox row (#209).
+// The Inbox shortcuts (#209, §6.2) hang off this same handler rather than a second global one.
 window.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape') {
+    inboxKeys.keydown(e);
+    return;
+  }
+  const hadMenu = rowMenu !== undefined || menuPosition !== undefined || menuOpen;
   closeMenu();
   closeRowMenu();
   if (menuOpen) {
     closeProjMenu();
     projBtn.focus(); // Escape should leave focus somewhere, not on a hidden row
   }
+  if (!hadMenu && tableView === 'inbox') inboxKeys.clearFocus();
 });
 
 // Only the fold threshold matters here: widths are absolute and do not care how

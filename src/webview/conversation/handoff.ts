@@ -44,10 +44,17 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return e;
 }
 
-function btn(label: string, className: string, title: string, onClick: () => void): HTMLButtonElement {
+/** `key`: the Inbox shortcut that does the same (#209), shown on the button (hidden on touch and narrow). */
+function btn(label: string, className: string, title: string, onClick: () => void, key?: string): HTMLButtonElement {
   const b = el('button', `ibtn ${className}`, label);
   b.type = 'button';
-  b.title = title;
+  b.title = key ? `${title} (${key})` : title;
+  if (key) {
+    const k = el('kbd', undefined, key);
+    k.setAttribute('aria-hidden', 'true');
+    b.appendChild(k);
+    b.setAttribute('aria-keyshortcuts', key);
+  }
   b.addEventListener('click', onClick);
   return b;
 }
@@ -229,7 +236,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     // ---- actions ----
     const actions = el('div', 'handoff-actions');
     if (v.read !== 'reviewed') {
-      actions.appendChild(btn('Mark reviewed → next', 'primary', 'Mark this turn reviewed on every device, then go to the next item', () => review(true)));
+      actions.appendChild(btn('Mark reviewed → next', 'primary', 'Mark this turn reviewed on every device, then go to the next item', () => review(true), 'R'));
     }
     const diff = btn('Open diff', 'secondary', "Show the turn's changes in the diff viewer", () => openDiff(v!));
     if (v.files?.count === 0) {
@@ -238,7 +245,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     }
     actions.appendChild(diff);
     if (v.read === 'snoozed') actions.appendChild(btn('Unsnooze', 'secondary', 'Bring it back as unread now', () => act({ action: 'markUnread', by: 'button' }, undefined, 'unread')));
-    else actions.appendChild(btn('Snooze 1h', 'secondary', 'Put it off: it comes back unread in an hour', () => snooze('1h')));
+    else actions.appendChild(btn('Snooze 1h', 'secondary', 'Put it off: it comes back unread in an hour', () => snooze('1h'), 'S'));
 
     const wrap = el('span', 'handoff-menuwrap');
     const more = btn('More', 'quiet handoff-more', 'More actions', () => {
@@ -251,7 +258,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     wrap.appendChild(more);
     actions.appendChild(wrap);
     actions.appendChild(el('span', 'spacer'));
-    actions.appendChild(btn(v.close.label, 'secondary handoff-close', v.close.title, () => act({ action: v!.close.action }, 'close')));
+    actions.appendChild(btn(v.close.label, 'secondary handoff-close', v.close.title, () => act({ action: v!.close.action }, 'close'), 'X'));
     parts.push(actions);
     // In the card's flow rather than floating: the card scrolls, and would clip a popup.
     if (menuOpen) {

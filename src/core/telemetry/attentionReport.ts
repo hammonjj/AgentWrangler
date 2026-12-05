@@ -127,6 +127,32 @@ export interface AttentionSummary {
    * and are left out, so `minutesSampled` says how much of the window it covers.
    */
   attentionV2: { peak: number; median: number; minutesAtLeast3: number; minutesSampled: number };
+  // ---- Added by #209 (§8.3 "Inbox flow" and "Where actions happen"). ----
+  /**
+   * Inbox flow: `inbox.next` by what asked and what it found, per active hour (the v1 active
+   * hours); the share of explicit reviews (`session.read: reviewed` by button, key or swipe)
+   * followed by R / *Mark reviewed → next*; and *All caught up* (`target: none`) per day.
+   */
+  inboxFlow: {
+    nexts: number;
+    byVia: Record<string, number>;
+    byTarget: Record<string, number>;
+    perActiveHour?: number;
+    reviews: number;
+    reviewsThenNext: number;
+    caughtUp: number;
+    caughtUpPerDay: number;
+  };
+  /**
+   * Where actions happen: `inbox.action` by `where` and by `action`; and asks answered
+   * (`ask.answered`) from an Inbox row or key (permission answers), outside Agent Wrangler, from
+   * Discord or `aw`, or elsewhere in Agent Wrangler (the conversation or the table's card).
+   */
+  actionsWhere: {
+    byWhere: Record<string, number>;
+    byAction: Record<string, number>;
+    asksAnswered: { total: number; inbox: number; outside: number; discordOrCli: number; conversation: number };
+  };
 }
 
 export interface SummarizeOptions {
@@ -266,6 +292,17 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
   let digestSessions = 0;
   let mutes = 0;
   let mutedMs = 0;
+  // #209: the Inbox flow and where actions happen.
+  const nextByVia: Record<string, number> = {};
+  const nextByTarget: Record<string, number> = {};
+  let nexts = 0;
+  let explicitReviews = 0;
+  const actionByWhere: Record<string, number> = {};
+  const actionByAction: Record<string, number> = {};
+  let inboxAnswers = 0;
+  let asksAnswered = 0;
+  let asksOutside = 0;
+  let asksDiscordOrCli = 0;
   let seenLive = 0;
   let resolvedWithoutLook = 0;
   let closedWithoutLook = 0;
@@ -335,7 +372,18 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     if (!V1_KINDS.has(r.kind)) {
       if (r.kind === 'presence') presenceSteps.push({ at: r.at, state: r.state });
       else if (r.kind === 'prompt.submitted' && (r.where === 'aw' || r.where === 'outside')) prompts[r.where]++;
-      else if (r.kind === 'session.read' && r.read === 'reviewed' && r.by === 'outside') reviewsOutside++;
+      else if (r.kind === 'session.read' && r.read === 'reviewed') {
+        if (r.by === 'outside') reviewsOutside++;
+        if (r.by === 'button' || r.by === 'key' || r.by === 'swipe') explicitReviews++;
+      } else if (r.kind === 'inbox.next') {
+        nexts++;
+        nextByVia[r.via] = (nextByVia[r.via] ?? 0) + 1;
+        nextByTarget[r.target] = (nextByTarget[r.target] ?? 0) + 1;
+      } else if (r.kind === 'inbox.action') {
+        actionByWhere[r.where] = (actionByWhere[r.where] ?? 0) + 1;
+        actionByAction[r.action] = (actionByAction[r.action] ?? 0) + 1;
+        if ((r.action === 'allow' || r.action === 'deny' || r.action === 'always') && r.where !== 'handoff' && r.where !== 'menu') inboxAnswers++;
+      }
       else if (r.kind === 'notify.suppressed') suppressed[r.reason] = (suppressed[r.reason] ?? 0) + 1;
       else if (r.kind === 'notify.muted') {
         mutes++;
@@ -410,6 +458,10 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
         if (r.latencyMs !== undefined) row.ms.push(r.latencyMs);
         const who = r.client ?? (r.outside ? 'outside' : 'unknown');
         row.clients[who] = (row.clients[who] ?? 0) + 1;
+        // #209's section only.
+        asksAnswered++;
+        if (r.outside) asksOutside++;
+        else if (r.client === 'discord' || r.client === 'cli') asksDiscordOrCli++;
         break;
       }
       case 'notify.sent':
@@ -644,6 +696,27 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
       minutesAtLeast3: v2Minutes((v) => v >= 3),
       minutesSampled: v2Minutes(() => true),
     },
+    inboxFlow: {
+      nexts,
+      byVia: nextByVia,
+      byTarget: nextByTarget,
+      ...(hours > 0 ? { perActiveHour: Math.round((nexts / hours) * 10) / 10 } : {}),
+      reviews: explicitReviews,
+      reviewsThenNext: nextByVia['after-review'] ?? 0,
+      caughtUp: nextByTarget.none ?? 0,
+      caughtUpPerDay: Math.round(((nextByTarget.none ?? 0) / Math.max(1, (window.until - window.since) / (24 * HOUR))) * 10) / 10,
+    },
+    actionsWhere: {
+      byWhere: actionByWhere,
+      byAction: actionByAction,
+      asksAnswered: {
+        total: asksAnswered,
+        inbox: Math.min(inboxAnswers, asksAnswered - asksOutside - asksDiscordOrCli),
+        outside: asksOutside,
+        discordOrCli: asksDiscordOrCli,
+        conversation: Math.max(0, asksAnswered - asksOutside - asksDiscordOrCli - inboxAnswers),
+      },
+    },
   };
 }
 
@@ -717,6 +790,24 @@ function formatAttentionV2(s: AttentionSummary): string[] {
     out.push(
       `  peak ${a2.peak}, median ${a2.median}, ${a2.minutesAtLeast3} min at 3 or more (of ${a2.minutesSampled} min sampled); v1 needs you median ${s.load.needsYou.median ?? '–'}`,
     );
+
+  // #209: working the queue.
+  const f = s.inboxFlow;
+  out.push('', 'Inbox flow (next item: N, R → next, the up-next bar)');
+  if (f.nexts === 0) out.push('  no next-item requests yet');
+  else {
+    out.push(`  ${f.nexts} next-item request(s)${f.perActiveHour !== undefined ? ` (${f.perActiveHour} an active hour)` : ''}; by what asked: ${counts(f.byVia)}; found: ${counts(f.byTarget)}`);
+    out.push(`  reviews followed by next: ${f.reviewsThenNext} of ${f.reviews} (${pct(Math.min(f.reviewsThenNext, f.reviews), f.reviews)})`);
+    out.push(`  All caught up reached ${f.caughtUp} time(s), ${f.caughtUpPerDay} a day`);
+  }
+
+  const w = s.actionsWhere;
+  const a3 = w.asksAnswered;
+  out.push('', 'Where actions happen (Inbox actions by place; asks answered by where)');
+  out.push(`  Inbox actions by where: ${counts(w.byWhere)}; by action: ${counts(w.byAction)}`);
+  out.push(
+    `  asks answered ${a3.total}: from an Inbox row or key ${a3.inbox}, in the conversation or table ${a3.conversation}, Discord or aw ${a3.discordOrCli}, outside Agent Wrangler ${a3.outside}`,
+  );
   return out;
 }
 
