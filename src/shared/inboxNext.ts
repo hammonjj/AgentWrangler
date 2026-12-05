@@ -232,6 +232,21 @@ export function keyActionApplies(action: KeyAction, s: KeySession): boolean {
   }
 }
 
+/**
+ * When a key's row joins the skip list (the 15 s "just dealt with" list `nextItem` passes over):
+ * - `now`: the action was posted (A, D, S, P; R that marked something; X that archives);
+ * - `on-confirm`: X's close may still be declined at its confirm, so only once the host says it
+ *   closed (`dismissResult` ok);
+ * - `never`: nothing was done (R with nothing to mark, any key that does not apply).
+ */
+export type KeySkip = 'now' | 'on-confirm' | 'never';
+
+export function keySkip(action: KeyAction, applies: boolean, closeAction?: string): KeySkip {
+  if (!applies) return 'never';
+  if (action === 'close') return closeAction === 'archive' ? 'now' : 'on-confirm';
+  return 'now';
+}
+
 // ---- the live region (§6.3) ----
 
 /** `3 need you`, `1 needs you`, `Nothing needs you`. */

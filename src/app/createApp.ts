@@ -126,7 +126,7 @@ import { transcriptPathFor } from '../claude/transcriptHistory';
 import { fetchUsage } from '../claude/usageFetch';
 import { ArchiveService } from '../core/archive';
 import { ReadStateService } from '../core/readStateService';
-import { clientReadBy, validSnoozeUntil } from '../shared/readState';
+import { clientReadBy, unreadSinceOf, validSnoozeUntil } from '../shared/readState';
 import { attentionParts, type AttentionParts } from '../shared/tabAttention';
 import { attentionNotice } from '../core/menuBar';
 import { DecoratedSessions } from '../core/sessionView';
@@ -3124,7 +3124,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     },
     storage: host.globalState,
     sessions: () => remoteSessions.sessions,
-    unreadSince: (key) => readState.entry(key)?.at,
+    unreadSince: (key) => unreadSinceOf(readState.entry(key)),
     // N2 (#101): an orchestrated attempt's Done is said by its mission's notices.
     quiet: (s) => s.status === 'done' && isAttemptSession(s),
     discordFinishNotice: (s) => doneNoticeFor(s),

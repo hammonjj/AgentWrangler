@@ -14,10 +14,14 @@
  * | A `UserPromptSubmit` from a terminal or editor | `reviewed` | `outside` |
  * | Close, archive | `reviewed` | `close`, `archive` |
  * | `snoozeUntil` passes (a timer, and checked again after a restart) | `unread` | `snooze-expired` |
+ * | A snoozed session wakes (turns `busy`/`stuck`: its ask was answered, a reply went in) | `reviewed` | `auto` |
  * | First start on this build | `unread` / `reviewed` | `migration` |
  *
  * Asks and opening a conversation change nothing. Every change writes exactly one
- * `session.read` attention record; a no-op (reviewed → reviewed) writes none.
+ * `session.read` attention record; a no-op (reviewed → reviewed) writes none. A turn that ends
+ * on an already unread session writes none either, but moves `unreadSince` (the digest's clock).
+ * A snooze set while a question or plan is open stores its requestId (`snoozedAsk`): only that
+ * ask is hidden (W8).
  *
  * Parking (#210, D4; the rules are pure, in `shared/parking.ts`). Which group a session is in
  * is `inboxGroupOf`'s call, so the idle rule (`inbox.parkAfterMinutes`) is a view state every
@@ -53,11 +57,13 @@ import type { AgentSession } from '../shared/model';
 import {
   finishedWhileAway,
   migratedRead,
+  openAskId,
   parseReadEntry,
   readViewOf,
   snoozeExpired,
   turnEnded,
   withRead,
+  woke,
   type ReadBy,
   type ReadEntry,
   type ReadOutcome,
@@ -194,8 +200,20 @@ export class ReadStateService implements Disposable {
         if (finishedWhileAway(entry, s)) this.change(s.key, 'unread', 'auto', { at });
         continue;
       }
-      if (turnEnded(prev.status, s.status) && entry.read !== 'unread') {
-        this.change(s.key, 'unread', 'auto', { at });
+      // A snooze is for the work as it stood: once the session works again (the snoozed ask
+      // was answered, a reply went in) it is over. Reviewed, so the next turn end makes it
+      // unread as usual and a new ask shows at once.
+      if (entry.read === 'snoozed' && woke(prev.status, s.status)) {
+        this.change(s.key, 'reviewed', 'auto', { at });
+        continue;
+      }
+      if (turnEnded(prev.status, s.status)) {
+        if (entry.read !== 'unread') this.change(s.key, 'unread', 'auto', { at });
+        else {
+          // Unread → unread writes no record, but the digest's clock restarts: new work.
+          this.entries.set(s.key, { ...entry, unreadSince: at });
+          this.dirty = true;
+        }
         continue;
       }
       if (!prev.archived && s.archived === true) this.change(s.key, 'reviewed', 'archive', { at });
@@ -239,7 +257,10 @@ export class ReadStateService implements Disposable {
     const cur = this.entries.get(key);
     const same = cur?.read === read && (read !== 'snoozed' || cur.snoozeUntil === opts.until);
     if (same || (!cur && read === 'reviewed')) return 'unchanged';
-    this.change(key, read, by, { at, until: opts.until, client: opts.client });
+    // A snooze set while a question or plan is open is for that ask only (W8).
+    const live = this.live.get(key);
+    const ask = read === 'snoozed' && live ? openAskId(live) : undefined;
+    this.change(key, read, by, { at, until: opts.until, ask, client: opts.client });
     // Mark unread or snooze on a parked session takes it out of Parked: the person's doing.
     this.syncParks(at, { key, client: opts.client });
     this.flush();
@@ -400,9 +421,9 @@ export class ReadStateService implements Disposable {
     this.idleFrom = new Map([...this.live].map(([key, s]) => [key, turnEndedAt(s)]));
   }
 
-  private change(key: string, read: ReadState, by: ReadBy, o: { at: number; until?: number; client?: AttentionClient }): void {
+  private change(key: string, read: ReadState, by: ReadBy, o: { at: number; until?: number; ask?: string; client?: AttentionClient }): void {
     const prev = this.entries.get(key);
-    const next = withRead(prev, read, o.at, o.until);
+    const next = withRead(prev, read, o.at, o.until, o.ask);
     // Unread or snoozed is back on the person's list: a park by hand does not outlive it (#210).
     if (read !== 'reviewed') delete next.parked;
     this.entries.set(key, next);

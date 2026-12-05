@@ -9,6 +9,8 @@ import type { AgentSession } from '../src/shared/model';
 import type { PresenceState } from '../src/shared/attention';
 import type { RemoteNotice } from '../src/shared/remote';
 import { DEFAULT_NOTIFY_POLICY, type NotifyPolicySettings, type NotifySwitches } from '../src/shared/notifyPolicy';
+import { READ_STATE_STORAGE_KEY, ReadStateService } from '../src/core/readStateService';
+import { unreadSinceOf } from '../src/shared/readState';
 
 const MIN = 60_000;
 
@@ -149,6 +151,44 @@ describe('NotifyCenter (#211)', () => {
     t.advance(29 * MIN);
     t.center.check();
     expect(t.sent).toHaveLength(1);
+  });
+
+  it('a paused session is in Running, not waiting on you: never in the digest (review #4)', () => {
+    const t = rig();
+    finish(t, 'a');
+    t.sessions = [session('a', 'done', { read: 'unread', paused: true })];
+    t.advance(31 * MIN);
+    t.center.check();
+    expect(deliveries(t)).toBe(0);
+  });
+
+  it('a second turn on a session still unread restarts its 30 min, read off the daemon (review #2)', () => {
+    const t = rig();
+    const storage = memoryStorage();
+    storage.update(READ_STATE_STORAGE_KEY, { v: 1, entries: {} });
+    const svc = new ReadStateService({ storage, now: () => t.now(), setTimer: () => 0, clearTimer: () => undefined });
+    const key = 'claude:a';
+    const step = (status: AgentSession['status']) => {
+      svc.observe([session('a', status)]);
+      t.sessions = [session('a', status, { read: svc.view(key).read })];
+      const since = unreadSinceOf(svc.entry(key));
+      if (since === undefined) t.unread.delete(key);
+      else t.unread.set(key, since);
+      t.center.check();
+    };
+    step('busy');
+    step('done');
+    t.advance(25 * MIN);
+    step('busy');
+    t.advance(10 * MIN);
+    step('done'); // 35 min after the first turn ended, but this turn is new
+    expect(deliveries(t)).toBe(0);
+    t.advance(29 * MIN);
+    t.center.check();
+    expect(deliveries(t)).toBe(0);
+    t.advance(1 * MIN);
+    t.center.check();
+    expect(t.sent.map((s) => s.notice.title)).toEqual(['1 finished, unread for 30+ min']);
   });
 
   it('a reviewed session drops out of the digest', () => {

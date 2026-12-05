@@ -206,6 +206,8 @@ export interface AgentSession {
   read?: import('./readState').ReadState;
   /** ms epoch a snooze ends, when `read` is `snoozed`. */
   snoozeUntil?: number;
+  /** With `snoozed`: the requestId of the question or plan snoozed from its row (W8). Only that ask is hidden. */
+  snoozedAsk?: string;
   /**
    * Parked by hand (#210: *Park*, *Park everything reviewed*; persisted with the read state).
    * Cleared when it works, asks or finishes a new turn. Parked by the idle rule is not flagged:

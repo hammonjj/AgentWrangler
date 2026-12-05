@@ -290,6 +290,10 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
   const suppressed: Record<string, number> = {};
   let digests = 0;
   let digestSessions = 0;
+  // Every delivery, digests included (v2); v1's `sent`/`byChannel` leave digests out (§8.1).
+  let deliveries = 0;
+  const deliveriesByChannel: Record<string, number> = {};
+  const digestGroups = new Set<string>();
   let mutes = 0;
   let mutedMs = 0;
   // #209: the Inbox flow and where actions happen.
@@ -365,12 +369,29 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     }
   };
 
+  /** #211's section: every delivery (digests included), events (groups) and digests. */
+  const countDelivery = (r: Extract<AttentionRecord, { kind: 'notify.sent' }>): void => {
+    deliveries++;
+    deliveriesByChannel[r.channel] = (deliveriesByChannel[r.channel] ?? 0) + 1;
+    noticeGroups.add(r.group ?? r.id);
+    noticeByKind[r.notify] = (noticeByKind[r.notify] ?? 0) + 1;
+    if (r.digestOf !== undefined) {
+      digests++;
+      digestSessions += r.digestOf;
+      if (r.group !== undefined) digestGroups.add(r.group);
+    }
+  };
+
   let v1Records = 0;
   for (const r of recs) {
+    // A digest (#211) is a `notify.sent` v1 never had, and a tap on one (joined by its group) a
+    // v1 tap it never had: like a later kind, neither may move a v1 figure (§8.1).
+    const digest = (r.kind === 'notify.sent' && r.digestOf !== undefined) || (r.kind === 'notify.clicked' && r.nid !== undefined && digestGroups.has(r.nid));
     // Kinds added after v1 (#202 on) feed only the sections added with them: the v1 figures
     // (record and session counts, downtime gaps, everything below) see the stream they always saw.
-    if (!V1_KINDS.has(r.kind)) {
-      if (r.kind === 'presence') presenceSteps.push({ at: r.at, state: r.state });
+    if (!V1_KINDS.has(r.kind) || digest) {
+      if (r.kind === 'notify.sent') countDelivery(r);
+      else if (r.kind === 'presence') presenceSteps.push({ at: r.at, state: r.state });
       else if (r.kind === 'prompt.submitted' && (r.where === 'aw' || r.where === 'outside')) prompts[r.where]++;
       else if (r.kind === 'session.read' && r.read === 'reviewed') {
         if (r.by === 'outside') reviewsOutside++;
@@ -468,13 +489,7 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
         sent++;
         byChannel[r.channel] = (byChannel[r.channel] ?? 0) + 1;
         if (r.session) noticeRecs.push({ session: r.session, at: r.at });
-        // #211's section only: events (groups) and digests. The v1 figures above are untouched.
-        noticeGroups.add(r.group ?? r.id);
-        noticeByKind[r.notify] = (noticeByKind[r.notify] ?? 0) + 1;
-        if (r.digestOf !== undefined) {
-          digests++;
-          digestSessions += r.digestOf;
-        }
+        countDelivery(r);
         break;
       case 'notify.clicked':
         clicked++;
@@ -680,10 +695,10 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     outsideWork: { prompts, reviewsOutside },
     byHour,
     notificationsV2: {
-      deliveries: sent,
+      deliveries,
       events: noticeGroups.size,
       byKind: noticeByKind,
-      byChannel: { ...byChannel },
+      byChannel: deliveriesByChannel,
       digests,
       digestSessions,
       suppressed,

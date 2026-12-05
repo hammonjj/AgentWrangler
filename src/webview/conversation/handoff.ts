@@ -8,7 +8,7 @@
  * to the daemon, with the same authorisation and confirm rule. Text from the digest is set with
  * `textContent`, never parsed as HTML, and never leaves the page in a record.
  */
-import { handoffMenuItems, handoffTurnId, handoffView, type HandoffMenuItem, type HandoffView } from '../../shared/handoff';
+import { handoffMenuItems, handoffRenderKey, handoffTurnId, handoffView, type HandoffMenuItem, type HandoffView } from '../../shared/handoff';
 import type { SessionDTO } from '../../shared/model';
 import { snoozeUntilFor, type ReadState } from '../../shared/readState';
 import { noteHandoffShown, noteInboxAction } from '../common/attentionCause';
@@ -45,9 +45,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 }
 
 /** `key`: the Inbox shortcut that does the same (#209), shown on the button (hidden on touch and narrow). */
-function btn(label: string, className: string, title: string, onClick: () => void, key?: string): HTMLButtonElement {
+function btn(label: string, className: string, title: string, onClick: () => void, key?: string, fk?: string): HTMLButtonElement {
   const b = el('button', `ibtn ${className}`, label);
   b.type = 'button';
+  // What the focus comes back to after a rebuild (`render`).
+  if (fk) b.dataset.fk = fk;
   b.title = key ? `${title} (${key})` : title;
   if (key) {
     const k = el('kbd', undefined, key);
@@ -69,6 +71,8 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
   let pending: { turn: string; read: ReadState; at: number } | undefined;
   let menuOpen = false;
   let timer: ReturnType<typeof setInterval> | undefined;
+  /** `handoffRenderKey` of what the card's DOM shows now: unchanged, only the age is updated. */
+  let lastKey: string | undefined;
 
   const closeMenu = (e: Event) => {
     const target = e.target as Node;
@@ -149,6 +153,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
       if (timer) clearInterval(timer);
       timer = undefined;
       menuOpen = false;
+      lastKey = undefined;
       return;
     }
     const turn = handoffTurnId(s);
@@ -162,6 +167,17 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     if (!timer) timer = setInterval(render, TICK_MS);
 
     const folded = folds.get(turn) ?? v.read !== 'unread';
+    // Nothing but the clock moved (the tick, a snapshot that changed nothing here): update the
+    // age in place. Rebuilding would drop the keyboard focus from the card's buttons.
+    const key = handoffRenderKey(v, { turn, folded, menuOpen, parked: s.parked === true });
+    if (key === lastKey && !root.hidden) {
+      const age = root.querySelector('.handoff-head strong');
+      if (age) age.textContent = v.headline;
+      return;
+    }
+    lastKey = key;
+    const active = document.activeElement;
+    const focusFk = active instanceof HTMLElement && root.contains(active) ? active.closest<HTMLElement>('[data-fk]')?.dataset.fk : undefined;
     root.hidden = false;
     root.className = `handoff ${v.read}${folded ? ' folded' : ''}`;
     const parts: HTMLElement[] = [];
@@ -178,6 +194,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     head.appendChild(el('span', 'handoff-note', v.read === 'unread' ? `— ${v.headNote}` : `· ${v.headNote}`));
     const fold = el('button', 'handoff-fold', folded ? 'Show' : 'Hide');
     fold.type = 'button';
+    fold.dataset.fk = 'handoff:fold';
     fold.setAttribute('aria-expanded', String(!folded));
     fold.title = folded ? 'Show what the turn did and its evidence' : 'Fold the card to one line';
     fold.addEventListener('click', () => {
@@ -197,6 +214,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
         if (v.did.more) {
           const rest = el('button', 'handoff-link', 'Show the rest');
           rest.type = 'button';
+          rest.dataset.fk = 'handoff:rest';
           rest.addEventListener('click', () => deps.showRest());
           did.push(rest);
         }
@@ -236,29 +254,29 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     // ---- actions ----
     const actions = el('div', 'handoff-actions');
     if (v.read !== 'reviewed') {
-      actions.appendChild(btn('Mark reviewed → next', 'primary', 'Mark this turn reviewed on every device, then go to the next item', () => review(true), 'R'));
+      actions.appendChild(btn('Mark reviewed → next', 'primary', 'Mark this turn reviewed on every device, then go to the next item', () => review(true), 'R', 'handoff:review'));
     }
-    const diff = btn('Open diff', 'secondary', "Show the turn's changes in the diff viewer", () => openDiff(v!));
+    const diff = btn('Open diff', 'secondary', "Show the turn's changes in the diff viewer", () => openDiff(v!), undefined, 'handoff:diff');
     if (v.files?.count === 0) {
       diff.disabled = true;
       diff.title = 'This turn changed no files';
     }
     actions.appendChild(diff);
-    if (v.read === 'snoozed') actions.appendChild(btn('Unsnooze', 'secondary', 'Bring it back as unread now', () => act({ action: 'markUnread', by: 'button' }, undefined, 'unread')));
-    else actions.appendChild(btn('Snooze 1h', 'secondary', 'Put it off: it comes back unread in an hour', () => snooze('1h'), 'S'));
+    if (v.read === 'snoozed') actions.appendChild(btn('Unsnooze', 'secondary', 'Bring it back as unread now', () => act({ action: 'markUnread', by: 'button' }, undefined, 'unread'), undefined, 'handoff:snooze'));
+    else actions.appendChild(btn('Snooze 1h', 'secondary', 'Put it off: it comes back unread in an hour', () => snooze('1h'), 'S', 'handoff:snooze'));
 
     const wrap = el('span', 'handoff-menuwrap');
     const more = btn('More', 'quiet handoff-more', 'More actions', () => {
       menuOpen = !menuOpen;
       render();
       if (menuOpen) (root.querySelector('.handoff-menu button') as HTMLButtonElement | null)?.focus();
-    });
+    }, undefined, 'handoff:more');
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-expanded', String(menuOpen));
     wrap.appendChild(more);
     actions.appendChild(wrap);
     actions.appendChild(el('span', 'spacer'));
-    actions.appendChild(btn(v.close.label, 'secondary handoff-close', v.close.title, () => act({ action: v!.close.action }, 'close'), 'X'));
+    actions.appendChild(btn(v.close.label, 'secondary handoff-close', v.close.title, () => act({ action: v!.close.action }, 'close'), 'X', 'handoff:close'));
     parts.push(actions);
     // In the card's flow rather than floating: the card scrolls, and would clip a popup.
     if (menuOpen) {
@@ -275,7 +293,21 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
       parts.push(menu);
     }
 
+    // Ids for the focus to come back to after a rebuild: by role, never by a label that toggles.
+    let fileN = 0;
+    let itemN = 0;
+    for (const part of parts) {
+      for (const b of part.querySelectorAll<HTMLButtonElement>('button')) {
+        if (b.dataset.fk) continue;
+        if (b.classList.contains('handoff-file')) b.dataset.fk = `handoff:file:${fileN++}`;
+        else if (b.classList.contains('handoff-menuitem')) b.dataset.fk = `handoff:item:${itemN++}`;
+      }
+    }
     root.replaceChildren(...parts);
+    if (focusFk) {
+      const again = [...root.querySelectorAll<HTMLElement>('[data-fk]')].find((e) => e.dataset.fk === focusFk);
+      again?.focus({ preventScroll: true });
+    }
   }
 
   return {
