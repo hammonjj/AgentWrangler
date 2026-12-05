@@ -23,6 +23,7 @@ import type { AgentMemoryPaneView, DurableAgentInput, DurableAgentView } from '.
 import type { MemoryOp } from './agentMemory';
 import type { JobInput, JobView } from './scheduledJobs';
 import type { SweepItem } from './prSweep';
+import type { InboxSettings } from './inbox';
 
 // ---- Dashboard ----
 
@@ -88,6 +89,8 @@ export type HostToDashboard =
       agents?: DurableAgentView[];
       /** The Jobs view (#166): every scheduled job, with its run history. */
       jobs?: JobView[];
+      /** The `inbox.*` settings (#205): whether the Inbox is the default route, and when sessions park. */
+      inbox?: InboxSettings;
     }
   /** A Jobs view request was carried out, or refused (`error`, shown in the view). `id` is the saved job. */
   | { type: 'jobResult'; requestId: string; id?: string; error?: string }

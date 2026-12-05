@@ -1,5 +1,6 @@
 import type { ArchiveService } from '../core/archive';
 import type { ColumnPrefsService } from '../core/columnPrefs';
+import { readInboxSettings } from '../core/config';
 import type { Disposable } from '../core/events';
 import type { PauseService } from '../core/pauseService';
 import type { SessionStore } from '../core/sessionStore';
@@ -210,6 +211,8 @@ export class DashboardHost {
         // The Discord button is a view onto two settings, either of which can be
         // changed from the Preferences window or the other dashboard.
         if (affects('remote.enabled') || affects('remote.notificationsEnabled')) void this.pushSnapshot();
+        // The Inbox's grouping and the default route read these (#205).
+        if (affects('inbox.enabled') || affects('inbox.parkAfterMinutes')) void this.pushSnapshot();
       }),
       this.archive.onDidChange(() => this.pushSnapshot()),
       // The store only fires on material session changes, so an install that
@@ -383,6 +386,7 @@ export class DashboardHost {
       missions: this.missions?.snapshot(),
       agents: this.agents?.views(),
       jobs: this.jobs?.views(),
+      inbox: readInboxSettings(this.settings),
     };
     void this.webview.postMessage(msg);
   }

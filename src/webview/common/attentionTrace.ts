@@ -11,7 +11,17 @@
  *
  * The clock, the DOM reads and the timer are injected so this is tested without a browser.
  */
-import { newReportId, type AttentionReport, type PaneVia, type TabRoute, type TabState } from '../../shared/attention';
+import {
+  newReportId,
+  type AttentionReport,
+  type InboxActionKind,
+  type InboxActionWhere,
+  type InboxFilterKind,
+  type PaneVia,
+  type RowPeekHow,
+  type TabRoute,
+  type TabState,
+} from '../../shared/attention';
 
 export interface AttentionTraceEnv {
   now(): number;
@@ -45,14 +55,17 @@ interface Shown {
   replied: boolean;
 }
 
-/** The route a hash names, as the records spell it. */
-export function routeOfHash(hash: string | undefined): TabRoute {
+/**
+ * The route a hash names, as the records spell it. `home`: what the bare URL opens, the Inbox
+ * unless `inbox.enabled` is off (#205).
+ */
+export function routeOfHash(hash: string | undefined, home: 'inbox' | 'sessions' = 'sessions'): TabRoute {
   const h = (hash ?? '').replace(/^#\/?/, '');
   const first = h.split(/[/?]/)[0] ?? '';
   if (first === 'c') return 'conversation';
-  if (first === 'agents' || first === 'jobs' || first === 'missions' || first === 'analytics' || first === 'preferences') return first;
+  if (first === 'agents' || first === 'inbox' || first === 'jobs' || first === 'missions' || first === 'analytics' || first === 'preferences') return first;
   if (first === 'pair' || first === 'connect') return 'preferences';
-  return 'sessions';
+  return first === '' ? home : 'sessions';
 }
 
 export class AttentionTrace {
@@ -155,6 +168,21 @@ export class AttentionTrace {
     if (route === this.featureRoute) return;
     this.featureRoute = route;
     this.send({ kind: 'feature.used', route });
+  }
+
+  /** The Inbox's project filter changed (#205): which kind, never which project. */
+  inboxFilter(filter: InboxFilterKind): void {
+    this.send({ kind: 'inbox.filter', filter });
+  }
+
+  /** An Inbox action (#207): what and where, on which session. Never the reply or the command. */
+  inboxAction(session: string, action: InboxActionKind, where: InboxActionWhere): void {
+    this.send({ kind: 'inbox.action', session, action, where });
+  }
+
+  /** A row looked at without being opened (#207); `rowPeekOf` has already decided it counts. */
+  rowPeek(session: string, how: RowPeekHow, ms: number): void {
+    this.send({ kind: 'row.peek', session, how, ms });
   }
 
   private featureRoute?: TabRoute;

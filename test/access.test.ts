@@ -455,6 +455,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
       sessions: { get: () => handle, onDidChange: () => ({ dispose() {} }), list: () => [] },
       sessionRegistry: { get: () => undefined },
       sessionCounts: () => ({ hosted: 0, local: 0 }),
+      attentionNow: () => ({ total: 0, asks: 0, turns: 0, missions: 0 }),
       runBy: () => 'app',
       projects: { value: [] },
       stopSession: spy('stopSession', 'stopped'),

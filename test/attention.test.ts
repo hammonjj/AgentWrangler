@@ -249,7 +249,7 @@ describe('the recorder', () => {
     const t = rig();
     t.rec.observe([session({ key: K1, status: 'busy' }), session({ key: K2, status: 'blocked', permissionRequestId: 'p' })]);
     t.rec.sample();
-    expect(t.written.at(-1)).toMatchObject({ kind: 'load.sample', live: 2, busy: 1, permission: 1, attention: 1 });
+    expect(t.written.at(-1)).toMatchObject({ kind: 'load.sample', live: 2, busy: 1, permission: 1, attention: 1, attentionV2: 1 });
     t.advance(MIN);
     t.rec.sample();
     expect(t.kinds()).toEqual(['load.sample']);
@@ -260,6 +260,24 @@ describe('the recorder', () => {
     t.rec.sample();
     t.rec.sample();
     expect(t.written.filter((r) => r.kind === 'load.sample').map((r) => (r as { live: number }).live)).toEqual([2, 2, 0]);
+  });
+
+  it('keeps load.sample.attention at v1 and adds attentionV2 (#204)', () => {
+    const t = rig();
+    t.rec.observe([
+      session({ key: K1, status: 'blocked', permissionRequestId: 'p' }),
+      session({ key: K2, status: 'done', read: 'unread' }),
+      session({ key: 'claude:33333333-3333-3333-3333-333333333333', status: 'done', read: 'reviewed' }),
+      session({ key: 'claude:44444444-4444-4444-4444-444444444444', status: 'waiting', read: 'snoozed', snoozeUntil: Date.UTC(2026, 10, 3, 10) }),
+      session({ key: 'claude:55555555-5555-5555-5555-555555555555', status: 'done', read: 'unread' }),
+    ]);
+    t.rec.sample();
+    // v1: blocked + waiting (the snoozed waiting row counts, the done rows don't). v2: the ask + the two unread done.
+    expect(t.written.at(-1)).toMatchObject({ kind: 'load.sample', attention: 2, attentionV2: 3, waiting: 1, done: 3 });
+    // The snooze runs out: v2 rises, v1 doesn't move.
+    t.advance(2 * 3_600_000);
+    t.rec.sample();
+    expect(t.written.at(-1)).toMatchObject({ kind: 'load.sample', attention: 2, attentionV2: 4 });
   });
 
   it('writes nothing while off, and starts from a fresh baseline when back on', () => {
@@ -505,6 +523,27 @@ describe('the report', () => {
   it('weights load by how long each sample held', () => {
     expect(summary.load.live.max).toBe(2);
     expect(summary.load.needsYou.median).toBe(1);
+  });
+
+  it('has no v2 backlog for samples written before #204, and says so', () => {
+    expect(summary.attentionV2).toEqual({ peak: 0, median: 0, minutesAtLeast3: 0, minutesSampled: 0 });
+    expect(formatAttentionSummary(summary)).toContain('no samples with a v2 figure yet');
+  });
+
+  it('adds the Attention (v2) backlog from attentionV2, leaving every v1 figure as it was', () => {
+    const v2 = (atMin: number, live: number, attention: number, attentionV2: number) =>
+      r(atMin, { kind: 'load.sample', client: 'daemon', live, busy: 0, permission: 0, question: 0, plan: 0, waiting: attention, done: 0, stuck: 0, paused: 0, attention, attentionV2 });
+    const withV2 = stream.map((rec) => (rec.kind === 'load.sample' && rec.at >= T0 + 40 * MIN ? { ...rec, attentionV2: rec.at < T0 + 70 * MIN ? 4 : 1 } : rec));
+    const s = summarizeAttention([...withV2, v2(99, 1, 1, 1)], { since: T0, until: T0 + 100 * MIN });
+    // 40–70 min at 4, then 70–100 at 1.
+    expect(s.attentionV2).toEqual({ peak: 4, median: 1, minutesAtLeast3: 30, minutesSampled: 60 });
+    const v1 = summarizeAttention([...stream, v2(99, 1, 1, 1)], { since: T0, until: T0 + 100 * MIN });
+    const { attentionV2: _a, ...v1With } = s;
+    const { attentionV2: _b, ...v1Without } = v1;
+    expect(v1With).toEqual(v1Without);
+    const text = formatAttentionSummary(s);
+    expect(text).toContain('Attention (v2) backlog');
+    expect(text).toContain('peak 4, median 1, 30 min at 3 or more (of 60 min sampled)');
   });
 
   it('counts switching, notifications and the heuristic check', () => {

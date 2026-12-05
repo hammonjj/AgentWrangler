@@ -29,7 +29,7 @@ import {
 import type { AgentSession } from '../../shared/model';
 import type { ReadBy, ReadState } from '../../shared/readState';
 import type { SuppressReason } from '../../shared/notifyPolicy';
-import { attentionTotal } from '../../shared/tabAttention';
+import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import type { AttentionLog } from './attentionLog';
 
 export const LOAD_SAMPLE_MS = 60_000;
@@ -323,6 +323,12 @@ export class AttentionRecorder implements Disposable {
           return { client, kind: r.kind, state: r.state, route: r.route };
         case 'feature.used':
           return { client, kind: r.kind, feature: routeFeature(r.route), via: 'route' };
+        case 'inbox.filter':
+          return { client, kind: r.kind, filter: r.filter };
+        case 'inbox.action':
+          return { ...who, client, kind: r.kind, action: r.action, where: r.where };
+        case 'row.peek':
+          return { ...who, client, kind: r.kind, how: r.how, ms: r.ms };
         case 'notify.clicked': {
           const nid = r.tag ? this.notices.get(r.tag) : undefined;
           return { ...who, client, kind: r.kind, ...(nid ? { nid } : {}) };
@@ -349,7 +355,9 @@ export class AttentionRecorder implements Disposable {
       done: count((s) => s.status === 'done'),
       stuck: count((s) => s.status === 'stuck'),
       paused: rows.length - running.length,
-      attention: attentionTotal(this.lastSessions),
+      attention: attentionV1(this.lastSessions),
+      // D1 (#204): asks + unread finished work. Sessions only, like `attention` (no missions here).
+      attentionV2: attentionTotal(this.lastSessions, 0, at),
     };
     const last = this.lastSample;
     // Nothing live and nothing was: quiet. Nothing live now but something was: one zero sample closes the span.

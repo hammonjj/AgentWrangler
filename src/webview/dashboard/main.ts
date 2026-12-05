@@ -33,6 +33,9 @@ const PENDING_MAX_AGE_MS = 10 * 60_000;
 import { analyticsClickRef, analyticsDecision, analyticsFilterChange, analyticsHtml } from './analytics';
 import { agentsHtml, blankForm, formFor, formInput, newAgentsUiState, readForm, readMemoryForm } from './agents';
 import { createJobsController } from './jobs';
+import { inboxClick, inboxHtml, inboxSignature, newInboxUiState, saveInboxFilter } from './inbox';
+import { DEFAULT_INBOX_SETTINGS, type InboxGroup, type InboxSettings } from '../../shared/inbox';
+import { RowPeekTracker, etaPct, type InboxAskButton } from '../../shared/inboxRow';
 import { modelOptionsHtml } from './modelSelect';
 import type { JobView } from '../../shared/scheduledJobs';
 import { assignableAgents, type DurableAgentView } from '../../shared/durableAgents';
@@ -43,12 +46,12 @@ import { orderProjects } from '../../shared/projectOrder';
 import { paneApi } from '../common/paneApi';
 import { requestComposerFocus } from '../common/composerFocus';
 import { announceSwitch } from '../common/conversationSwitch';
-import { announceAttention, announceTableView, onTableViewRequest } from '../common/shellBus';
-import { attentionTotal } from '../../shared/tabAttention';
+import { announceAttention, announceInbox, announceTableView, onConversationShown, onTableViewRequest } from '../common/shellBus';
+import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
 import { onLongPress, trackTouch } from '../common/phone';
-import { noteOpenCause } from '../common/attentionCause';
+import { noteInboxAction, noteInboxFilter, noteOpenCause, noteRowPeek } from '../common/attentionCause';
 import { muteParamOf, onNoticeMute } from '../common/noticeTap';
 import {
   askLine,
@@ -83,8 +86,8 @@ import {
   type UsageWindow,
 } from '../../shared/usage';
 
-/** The table pane's views: durable agents (#179), status sections, project sections, missions (#43) and analytics (#49). */
-type TableView = 'agents' | 'status' | 'project' | 'jobs' | 'missions' | 'analytics';
+/** The table pane's views: durable agents (#179), the Inbox (#205), status sections, project sections, missions (#43) and analytics (#49). */
+type TableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions' | 'analytics';
 
 interface WebviewState {
   collapsed?: string[];
@@ -216,6 +219,80 @@ let jobViews: JobView[] | undefined;
 const jobsView = createJobsController(app, (m) => post(m), () => renderJobs(true));
 /** A snapshot arrived while the job form had focus; draw once it lets go. */
 let jobRenderDeferred = false;
+/** The Inbox (#205): its filter and fold, and the `inbox.*` settings the host last sent. */
+const inboxUi = newInboxUiState();
+let inboxSettings: InboxSettings = DEFAULT_INBOX_SETTINGS;
+/** Which keys were in which Inbox group at the last draw: time alone (a snooze ending, parking) can move a row. */
+let inboxDrawn = '';
+/** Question rows whose inline reply (the table's question stepper) is open (#207). */
+const inboxReplyOpen = new Set<string>();
+/** Rows whose inline answer was just sent: their buttons stay disabled until the next snapshot redraws them. */
+const inboxAnswering = new Set<string>();
+/**
+ * `row.peek` (#207): a pointer resting on an Inbox row for `PEEK_MIN_MS` (600 ms) or more, and
+ * leaving without opening it. Passing over the list on the way elsewhere does not count.
+ */
+const rowPeeks = new RowPeekTracker(
+  () => Date.now(),
+  (key, how, ms) => noteRowPeek(key, how, ms),
+);
+
+/** What the Inbox adds under a question row whose Reply is open: the table's own stepper (#207). */
+function inboxRowExtra(s: SessionDTO, group: InboxGroup): string {
+  if (group !== 'decision' || !s.pendingQuestion || !inboxReplyOpen.has(s.key)) return '';
+  return `<div class="irow-reply" data-key="${esc(s.key)}" data-request="${esc(s.pendingQuestion.requestId)}">${questionStepper(s.key, s.pendingQuestion.requestId, s.pendingQuestion.questions)}</div>`;
+}
+
+/** An inline ask button on an Inbox row (#207). Answers take the table card's path, so `approvals.ts` decides. */
+function runInboxAsk(key: string, button: InboxAskButton, requestId: string | undefined): void {
+  const s = sessions.find((x) => x.key === key);
+  if (!s) return;
+  rowPeeks.opened();
+  switch (button) {
+    case 'allow':
+    case 'deny':
+    case 'always':
+      inboxAnswering.add(key);
+      noteInboxAction(key, button, 'row');
+      post({ type: 'action', key, action: button, requestId });
+      render();
+      return;
+    case 'snooze':
+      inboxAnswering.add(key);
+      noteInboxAction(key, 'snooze', 'row');
+      post({ type: 'action', key, action: 'snooze', by: 'button' });
+      render();
+      return;
+    case 'reply':
+      noteInboxAction(key, 'reply', 'row');
+      // A question a runner holds is answered right here; a plan (or a question only the
+      // conversation can show) opens the conversation, whose card answers it the same way.
+      if (s.pendingQuestion && s.pendingQuestion.questions.length > 0) {
+        if (inboxReplyOpen.has(key)) inboxReplyOpen.delete(key);
+        else inboxReplyOpen.add(key);
+        render();
+        if (inboxReplyOpen.has(key)) app.querySelector<HTMLElement>(`.irow-reply[data-key="${CSS.escape(key)}"] input, .irow-reply[data-key="${CSS.escape(key)}"] textarea`)?.focus();
+        return;
+      }
+      openRow(key);
+      return;
+    case 'open':
+      openRow(key);
+      return;
+  }
+}
+
+/** Tell the shell whether the Inbox is the home route (#205). Its badge is the attention count. */
+function announceInboxState(): void {
+  announceInbox({ enabled: inboxSettings.enabled });
+}
+
+// The open conversation's row is marked in the Inbox.
+onConversationShown((a) => {
+  if (inboxUi.selectedKey === a.key) return;
+  inboxUi.selectedKey = a.key;
+  if (tableView === 'inbox') render();
+});
 
 /** Draw the Jobs view. A snapshot (`force` false) waits while a form field has focus. */
 function renderJobs(force: boolean): void {
@@ -1695,8 +1772,9 @@ function tabsHtml(): string {
     `<button role="tab" aria-selected="${tableView === view}" data-table-view="${view}" data-fk="tab:${view}"${extra}>${label}</button>`;
   // The host's count (status contract A3: each ask once, open proposals
   // included); the mission phases are the fallback for an older host.
-  // Agents that need you: the rows the Waiting section holds.
-  const needYou = attentionTotal(sessions);
+  // The rows the Waiting section holds (the v1 count): this tab describes that section, while
+  // the title, favicon and `aw status` show D1's count (#204).
+  const needYou = attentionV1(sessions);
   const status = tab('status', `Status${needYou > 0 ? ` <span class="tabcount">${needYou}</span>` : ''}`, needYou > 0 ? ` title="${needYou} agent${needYou === 1 ? '' : 's'} waiting for you"` : '');
   return `<div class="tabletabs" role="tablist" aria-label="Table view">${status}${tab('project', 'Project')}</div>`;
 }
@@ -1733,6 +1811,14 @@ function render(): void {
   // Orchestration was turned off (or never on): there is no Missions view to be on.
   if ((tableView === 'missions' || tableView === 'analytics') && !missionsSnap) tableView = sessionGrouping;
   announce(false);
+  if (tableView === 'inbox') {
+    menuPosition = undefined; // no column picker here; the row menu stays (it is drawn by `rowMenuHtml`)
+    const now = Date.now();
+    inboxDrawn = inboxSignature(sessions, inboxSettings, inboxUi, now);
+    // Its own route (the shell's Inbox link), so no session tabs above it.
+    paint(`${bannerHtml()}${rowMenuHtml()}${inboxHtml(sessions, inboxSettings, { now, ui: inboxUi, extra: inboxRowExtra, answering: inboxAnswering })}`);
+    return;
+  }
   if (tableView === 'agents') {
     // Typing in the agent form: a snapshot must not replace the field under the caret.
     const active = document.activeElement;
@@ -1918,8 +2004,13 @@ vscodeApi.onMessage((body) => {
     hostSessions = m.sessions;
     dismissals.settle(hostSessions);
     sessions = dismissals.apply(hostSessions);
+    // A sent answer is settled by now, one way or the other: redraw the rows from what happened.
+    inboxAnswering.clear();
+    for (const key of inboxReplyOpen) if (!sessions.some((s) => s.key === key && s.pendingQuestion)) inboxReplyOpen.delete(key);
     missionsSnap = m.missions;
     announceAttention(attentionTotal(sessions, missionsSnap?.attention ?? 0));
+    if (m.inbox) inboxSettings = m.inbox;
+    announceInboxState();
     // A route that asked for Missions before anything said whether there are any.
     if (!snapshotSeen && pendingView && missionsSnap) {
       tableView = pendingView;
@@ -2091,7 +2182,8 @@ app.addEventListener('contextmenu', (e) => {
   // to close the very session that is waiting on the answer.
   if (target.closest('tr.permrow')) return;
 
-  const row = target.closest('tr.row') as HTMLElement | null;
+  // An Inbox row (#205) offers the same menu as a table row.
+  const row = target.closest('tr.row, li.irow') as HTMLElement | null;
   if (!row) return;
   e.preventDefault();
   openRowMenu(row.dataset.key!, (e as MouseEvent).clientX, (e as MouseEvent).clientY);
@@ -2100,6 +2192,7 @@ app.addEventListener('contextmenu', (e) => {
 // A finger has no right-click, and iOS Safari never sends `contextmenu`: a
 // long-press on a row opens the same menu (#134).
 onLongPress(app, 'tr.row', (row, x, y) => openRowMenu(row.dataset.key!, x, y));
+onLongPress(app, 'li.irow', (row, x, y) => openRowMenu(row.dataset.key!, x, y));
 
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -2137,13 +2230,28 @@ trackTouch(app);
 new ResizeObserver(measure).observe(app);
 window.addEventListener('resize', measure);
 
+// `row.peek` (#207): a mouse or pen resting on an Inbox row. Touch has no hover, so it never peeks.
+// Tracked by key: the redraw on each snapshot replaces the element under a resting pointer.
+app.addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'touch' || tableView !== 'inbox') return;
+  const key = (e.target as HTMLElement).closest<HTMLElement>('li.irow')?.dataset.key;
+  if (key) rowPeeks.over(key);
+  else rowPeeks.out();
+});
+app.addEventListener('pointerleave', () => rowPeeks.out());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) rowPeeks.out();
+});
+
 // A focused row or section header answers Enter and Space as it answers a
 // click (#133): opening a conversation must not need a pointer. Only when the
 // row itself has focus — a button inside it handles its own keys.
 app.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
   const target = e.target as HTMLElement;
-  if (!(target instanceof HTMLTableRowElement) || !target.matches('tr.row, tr.sec, tr.subrow-item.openable')) return;
+  const tableRow = target instanceof HTMLTableRowElement && target.matches('tr.row, tr.sec, tr.subrow-item.openable');
+  const inboxRow = target instanceof HTMLLIElement && target.matches('li.irow');
+  if (!tableRow && !inboxRow) return;
   e.preventDefault();
   // #201's records tell a keyboard open from a pointer one.
   noteOpenCause('keyboard');
@@ -2177,6 +2285,34 @@ app.addEventListener('click', (e) => {
     if (tableView === 'analytics') queryAnalytics();
     render();
     return;
+  }
+
+  if (tableView === 'inbox') {
+    const intent = inboxClick(target);
+    if (intent?.type === 'open') {
+      // The table's own row-click path, and its `pane.opened` `via: row`.
+      rowPeeks.opened();
+      openRow(intent.key);
+      return;
+    }
+    if (intent?.type === 'ask') {
+      runInboxAsk(intent.key, intent.button, intent.requestId);
+      e.stopPropagation();
+      return;
+    }
+    if (intent?.type === 'fold') {
+      inboxUi.foldOpen = !inboxUi.foldOpen;
+      render();
+      return;
+    }
+    if (intent?.type === 'filter') {
+      if (inboxUi.filter.project === intent.project) return;
+      inboxUi.filter = intent.project !== undefined ? { project: intent.project } : {};
+      saveInboxFilter(inboxUi);
+      noteInboxFilter(intent.project !== undefined ? 'project' : 'all');
+      render();
+      return;
+    }
   }
 
   if (tableView === 'jobs' && jobsView.click(target, jobViews, currentProject())) return;
@@ -2334,7 +2470,8 @@ app.addEventListener('click', (e) => {
   const ptoggle = target.closest('button.ptoggle') as HTMLElement | null;
   const pbtn = target.closest('button.pbtn') as HTMLButtonElement | null;
   const qnav = target.closest<HTMLButtonElement>('button[data-qnav]');
-  const permRow = target.closest('tr.permrow') as HTMLElement | null;
+  // An Inbox question row's inline reply (#207) is the same stepper, so it takes the same path.
+  const permRow = target.closest('tr.permrow, .irow-reply') as HTMLElement | null;
   const subrow = target.closest('tr.subrow') as HTMLElement | null;
   const pr = target.closest('.pr') as HTMLElement | null;
   const row = target.closest('tr.row') as HTMLElement | null;
@@ -2503,11 +2640,20 @@ setInterval(() => {
     const [startedAtMs, blockedMs, p50Ms, p90Ms] = el.dataset.eta!.split(',').map(Number);
     el.textContent = etaText(workingElapsedMs({ startedAtMs, blockedMs, toolCalls: 0 }, now), p50Ms, p90Ms);
   }
+  // The Inbox's running rows (#207): the bar moves with the ETA it sits beside.
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-eta-bar]'))) {
+    const [startedAtMs, blockedMs, p50Ms, p90Ms] = el.dataset.etaBar!.split(',').map(Number);
+    const elapsed = workingElapsedMs({ startedAtMs, blockedMs, toolCalls: 0 }, now);
+    el.style.width = `${etaPct(elapsed, p50Ms, p90Ms)}%`;
+    el.parentElement?.classList.toggle('late', elapsed >= p90Ms);
+  }
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-resets-at]'))) {
     const resetsAtMs = Number(el.dataset.resetsAt);
     const countdown = resetsInText(now, resetsAtMs);
     el.textContent = el.dataset.fiveHour === 'true' ? `${countdown} (${resetsAtLocalTime(resetsAtMs)})` : countdown;
   }
+  // A snooze ending or a session parking is a matter of time, not of a snapshot (#205).
+  if (tableView === 'inbox' && !rowMenu && inboxSignature(sessions, inboxSettings, inboxUi, now) !== inboxDrawn) render();
 }, 10_000);
 
 post({ type: 'ready' });

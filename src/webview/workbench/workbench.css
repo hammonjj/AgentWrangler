@@ -201,6 +201,20 @@ body.aw-app #wb {
   color: var(--vscode-list-activeSelectionForeground);
 }
 
+/* The Inbox link's count (#205): the attention number the title shows. */
+#awBar .aw-nav-badge {
+  display: inline-block;
+  min-width: 1.2em;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 0.82em;
+  font-weight: 700;
+  text-align: center;
+  color: var(--vscode-editor-background);
+  background: var(--aw-ask);
+}
+
 #awBar .aw-nav a:focus-visible,
 #awBar .aw-bar-back:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);

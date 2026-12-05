@@ -66,6 +66,19 @@ const attentionShown = topic<number>();
 export const announceAttention = (count: number): void => attentionShown.emit(count);
 export const onAttention = (l: Listener<number>): (() => void) => attentionShown.on(l);
 
+// ---- the Inbox (#205) ----
+
+export interface InboxAnnouncement {
+  /** `inbox.enabled`: the Inbox is the home route (`#/`). */
+  enabled: boolean;
+}
+
+const inboxShown = topic<InboxAnnouncement>();
+
+/** The dashboard, on every snapshot: the Inbox setting. Cheap to repeat. The badge comes from `onAttention`. */
+export const announceInbox = (a: InboxAnnouncement): void => inboxShown.emit(a);
+export const onInbox = (l: Listener<InboxAnnouncement>): (() => void) => inboxShown.on(l);
+
 // ---- the conversation ----
 
 export interface ConversationAnnouncement {
