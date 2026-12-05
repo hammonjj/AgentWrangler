@@ -41,6 +41,7 @@ Kinds are namespaced and stable. A reader ignores kinds it does not know, so lat
 | `session.lifecycle` | `action: started \| ended \| closed \| archived \| unarchived \| paused \| resumed \| taken-over \| released \| assigned \| unassigned`; `where: aw \| terminal \| editor \| other` on `started`; `how: x \| menu` on `closed` | `started`, `ended`, `archived`, `unarchived`, `paused`, `resumed`, `taken-over`, `released`: the diff (new session; status `ended` or gone; the `archived`, `paused` and `runnerOwned` decorations). `closed`: `SessionActions.closeSession` when it really closed. `assigned`/`unassigned`: the durable agents' `assign` |
 | `notify.sent` | `notify: waiting \| done \| ask`, `channel: tab \| mac \| discord \| push` | `daemon/clients.ts` for tabs, the host's own banner and Web Push (only `attention:` notices, and only when one was actually delivered); `createApp`'s done notice for Discord |
 | `load.sample` | `live`, `busy`, `permission`, `question`, `plan`, `waiting`, `done`, `stuck`, `paused`, `attention` (`attentionTotal`) | The recorder, every 60 s while any session is live; skipped when nothing changed since the last one, but written at least every 10 min |
+| `session.read` | `read: unread \| reviewed \| snoozed`, `by: button \| key \| swipe \| reply \| outside \| close \| archive \| snooze-expired \| migration \| auto`, `snoozeMs` on a snooze; `client` when a person's request caused it | `src/core/readStateService.ts` (#203, triage inbox S1): exactly one per transition, none for a no-op |
 
 "Added to a section" from the brief has no source today: sections follow status, and there is
 no user action that files a session into one. The kind is reserved for when there is.
@@ -63,12 +64,23 @@ anything oversized are dropped), admits it through `authorize()` as `attention.r
 | `compose.sent` | `queued` (the session was busy, so the message waits), `hadAttachment`. No text |
 | `tab.visibility` | `state: visible \| hidden \| focus \| blur`, `route: sessions \| agents \| jobs \| missions \| analytics \| preferences \| conversation`; repeats dropped, at most one a second |
 | `notify.clicked` | `nid`: the `notify.sent` record it answers, when the daemon still has it |
+| `feature.used` | `route` (same values as `tab.visibility`), recorded as `feature: route.<route>`, `via: route`. Once per entry into a different route, and once when the tab connects (#214) |
 
 `via` is known from what caused the conversation to change: the table's row click or a
 keyboard Enter on a row (a DOM event from the table to the shim), the shell's route
 (`deeplink` on load, `back` on history back), a tapped notification, *Open in tab*. A
 conversation that arrives with no cause is `auto-ask` when the session is asking, else
 `other`. A re-`init` of the conversation already shown (a reconnect) is not a new look.
+
+### Feature usage (#214)
+
+`feature.used` is `{ feature, via: route \| cli }`. `feature` is a fixed name: `route.<route>` from
+a tab, `cli.<command>` (`cli.sessions`, `cli.jobAdd`…) or `cli.<command>.<action>` (`cli.web.open`,
+`cli.daemon.status`, `cli.mission.finish`) from `aw`. Never an argument, id, path or text. `aw`
+appends its record straight to the local log (so it works with the daemon stopped) and skips
+`help`, `version` and `metrics`. Same gate (`telemetry.attention`) and retention as the rest.
+`aw metrics attention` ends with a *Feature usage* table (count and time since last use, most used
+first); `--json` has it as `features`.
 
 ## Privacy
 

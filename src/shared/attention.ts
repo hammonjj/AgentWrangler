@@ -42,6 +42,7 @@ export type NotifyChannel = 'tab' | 'mac' | 'discord' | 'push';
 export type PaneVia = 'row' | 'notification' | 'keyboard' | 'deeplink' | 'auto-ask' | 'new-tab' | 'back' | 'other';
 export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'missions' | 'analytics' | 'preferences' | 'conversation';
 export type TabState = 'visible' | 'hidden' | 'focus' | 'blur';
+export type FeatureVia = 'route' | 'cli';
 
 export const PANE_VIAS: readonly PaneVia[] = ['row', 'notification', 'keyboard', 'deeplink', 'auto-ask', 'new-tab', 'back', 'other'];
 export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation'];
@@ -85,6 +86,8 @@ export type AttentionRecord = Base &
     | { kind: 'notify.clicked'; nid?: string }
     /** Triage read state (#203): one per transition. `snoozeMs`: how long a snooze was set for. */
     | { kind: 'session.read'; read: ReadState; by: ReadBy; snoozeMs?: number }
+    /** A feature was used (#214): `feature` is a fixed name (`route.missions`, `cli.job.add`), never an argument. */
+    | { kind: 'feature.used'; feature: string; via: FeatureVia }
   );
 
 export type AttentionKind = AttentionRecord['kind'];
@@ -97,6 +100,8 @@ export type AttentionReport = { id: string; session?: string } & (
   | { kind: 'tab.visibility'; state: TabState; route: TabRoute }
   /** `tag`: the notice's tag, which the daemon maps back to its `notify.sent`. */
   | { kind: 'notify.clicked'; tag?: string }
+  /** The tab moved to a workbench route (#214). */
+  | { kind: 'feature.used'; route: TabRoute }
 );
 
 /** A report id: short, URL-safe, random; not a secret. */
@@ -148,9 +153,17 @@ export function parseAttentionReport(body: unknown): AttentionReport | undefined
     case 'notify.clicked':
       if (m.tag !== undefined && (typeof m.tag !== 'string' || !NOTICE_TAG.test(m.tag))) return undefined;
       return { ...base, kind: 'notify.clicked', ...(m.tag !== undefined ? { tag: m.tag as string } : {}) };
+    case 'feature.used':
+      if (!TAB_ROUTES.includes(m.route as TabRoute)) return undefined;
+      return { ...base, kind: 'feature.used', route: m.route as TabRoute };
     default:
       return undefined;
   }
+}
+
+/** The feature name a workbench route is recorded under. */
+export function routeFeature(route: TabRoute): string {
+  return `route.${route}`;
 }
 
 /** What a notice's tag says it was about (`attention:<key>:<status>`), or undefined for any other notice. */
