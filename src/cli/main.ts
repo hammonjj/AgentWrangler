@@ -77,6 +77,7 @@ import {
 import { readOfflineView } from './offline';
 import { runDaemonCommand } from './daemon';
 import { coreDaemonAgentFor } from '../node/coreDaemonAgent';
+import { recordCliUse } from './featureUse';
 import { ATTENTION_DIR, readAttentionRecords } from '../core/telemetry/attentionLog';
 import { formatAttentionSummary, summarizeAttention } from '../core/telemetry/attentionReport';
 
@@ -111,6 +112,8 @@ async function run(argv: string[]): Promise<number> {
   }
 
   const dirs = defaultRunDirs();
+  // Which command ran, for `aw metrics attention` (#214); the name only.
+  recordCliUse(cmd, dirs.userDataDir);
   // Before connecting: the daemon commands work whether or not anything answers.
   if (cmd.kind === 'daemon') return daemonCommand(cmd, dirs);
   // Read from the data folder: no daemon or browser needed.
