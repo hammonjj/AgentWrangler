@@ -122,6 +122,8 @@ import { ProjectsService } from '../claude/projects';
 import { transcriptPathFor } from '../claude/transcriptHistory';
 import { fetchUsage } from '../claude/usageFetch';
 import { ArchiveService } from '../core/archive';
+import { ReadStateService } from '../core/readStateService';
+import { clientReadBy, validSnoozeUntil } from '../shared/readState';
 import { attentionNotice } from '../core/menuBar';
 import { DecoratedSessions } from '../core/sessionView';
 import { ColumnPrefsService } from '../core/columnPrefs';
@@ -232,6 +234,8 @@ export interface AgentWranglerApp {
   sessionRegistry: SessionRegistry;
   runnerOwnership: RunnerOwnership;
   archive: ArchiveService;
+  /** Triage read state (#203): unread, reviewed, snoozed; decorated onto the store. */
+  readState: ReadStateService;
   nicknames: NicknameService;
   columns: ColumnPrefsService;
   /** Every model the CLIs report, by capability, with AW's tier for each (#29). */
@@ -759,6 +763,20 @@ export function createApp(host: HostServices): AgentWranglerApp {
   }
   const attention = new AttentionRecorder({ log: attentionLog }).start();
   host.subscribe(attention);
+  // Triage read state (#203): unread / reviewed / snoozed per live session, in `state.json`,
+  // decorated onto the store so every client sees one value. It watches the decorated list
+  // (below, once `remoteSessions` exists) and Claude Code's prompt hooks for work done outside.
+  const readState = new ReadStateService({
+    storage: host.globalState,
+    record: (key, read, by, extra) => attention.readChanged(key, read, by, extra),
+    // S8 adds the setting to Preferences; the migration already honours it.
+    parkAfterMs: () => Math.max(0, Number(host.settings.get<number>('inbox.parkAfterMinutes', 120)) || 0) * 60_000,
+    log,
+  });
+  host.subscribe(readState);
+  store.useReadState((key) => readState.view(key));
+  host.subscribe(readState.onDidChange(() => store.readStateApplied()));
+  host.subscribe(provider.onPromptSubmitted((e) => readState.promptSubmitted('claude', e.sessionId)));
   // Local observability (§19.4, #51): attempt and local-call records, folded per local model.
   const localMetrics = new LocalMetricsIndex();
   host.subscribe(localMetrics);
@@ -2906,6 +2924,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
       return confirmAndCloseSession(s, opts ?? {}).then((closed) => {
         // The row's × passes `confirmOnlyIfWorking`; the menu, the tray and `aw stop` do not.
         if (closed) attention.lifecycle(key, 'closed', { how: opts?.confirmOnlyIfWorking ? 'x' : 'menu', client });
+        // Closing is dealing with it (#203).
+        if (closed) readState.set(key, 'reviewed', 'close', { client });
         return closed;
       });
     },
@@ -2966,6 +2986,13 @@ export function createApp(host: HostServices): AgentWranglerApp {
       log,
       answered: (key, ask, answer) => attention.askAnswered(key, ask, answer, clientOf(currentRequest())),
     }),
+    // Triage read state (#203): from every client, through `authorize` at its dispatcher.
+    markReviewed: (key, by) => readState.set(key, 'reviewed', clientReadBy(by), { client: clientOf(currentRequest()) }),
+    markUnread: (key, by) => readState.set(key, 'unread', clientReadBy(by), { client: clientOf(currentRequest()) }),
+    snooze: (key, until, by) =>
+      validSnoozeUntil(until, Date.now())
+        ? readState.set(key, 'snoozed', clientReadBy(by), { until, client: clientOf(currentRequest()) })
+        : 'unchanged',
   };
 
   // One microphone, so one recorder for the whole process however many panes are open.
@@ -3017,6 +3044,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
   host.subscribe(remoteSessions);
   // Attention records (#201) diff the decorated list: archive, pause and runner state included.
   host.subscribe(remoteSessions.onDidUpdate(() => attention.observe(remoteSessions.sessions)));
+  // Read state (#203) watches the same list: turns ending, archives, ended sessions to prune.
+  host.subscribe(remoteSessions.onDidUpdate(() => readState.observe(remoteSessions.sessions)));
   /**
    * Remote control (`host.remoteInProcess`: the core daemon, #138). The core
    * does not come and go, so Discord runs right here:
@@ -3480,6 +3509,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     restartCodexServer,
     runnerOwnership,
     archive,
+    readState,
     nicknames,
     columns,
     models,

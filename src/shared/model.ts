@@ -198,6 +198,17 @@ export interface AgentSession {
    */
   childOf?: { agentId: string; agentName: string; childId: string; parentKey?: string };
   /**
+   * Triage read state (#203, `shared/readState.ts`; the store decorates from the daemon's
+   * `ReadStateService`, so every client sees the same value). `unread`: a turn ended in
+   * `waiting`/`done` and nobody reviewed it; `reviewed`; `snoozed` until `snoozeUntil`. Absent
+   * for `ended` sessions. Opening the conversation does not change it.
+   */
+  read?: import('./readState').ReadState;
+  /** ms epoch a snooze ends, when `read` is `snoozed`. */
+  snoozeUntil?: number;
+  /** Parked by hand (S8 of the triage inbox; persisted with the read state). Not set by anything yet. */
+  parked?: boolean;
+  /**
    * Its process is stopped (SIGSTOP) and spending nothing until resumed (host
    * decorates from PauseService). A paused session keeps whatever `status` it
    * had when it was frozen — that status is simply no longer moving, which is

@@ -82,6 +82,8 @@ export class HookLog implements Disposable {
   private cursors = new Map<string, FileCursor>();
   private changeEmitter = new Emitter<void>();
   private turnEmitter = new Emitter<number>();
+  private promptEmitter = new Emitter<{ sessionId: string; atMs: number }>();
+  private promptsSeen: { sessionId: string; atMs: number }[] = [];
   private watcher?: fsSync.FSWatcher;
   private timers = new Map<string, NodeJS.Timeout>();
   private dir: string;
@@ -101,6 +103,13 @@ export class HookLog implements Disposable {
 
   /** Fires with the working duration (ms) of each turn observed reaching Stop. */
   onTurnCompleted = (listener: (durationMs: number) => void): Disposable => this.turnEmitter.event(listener);
+
+  /**
+   * Fires for each `UserPromptSubmit` a person typed (never a background task's notification,
+   * never a backlog replay), after the read that saw it is applied (#203). From any client:
+   * a terminal, an editor, or a session Agent Wrangler runs; the listener tells them apart.
+   */
+  onPromptSubmitted = (listener: (e: { sessionId: string; atMs: number }) => void): Disposable => this.promptEmitter.event(listener);
 
   /** Authoritative state for a session id (lowercased), if hooks have reported it. */
   get(sessionId: string): HookSessionState | undefined {
@@ -318,6 +327,8 @@ export class HookLog implements Disposable {
 
     // Fired after the pass so a listener always sees fully-applied state.
     for (const ms of completedTurns) this.turnEmitter.fire(ms);
+    const prompts = this.promptsSeen.splice(0);
+    for (const p of prompts) this.promptEmitter.fire(p);
     return changed;
   }
 
@@ -337,6 +348,10 @@ export class HookLog implements Disposable {
       // all measure ~0 against a shared receipt time — never baseline data.
       if (!backlog && after.lastTurnMs !== undefined && after.lastTurnMs !== before?.lastTurnMs) {
         completedTurns.push(after.lastTurnMs);
+      }
+      // A person's prompt, watched arriving (a backlog replay is history, not a new prompt).
+      if (!backlog && event.hookEventName === 'UserPromptSubmit' && event.promptFrom === 'person') {
+        this.promptsSeen.push({ sessionId: event.sessionId, atMs: event.receivedAtMs });
       }
       // A turn whose start we only inferred from the backlog has an unknowable
       // age; flagged here so nothing downstream renders it as elapsed time.
@@ -395,6 +410,7 @@ export class HookLog implements Disposable {
     this.watcher?.close();
     this.changeEmitter.dispose();
     this.turnEmitter.dispose();
+    this.promptEmitter.dispose();
     this.states.clear();
     this.cursors.clear();
   }

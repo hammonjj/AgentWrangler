@@ -31,6 +31,9 @@ export const SESSION_ACTION_NAMES: { readonly [K in keyof SessionActions]: Actio
   decidePermission: 'session.decide',
   answerQuestion: 'session.decide',
   decidePlan: 'session.decide',
+  markReviewed: 'session.markReviewed',
+  markUnread: 'session.markUnread',
+  snooze: 'session.snooze',
 };
 
 /** A refused action that has a caller waiting on its outcome. */
@@ -75,5 +78,9 @@ export function guardSessionActions(actions: SessionActions, access: BoundAccess
       ok(n.answerQuestion, key) ? actions.answerQuestion(key, requestId, answers) : denied(n.answerQuestion),
     decidePlan: (key, requestId, approve, feedback) =>
       ok(n.decidePlan, key) ? actions.decidePlan(key, requestId, approve, feedback) : denied(n.decidePlan),
+    // Refused, nothing changed; the caller reads that as the session not being there to change.
+    markReviewed: (key, by) => (ok(n.markReviewed, key) ? actions.markReviewed(key, by) : 'gone'),
+    markUnread: (key, by) => (ok(n.markUnread, key) ? actions.markUnread(key, by) : 'gone'),
+    snooze: (key, until, by) => (ok(n.snooze, key) ? actions.snooze(key, until, by) : 'gone'),
   };
 }

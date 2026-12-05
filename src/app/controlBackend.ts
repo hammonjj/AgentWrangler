@@ -94,6 +94,8 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     archived: app.archive.isArchived(s.key),
     runBy: app.runBy(s.sessionId),
     blockedOn: s.status === 'blocked' ? s.blockedReason : undefined,
+    ...(s.read ? { read: s.read } : {}),
+    ...(s.snoozeUntil !== undefined ? { snoozeUntil: s.snoozeUntil } : {}),
   });
 
   /** Any row, archived or not: a command naming an id means that id. */
@@ -236,6 +238,8 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       }
       const outcome: ControlCommandOutcome = await handle.send(text);
       if (outcome === 'applied') deps.flash?.(`aw sent a message to ${displayTitle(s)}`);
+      // Replying is reviewing (#203).
+      if (outcome === 'applied') app.readState.noteSent(s.key, 'cli');
       return { outcome };
     },
 
@@ -245,7 +249,17 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       const outcome = await app.stopSession(s.key, { force });
       if (outcome === 'gone') throw new ControlError(RPC_NOT_FOUND, `no session matches "${ref}"`);
       if (outcome === 'stopped') deps.flash?.(`aw stopped ${displayTitle(s)}`);
+      // Closing is dealing with it (#203).
+      if (outcome === 'stopped') app.readState.set(s.key, 'reviewed', 'close', { client: 'cli' });
       return outcome;
+    },
+
+    setRead(ref, read, until) {
+      const s = find(ref);
+      admit(read === 'reviewed' ? 'session.markReviewed' : read === 'unread' ? 'session.markUnread' : 'session.snooze', s.key);
+      const outcome = app.readState.set(s.key, read, 'button', { until, client: 'cli' });
+      const view = app.readState.view(s.key);
+      return { outcome, read: view.read, ...(view.snoozeUntil !== undefined ? { snoozeUntil: view.snoozeUntil } : {}) };
     },
 
     rename(ref, name) {

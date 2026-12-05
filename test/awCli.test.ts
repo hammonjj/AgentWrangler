@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { agentEnvironment, harnessOf, originOf, parseArgs } from '../src/cli/args';
+import { agentEnvironment, agentShellRefusal, harnessOf, originOf, parseArgs } from '../src/cli/args';
 import { AttachRenderer, ATTACH_BACKLOG, renderBlock } from '../src/cli/attach';
 import {
   ago,
@@ -379,6 +379,28 @@ describe('aw rename', () => {
     expect(parseArgs(['rename', '--clear', 'x'])).toEqual({ error: 'aw rename: give a name or --clear, not both.' });
     expect(parseArgs(['rename', 'x', '--session'])).toHaveProperty('error');
     expect(parseArgs(['rename', 'x', '--force'])).toEqual({ error: 'aw rename: unknown option --force' });
+  });
+});
+
+describe('aw review / unread / snooze (#203)', () => {
+  it('names a session and, for snooze, how long (default 1h)', () => {
+    expect(parseArgs(['review', 'abcd'])).toEqual({ kind: 'read', ref: 'abcd', read: 'reviewed', json: false });
+    expect(parseArgs(['unread', 'abcd', '--json'])).toEqual({ kind: 'read', ref: 'abcd', read: 'unread', json: true });
+    expect(parseArgs(['snooze', 'abcd'])).toEqual({ kind: 'read', ref: 'abcd', read: 'snoozed', snooze: '1h', json: false });
+    expect(parseArgs(['snooze', 'abcd', 'tomorrow'])).toEqual({ kind: 'read', ref: 'abcd', read: 'snoozed', snooze: 'tomorrow', json: false });
+  });
+
+  it('explains what is missing or wrong', () => {
+    expect(parseArgs(['review'])).toEqual({ error: 'aw review: which session? Give its id.' });
+    expect(parseArgs(['review', 'abcd', 'efgh'])).toEqual({ error: 'aw review: unexpected "efgh"' });
+    expect(parseArgs(['snooze', 'abcd', '5m'])).toEqual({ error: 'aw snooze: how long? 1h, 3h or tomorrow (not "5m")' });
+    expect(parseArgs(['unread', 'abcd', '--force'])).toEqual({ error: 'aw unread: unknown option --force' });
+  });
+
+  it('is refused in an agent shell: reviewing is the person\'s call', () => {
+    const cmd = parseArgs(['review', 'abcd']);
+    expect(agentShellRefusal(cmd as never, 'a Claude Code session')).toMatch(/^aw review: refused/);
+    expect(agentShellRefusal(cmd as never, undefined)).toBeUndefined();
   });
 });
 

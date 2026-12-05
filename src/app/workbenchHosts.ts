@@ -7,6 +7,7 @@
  */
 import type { AgentWranglerApp } from './createApp';
 import type { RequestContext } from '../core/access';
+import { clientOf } from '../core/telemetry/attentionRecorder';
 import { DictationSetupError, defaultModelPath } from '../core/dictation';
 import type { HostServices } from '../host/hostServices';
 import { ConversationHost, type ConversationHostUi } from '../ui/conversation/conversationHost';
@@ -77,6 +78,8 @@ export function createWorkbenchHosts(
     access,
     app.taskPanes,
     app.agentConversations,
+    // Read state (#203): a message from this browser marks the session reviewed `by: reply`.
+    (key) => app.readState.noteSent(key, clientOf(context)),
   );
   const prefs = preferences ? new PreferencesHost(paneChannel(transport, 'preferences'), preferences, access) : undefined;
   return { dashboard, conversation, ...(prefs ? { preferences: prefs } : {}) };

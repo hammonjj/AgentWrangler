@@ -2,6 +2,7 @@ import type { AgentSession } from '../shared/model';
 import { compareSessions, needsUser } from '../shared/model';
 import { toastAllowed, withDerivedState } from '../shared/orchestration/delegatedState';
 import type { Mission } from '../shared/orchestration/types';
+import type { ReadView } from '../shared/readState';
 import { Emitter, type Disposable, type Listener } from './events';
 import type { AgentProvider } from './provider';
 
@@ -79,6 +80,10 @@ function materialFingerprint(s: AgentSession): string {
     s.rateLimit ? `${s.rateLimit.category}:${s.rateLimit.resetAtMs ?? ''}` : '',
     s.pendingQuestion?.requestId ?? '',
     s.pendingPlan?.requestId ?? '',
+    // Read state (#203) changes nothing a provider scan sees; every client must get the new value.
+    s.read ?? '',
+    s.snoozeUntil ?? '',
+    s.parked ? 'parked' : '',
     // Memoized per turn, so it changes only when a turn does; small and bounded.
     s.turnDigest ? JSON.stringify(s.turnDigest) : '',
   ].join('\u0000');
@@ -91,6 +96,22 @@ function materialFingerprint(s: AgentSession): string {
  */
 function becameNotable(prev: AgentSession, next: AgentSession): boolean {
   return !notable(prev.status) && prev.status !== 'ended' && notable(next.status) && toastAllowed(next);
+}
+
+/** The read-state fields on a live session; an ended one has none. */
+function withRead(s: AgentSession, lookup: (key: string) => ReadView | undefined): AgentSession {
+  // A row re-decorated from its previous decoration must not keep a stale snooze or park.
+  const { read: _r, snoozeUntil: _u, parked: _p, ...rest } = s;
+  const bare = _r === undefined && _u === undefined && _p === undefined ? s : (rest as AgentSession);
+  if (bare.status === 'ended') return bare;
+  const v = lookup(bare.key);
+  if (!v) return bare;
+  return {
+    ...bare,
+    read: v.read,
+    ...(v.snoozeUntil !== undefined ? { snoozeUntil: v.snoozeUntil } : {}),
+    ...(v.parked ? { parked: true } : {}),
+  };
 }
 
 export class SessionStore implements Disposable {
@@ -118,6 +139,8 @@ export class SessionStore implements Disposable {
   private usageFor: (sessionId: string) => AgentSession['usage'] = () => undefined;
   /** The missions a session delegated (by origin key), for the derived orchestration state (#101). */
   private missionsFor: (key: string) => readonly Mission[] = () => [];
+  /** The daemon's read state for a session (#203), applied here so every surface and client sees one value. */
+  private readFor: (key: string) => ReadView | undefined = () => undefined;
   /** What each provider last said, before decoration: every re-derivation starts from this, never from its own output. */
   private raw = new Map<string, AgentSession>();
 
@@ -157,6 +180,20 @@ export class SessionStore implements Disposable {
   }
 
   /**
+   * Read state (#203; `ReadStateService`). Applied here, like nicknames, because the table,
+   * the conversation pane, the remote layer and `aw` all read the store: a laptop marking a
+   * session reviewed and a paired phone see the same snapshot.
+   */
+  useReadState(lookup: (key: string) => ReadView | undefined): void {
+    this.readFor = lookup;
+  }
+
+  /** Re-apply read state and fire for the rows it changed: a review touches nothing a scan sees. */
+  readStateApplied(): void {
+    this.redecorate();
+  }
+
+  /**
    * The nickname for a key the store may not hold — the conversation pane
    * builds a session of its own for a runner that has not registered yet, and
    * it should not be the one surface that ignores a rename.
@@ -186,7 +223,7 @@ export class SessionStore implements Disposable {
       ? current
       : { ...current, ...(nickname === undefined ? {} : { nickname }), ...(usage === undefined ? {} : { usage }) };
     // Last, over the provider's own reading of the turn: §5.1 of the status contract.
-    return withDerivedState(named, this.missionsFor(s.key), Date.now());
+    return withRead(withDerivedState(named, this.missionsFor(s.key), Date.now()), this.readFor);
   }
 
   /**

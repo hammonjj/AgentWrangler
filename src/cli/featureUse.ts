@@ -27,6 +27,9 @@ export function cliFeatureName(cmd: Command): string | undefined {
       return `cli.${cmd.kind}.${cmd.action}`;
     case 'missionAct':
       return `cli.mission.${cmd.act}`;
+    // Named by the command typed (#203): review, unread or snooze.
+    case 'read':
+      return `cli.${cmd.read === 'reviewed' ? 'review' : cmd.read === 'unread' ? 'unread' : 'snooze'}`;
     default:
       return `cli.${cmd.kind}`;
   }

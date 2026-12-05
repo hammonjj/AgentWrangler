@@ -178,6 +178,8 @@ export class ConversationHost {
     private tasks?: TaskPaneSource,
     /** Durable agents' empty conversations (#179). */
     private agents?: AgentConversations,
+    /** A person's message reached this session from the pane: replying is reviewing (#203). */
+    private onSent?: (key: string) => void,
   ) {
     this.subs.push(
       webview.onDidReceiveMessage((m: ConversationToHost) => void this.onMessage(m)),
@@ -701,6 +703,7 @@ export class ConversationHost {
             if (sendSource?.send) await sendSource.send(m.text, m.images);
             else if (sendKey) await this.actions.adoptAndSend(sendKey, m.text, m.images, controller.signal);
             else throw new Error('No conversation selected.');
+            if (sendKey) this.onSent?.(sendKey);
           }
           this.post({ type: 'sendResult', requestId: m.requestId ?? '', adopted: !delegated && sendSource?.kind === 'transcript' });
         } catch (error) {

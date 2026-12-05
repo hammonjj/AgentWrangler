@@ -153,6 +153,10 @@ export class ClaudeProvider implements AgentProvider {
     return this.hooks.get(sessionId)?.appliedEffort;
   }
 
+  /** A person's `UserPromptSubmit`, as the hooks report it (#203; see `HookLog.onPromptSubmitted`). */
+  onPromptSubmitted = (listener: (e: { sessionId: string; atMs: number }) => void): Disposable =>
+    this.hooks.onPromptSubmitted(listener);
+
   /** True once any hook event has been seen — the dashboard warns when hooks are installed but silent. */
   get hooksReporting(): boolean {
     return this.hooks.hasEverReported;

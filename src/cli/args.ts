@@ -2,6 +2,7 @@
  * `aw`'s command line, parsed. Pure.
  */
 import { parseSince } from '../core/telemetry/attentionReport';
+import { parseSnoozeChoice, type ReadState, type SnoozeChoice } from '../shared/readState';
 
 export type Command =
   | { kind: 'help' }
@@ -18,6 +19,11 @@ export type Command =
    * conversation this shell belongs to (`originOf`).
    */
   | { kind: 'rename'; ref: string | undefined; name: string; json: boolean }
+  /**
+   * Triage read state (#203): `aw review <id>`, `aw unread <id>`, `aw snooze <id> [1h|3h|tomorrow]`.
+   * `snooze`: how long; the CLI turns it into a time (tomorrow is 9:00 local).
+   */
+  | { kind: 'read'; ref: string; read: ReadState; snooze?: SnoozeChoice; json: boolean }
   | { kind: 'projects'; json: boolean }
   /**
    * `delegate` (#82) is the handoff: the planner decides one task or several.
@@ -97,6 +103,9 @@ Usage:
   aw rename <name…>         name the conversation this shell belongs to, as Rename… does
       --session <id>        another session instead (not from inside an agent's shell)
       --clear               go back to the session's own title
+  aw review <id>            mark a session reviewed, as the row menu does: every device sees it
+  aw unread <id>            mark it unread again
+  aw snooze <id> [1h|3h|tomorrow]  put it off (default 1h; tomorrow is 9:00); it comes back unread
   aw projects               the project folders the launcher offers
   aw delegate <objective…>  hand work to Agent Wrangler: a read-only planner decides whether
                             it is one task or several, and it waits for you to approve the
@@ -163,7 +172,7 @@ Usage:
                             from the local attention records; --json has no session ids
 
 <id> is a session id, a unique prefix of one (4+ characters), or a key like claude:<id>.
---json prints the raw result for status, sessions, session, projects, delegate, task, tasks, missions, mission, rename and web devices.
+--json prints the raw result for status, sessions, session, projects, delegate, task, tasks, missions, mission, rename, review, unread, snooze and web devices.
 `;
 
 export function parseArgs(argv: readonly string[]): Command | { error: string } {
@@ -174,6 +183,7 @@ export function parseArgs(argv: readonly string[]): Command | { error: string } 
   if (argv[0] === 'remember') return parseRemember(argv.slice(1));
   if (argv[0] === 'job') return parseJob(argv.slice(1));
   if (argv[0] === 'rename') return parseRename(argv.slice(1));
+  if (argv[0] === 'review' || argv[0] === 'unread' || argv[0] === 'snooze') return parseRead(argv[0], argv.slice(1));
   // Its options take values (`--task t1`, `--finish keep`).
   if (argv[0] === 'mission') return parseMission(argv.slice(1));
   // Free text after the id or among options.
@@ -571,6 +581,24 @@ function parseMetrics(tail: readonly string[]): Command | { error: string } {
   return { kind: 'metrics', what: 'attention', sinceMs, json };
 }
 
+/** `aw review|unread <id> [--json]`, `aw snooze <id> [1h|3h|tomorrow] [--json]` (#203). */
+function parseRead(name: 'review' | 'unread' | 'snooze', tail: readonly string[]): Command | { error: string } {
+  if (tail.includes('--help') || tail.includes('-h')) return { kind: 'help' };
+  const bad = tail.find((a) => a.startsWith('-') && a !== '--json');
+  if (bad) return { error: `aw ${name}: unknown option ${bad}` };
+  const json = tail.includes('--json');
+  const [ref, choice, ...extra] = tail.filter((a) => a !== '--json');
+  if (!ref) return { error: `aw ${name}: which session? Give its id.` };
+  if (name !== 'snooze') {
+    if (choice !== undefined) return { error: `aw ${name}: unexpected "${choice}"` };
+    return { kind: 'read', ref, read: name === 'review' ? 'reviewed' : 'unread', json };
+  }
+  if (extra.length > 0) return { error: `aw snooze: unexpected "${extra[0]}"` };
+  const snooze = parseSnoozeChoice(choice);
+  if (!snooze) return { error: `aw snooze: how long? 1h, 3h or tomorrow (not "${choice}")` };
+  return { kind: 'read', ref, read: 'snoozed', snooze, json };
+}
+
 function parseRename(tail: readonly string[]): Command | { error: string } {
   const words: string[] = [];
   let ref: string | undefined;
@@ -671,6 +699,11 @@ export function agentShellRefusal(cmd: Command, inside: string | undefined): str
   if (!inside) return undefined;
   if (cmd.kind === 'send' || cmd.kind === 'stop') {
     return `aw ${cmd.kind}: refused, because this shell looks like ${inside}. One agent must not drive another through aw; run it from your own terminal.`;
+  }
+  // An agent must not mark its own (or another's) work reviewed for the person (#203).
+  if (cmd.kind === 'read') {
+    const verb = cmd.read === 'reviewed' ? 'review' : cmd.read === 'unread' ? 'unread' : 'snooze';
+    return `aw ${verb}: refused, because this shell looks like ${inside}. Reviewing is the person's call; run it from your own terminal.`;
   }
   if (cmd.kind === 'rename' && cmd.ref !== undefined) {
     return `aw rename: refused, because this shell looks like ${inside}. Drop --session to name this conversation, or run it from your own terminal.`;

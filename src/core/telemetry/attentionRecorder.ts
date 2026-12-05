@@ -25,6 +25,7 @@ import {
   routeFeature,
 } from '../../shared/attention';
 import type { AgentSession } from '../../shared/model';
+import type { ReadBy, ReadState } from '../../shared/readState';
 import { attentionTotal } from '../../shared/tabAttention';
 import type { AttentionLog } from './attentionLog';
 
@@ -200,6 +201,18 @@ export class AttentionRecorder implements Disposable {
       kind: 'session.lifecycle',
       action,
       ...(extra.how ? { how: extra.how } : {}),
+    });
+  }
+
+  /** A read-state transition (#203): exactly one record per change, from `ReadStateService`. */
+  readChanged(key: string, read: ReadState, by: ReadBy, extra: { client?: AttentionClient; snoozeMs?: number } = {}): void {
+    this.write(this.now(), {
+      ...this.who(key),
+      ...(extra.client ? { client: extra.client } : {}),
+      kind: 'session.read',
+      read,
+      by,
+      ...(extra.snoozeMs !== undefined ? { snoozeMs: Math.max(0, Math.round(extra.snoozeMs)) } : {}),
     });
   }
 

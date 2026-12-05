@@ -114,6 +114,7 @@ export function rowMenuItems(s: SessionDTO): RowMenuItem[] {
       title: 'Open this conversation in a tab that row clicks never swap away',
     });
   }
+  items.push(...readMenuItems(s));
   if (s.interrupted) {
     items.push({
       action: 'resumeHere',
@@ -151,6 +152,29 @@ export function rowMenuItems(s: SessionDTO): RowMenuItem[] {
       danger: true,
       title: 'End the process running it. The transcript is kept, so it can be resumed.',
     });
+  }
+  return items;
+}
+
+/**
+ * The read-state items (#203), for a live session the daemon reports a `read` for: mark it
+ * reviewed or unread, snooze it for an hour, or end a snooze early. Only a finished turn
+ * (`waiting`/`done`) can be marked unread or snoozed; anything unread or snoozed can be
+ * marked reviewed or brought back.
+ */
+export function readMenuItems(s: SessionDTO): RowMenuItem[] {
+  if (!s.read || s.status === 'ended') return [];
+  const yourTurn = s.status === 'waiting' || s.status === 'done';
+  const items: RowMenuItem[] = [];
+  if (s.read === 'unread') {
+    items.push({ action: 'markReviewed', label: 'Mark reviewed', title: 'You have dealt with this turn. Every device sees it reviewed.' });
+  } else if (s.read === 'snoozed') {
+    items.push({ action: 'markUnread', label: 'Unsnooze', title: 'Bring it back as unread now' });
+  } else if (yourTurn) {
+    items.push({ action: 'markUnread', label: 'Mark unread', title: 'Keep it on your list as unread' });
+  }
+  if (yourTurn && s.read !== 'snoozed') {
+    items.push({ action: 'snooze', label: 'Snooze 1 hour', title: 'Put it off: it comes back unread in an hour' });
   }
   return items;
 }

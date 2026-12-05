@@ -62,6 +62,10 @@ describe('cliFeatureName', () => {
     expect(name(['web', 'open'])).toBe('cli.web.open');
     expect(name(['daemon', 'status'])).toBe('cli.daemon.status');
     expect(name(['job', 'add', 'nightly', '--at', '09:00', '--prompt', 'secret text'])).toBe('cli.jobAdd');
+    // Read state (#203): one name per verb typed, never the session.
+    expect(name(['review', 'abcd'])).toBe('cli.review');
+    expect(name(['unread', 'abcd'])).toBe('cli.unread');
+    expect(name(['snooze', 'abcd', 'tomorrow'])).toBe('cli.snooze');
   });
 
   it('skips help, version and metrics', () => {
