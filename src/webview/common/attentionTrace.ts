@@ -18,6 +18,8 @@ import {
   type InboxActionKind,
   type InboxActionWhere,
   type InboxFilterKind,
+  type InboxNextTarget,
+  type InboxNextVia,
   type PaneVia,
   type RowPeekHow,
   type TabRoute,
@@ -185,6 +187,11 @@ export class AttentionTrace {
   /** A row looked at without being opened (#207); `rowPeekOf` has already decided it counts. */
   rowPeek(session: string, how: RowPeekHow, ms: number): void {
     this.send({ kind: 'row.peek', session, how, ms });
+  }
+
+  /** The next Inbox item was asked for (#209): what asked, what it found, and the session it opened. */
+  inboxNext(via: InboxNextVia, target: InboxNextTarget, session?: string): void {
+    this.send({ kind: 'inbox.next', via, target, ...(session !== undefined && target !== 'none' ? { session } : {}) });
   }
 
   /** A handoff card was shown for a finished turn (#208). The pane sends it once per turn. */

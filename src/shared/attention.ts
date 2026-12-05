@@ -61,6 +61,10 @@ export type InboxActionKind = 'allow' | 'deny' | 'always' | 'reply' | 'review' |
 export type InboxActionWhere = 'row' | 'handoff' | 'menu' | 'swipe' | 'key' | 'notification';
 /** How a row was peeked at without opening it (#207, `rowPeekOf` in `inboxRow.ts`). */
 export type RowPeekHow = 'hover' | 'tooltip' | 'expand';
+/** What asked for the next Inbox item (#209, §8.2 `inbox.next`): N, a button, R / *Mark reviewed → next*, the up-next bar's Go. */
+export type InboxNextVia = 'key' | 'button' | 'after-review' | 'upnext';
+/** What the next item was: a decision, an unread turn, or nothing (*All caught up*). */
+export type InboxNextTarget = 'decision' | 'turn' | 'none';
 
 export const PANE_VIAS: readonly PaneVia[] = ['row', 'notification', 'keyboard', 'deeplink', 'auto-ask', 'new-tab', 'back', 'other'];
 export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation', 'inbox'];
@@ -69,6 +73,8 @@ export const INBOX_FILTER_KINDS: readonly InboxFilterKind[] = ['all', 'project']
 export const INBOX_ACTION_KINDS: readonly InboxActionKind[] = ['allow', 'deny', 'always', 'reply', 'review', 'snooze', 'close', 'park'];
 export const INBOX_ACTION_WHERES: readonly InboxActionWhere[] = ['row', 'handoff', 'menu', 'swipe', 'key', 'notification'];
 export const ROW_PEEK_HOWS: readonly RowPeekHow[] = ['hover', 'tooltip', 'expand'];
+export const INBOX_NEXT_VIAS: readonly InboxNextVia[] = ['key', 'button', 'after-review', 'upnext'];
+export const INBOX_NEXT_TARGETS: readonly InboxNextTarget[] = ['decision', 'turn', 'none'];
 /** The longest `row.peek.ms` accepted off the wire (a minute, `PEEK_MAX_MS`). */
 const MAX_PEEK_MS = 60_000;
 /** What a handoff card could show as evidence (#208): tests that ran, files changed, or neither. */
@@ -149,6 +155,8 @@ export type AttentionRecord = Base &
     | { kind: 'row.peek'; how: RowPeekHow; ms: number }
     /** A handoff card was shown for a finished turn (#208): once per turn per tab. `evidence`: flags, `['none']` for neither. */
     | { kind: 'handoff.shown'; read: ReadState; evidence: HandoffEvidence[] }
+    /** The next Inbox item was asked for (#209, §8.2). `session`: the one it opened; none for `target: none`. */
+    | { kind: 'inbox.next'; via: InboxNextVia; target: InboxNextTarget }
   );
 
 export type AttentionKind = AttentionRecord['kind'];
@@ -171,6 +179,8 @@ export type AttentionReport = { id: string; session?: string } & (
   | { kind: 'row.peek'; how: RowPeekHow; ms: number }
   /** A handoff card was shown for a finished turn (#208). */
   | { kind: 'handoff.shown'; read: ReadState; evidence: HandoffEvidence[] }
+  /** The next Inbox item was asked for (#209). */
+  | { kind: 'inbox.next'; via: InboxNextVia; target: InboxNextTarget }
 );
 
 /** A report id: short, URL-safe, random; not a secret. */
@@ -244,6 +254,12 @@ export function parseAttentionReport(body: unknown): AttentionReport | undefined
       const evidence = HANDOFF_EVIDENCE.filter((f) => flags.includes(f));
       if (evidence.includes('none') && evidence.length > 1) return undefined;
       return { ...base, kind: 'handoff.shown', read: m.read as ReadState, evidence };
+    }
+    case 'inbox.next': {
+      if (!INBOX_NEXT_VIAS.includes(m.via as InboxNextVia) || !INBOX_NEXT_TARGETS.includes(m.target as InboxNextTarget)) return undefined;
+      // An opened item names its session; *All caught up* has none to name.
+      if ((m.target === 'none') !== !base.session) return undefined;
+      return { ...base, kind: 'inbox.next', via: m.via as InboxNextVia, target: m.target as InboxNextTarget };
     }
     default:
       return undefined;

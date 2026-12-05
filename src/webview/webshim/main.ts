@@ -55,7 +55,7 @@ import { MAX_1009_CLOSES, MAX_ASSEMBLED_CHARS, envelopeLabel, mb, oversizedResen
 import { REAUTH_STORAGE_KEY, REAUTH_TOKEN_PATH } from '../../shared/webReauth';
 import { ClickTrace } from '../common/clickTrace';
 import { AttentionTrace, routeOfHash } from '../common/attentionTrace';
-import { onHandoffShown, onInboxAction, onInboxFilter, onOpenCause, onRowPeek } from '../common/attentionCause';
+import { onHandoffShown, onInboxAction, onInboxFilter, onInboxNext, onOpenCause, onRowPeek } from '../common/attentionCause';
 import { rememberedHome } from '../common/homeRoute';
 import { openUrlHere, showHostView } from '../common/hostView';
 import { overlayDock, reserveDockSpace } from '../common/overlayDock';
@@ -370,6 +370,7 @@ onInboxFilter((filter) => attentionTrace.inboxFilter(filter));
 onInboxAction((d) => attentionTrace.inboxAction(d.session, d.action, d.where));
 onRowPeek((d) => attentionTrace.rowPeek(d.session, d.how, d.ms));
 onHandoffShown((n) => attentionTrace.handoffShown(n.session, n.read, n.evidence));
+onInboxNext((d) => attentionTrace.inboxNext(d.via, d.target, d.session));
 // A tapped Web Push notice (#202): from the relay loader on an open page, or in the address of
 // the window the service worker opened for it.
 onNoticeTap((tap) => attentionTrace.notificationClicked(tap.tag, tap.key));
