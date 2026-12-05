@@ -85,6 +85,10 @@ function fakeBackend() {
       calls.push(`rename ${ref} ${name}`);
       return { title: name || 'Own title' };
     },
+    setRead: (ref, read, until) => {
+      calls.push(`read ${ref} ${read} ${until ?? '-'}`);
+      return { outcome: 'applied', read, ...(until !== undefined ? { snoozeUntil: until } : {}) };
+    },
     projects: () => [],
     proposeTask: async (p) => {
       origins.push(p.origin);
@@ -412,6 +416,23 @@ describe('control socket', () => {
     expect(logs.join('\n')).not.toContain('Fix tray');
     server!.stopMutations();
     expect(await codeOf(client.request('rename', { ref: 'claude:abcd1234', name: 'x' }))).toBe(RPC_UNSUPPORTED);
+    client.close();
+  });
+
+  it('read (#203) checks the state and the snooze time, reaches the backend, and is a mutation', async () => {
+    const fake = fakeBackend();
+    await serve(fake.backend);
+    const client = (await ControlClient.connect(dirs, { build: 'test' }))!;
+    expect(await client.request('read', { ref: 'claude:abcd1234', read: 'reviewed' })).toEqual({ outcome: 'applied', read: 'reviewed' });
+    const until = Date.now() + 3_600_000;
+    expect(await client.request('read', { ref: 'claude:abcd1234', read: 'snoozed', until })).toEqual({ outcome: 'applied', read: 'snoozed', snoozeUntil: until });
+    expect(await codeOf(client.request('read', { ref: 'claude:abcd1234', read: 'archived' }))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('read', { ref: 'claude:abcd1234', read: 'snoozed' }))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('read', { ref: 'claude:abcd1234', read: 'snoozed', until: Date.now() - 1 }))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('read', { read: 'reviewed' }))).toBe(RPC_INVALID_PARAMS);
+    expect(fake.calls).toEqual(['read claude:abcd1234 reviewed -', `read claude:abcd1234 snoozed ${until}`]);
+    server!.stopMutations();
+    expect(await codeOf(client.request('read', { ref: 'claude:abcd1234', read: 'unread' }))).toBe(RPC_UNSUPPORTED);
     client.close();
   });
 

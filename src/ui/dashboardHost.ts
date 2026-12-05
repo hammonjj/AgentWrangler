@@ -20,6 +20,7 @@ import { displayTitle, GLOBAL_PROJECT_DIR, type AgentSession, type HookHealth, t
 import { checkoutRootFor } from '../core/checkout';
 import { occupantsOf, occupiesCheckout, sharedCheckouts, type CheckoutEntry } from '../core/sharedCheckout';
 import type { QuestionView } from '../shared/conversation';
+import { clientReadBy, snoozeUntilFor } from '../shared/readState';
 import type { UsageState } from '../shared/usage';
 import type { SessionActions } from './actions';
 import type { AgentDirectory } from './agentDirectory';
@@ -470,6 +471,13 @@ export class DashboardHost {
           // prompt that replaced the one the button was offered for.
           void this.actions.decidePermission(m.key, m.action, { expectedRequestId: m.requestId });
         }
+        // Read state (#203). The store fires on the change, which pushes it to every client.
+        else if (m.action === 'markReviewed') this.actions.markReviewed(m.key, clientReadBy(m.by));
+        else if (m.action === 'markUnread') this.actions.markUnread(m.key, clientReadBy(m.by));
+        else if (m.action === 'snooze') {
+          const until = m.until === undefined ? snoozeUntilFor('1h', Date.now()) : m.until;
+          this.actions.snooze(m.key, until, clientReadBy(m.by));
+        }
         break;
       case 'answerQuestion':
         void this.answerQuestion(m.key, m.requestId, m.answers);
@@ -700,6 +708,9 @@ const ROW_ACTIONS: Record<DashboardAction, ActionName> = {
   allow: 'session.decide',
   deny: 'session.decide',
   always: 'session.decide',
+  markReviewed: 'session.markReviewed',
+  markUnread: 'session.markUnread',
+  snooze: 'session.snooze',
 };
 
 const setting = (id: string): ResourceRef => ({ kind: 'setting', id });

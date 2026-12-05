@@ -11,6 +11,7 @@ import {
   RPC_AMBIGUOUS,
   type ControlProjectsResult,
   type ControlRenameResult,
+  type ControlReadResult,
   type ControlSendResult,
   type ControlSessionClosed,
   type ControlSessionEvent,
@@ -51,6 +52,7 @@ import { encodeQr, qrToTerminal } from '../core/web/qr';
 import { execFile } from 'node:child_process';
 import * as path from 'node:path';
 import { GLOBAL_PROJECT_DIR } from '../shared/model';
+import { snoozeUntilFor } from '../shared/readState';
 import { agentEnvironment, agentShellRefusal, originOf, parseArgs, USAGE, type Command } from './args';
 import { ATTACH_BACKLOG, AttachRenderer } from './attach';
 import { ControlClient } from './client';
@@ -240,6 +242,20 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
       }
       const r = await client.request<ControlRenameResult>('rename', { ref: target, name: cmd.name });
       print(r, () => (cmd.name ? `Renamed to ${safe(r.title)}.` : `Cleared. It shows as ${safe(r.title)} again.`), cmd.json);
+      return 0;
+    }
+    case 'read': {
+      const until = cmd.snooze ? snoozeUntilFor(cmd.snooze, Date.now()) : undefined;
+      const r = await client.request<ControlReadResult>('read', { ref: cmd.ref, read: cmd.read, ...(until !== undefined ? { until } : {}) });
+      if (r.outcome === 'gone') {
+        if (cmd.json) print(r, () => '', true);
+        else process.stderr.write('Not changed: that session is not live.\n');
+        return 1;
+      }
+      const what = r.read === 'snoozed' && r.snoozeUntil !== undefined
+        ? `Snoozed until ${new Date(r.snoozeUntil).toLocaleString()}.`
+        : r.read === 'reviewed' ? 'Marked reviewed.' : 'Marked unread.';
+      print(r, () => (r.outcome === 'unchanged' ? `Already ${r.read}.` : what), cmd.json);
       return 0;
     }
     case 'attach':

@@ -175,6 +175,10 @@ export const ACTIONS = {
   'session.pause': 'mutate',
   'session.rename': 'mutate',
   'session.archive': 'mutate',
+  /** Triage read state (#203): mark a session reviewed, unread, or snooze it. Daemon-owned, shared by every client. */
+  'session.markReviewed': 'mutate',
+  'session.markUnread': 'mutate',
+  'session.snooze': 'mutate',
   'sessions.pauseAll': 'mutate',
   'hooks.install': 'mutate',
   /** Take Agent Wrangler's block out of Claude Code's settings (#146). */

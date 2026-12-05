@@ -375,4 +375,21 @@ describe('HookLog', () => {
     expect(durations).toHaveLength(1);
     expect(durations[0]).toBeGreaterThanOrEqual(20);
   });
+
+  it('reports a person typing a prompt (#203), never a backlog replay or a task notification', async () => {
+    const prompts: string[] = [];
+    log.onPromptSubmitted((e) => prompts.push(e.sessionId));
+
+    await write(1234, ev(SID_A, 'UserPromptSubmit', { prompt: 'synthetic' }) + ev(SID_A, 'Stop'));
+    await log.scanAll();
+    expect(prompts).toEqual([]);
+
+    await append(1234, ev(SID_A, 'UserPromptSubmit', { prompt: '<task-notification><task-id>x</task-id></task-notification>' }));
+    await log.scanAll();
+    expect(prompts).toEqual([]);
+
+    await append(1234, ev(SID_A, 'Stop') + ev(SID_A.toUpperCase(), 'UserPromptSubmit', { prompt: 'synthetic follow-up' }));
+    await log.scanAll();
+    expect(prompts).toEqual([SID_A]);
+  });
 });

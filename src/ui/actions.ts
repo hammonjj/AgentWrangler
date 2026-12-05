@@ -1,4 +1,5 @@
 import type { ImageAttachment } from '../shared/conversation';
+import type { ReadBy, ReadOutcome } from '../shared/readState';
 
 /**
  * What answering a permission prompt did.
@@ -125,4 +126,13 @@ export interface SessionActions {
     approve: boolean,
     feedback?: string,
   ): Promise<PermissionDecisionOutcome>;
+  /**
+   * Triage read state (#203, `shared/readState.ts`): the daemon's one value for every client.
+   * `by` is how the person did it (`button`, `key`, `swipe`); default `button`. `gone`: no live
+   * session by that key; `unchanged`: it already was.
+   */
+  markReviewed(key: string, by?: ReadBy): ReadOutcome;
+  markUnread(key: string, by?: ReadBy): ReadOutcome;
+  /** Put it off until `until` (ms epoch, in the future, at most 30 days away); then it comes back unread. */
+  snooze(key: string, until: number, by?: ReadBy): ReadOutcome;
 }

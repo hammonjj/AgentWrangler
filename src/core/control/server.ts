@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import type { Disposable } from '../events';
 import { NdjsonPeer, type IncomingRequest } from '../rpc/ndjsonPeer';
 import type { SessionViewEvent } from '../session/sessionHandle';
+import { isReadState, validSnoozeUntil, type ReadState } from '../../shared/readState';
 import {
   CONTROL_PROTOCOL_VERSION,
   DEFAULT_SUBSCRIBE_BLOCKS,
@@ -31,6 +32,7 @@ import {
   type ControlMethod,
   type ControlProject,
   type ControlRenameResult,
+  type ControlReadResult,
   type ControlSendResult,
   type ControlSession,
   type ControlSessionClosed,
@@ -103,6 +105,8 @@ export interface ControlBackend {
   stop(ref: string, force: boolean): Promise<StopOutcome>;
   /** Set (or, with a blank name, clear) the session's nickname. */
   rename(ref: string, name: string): ControlRenameResult;
+  /** Triage read state (#203): reviewed, unread, or snoozed until `until`. */
+  setRead(ref: string, read: ReadState, until?: number): ControlReadResult;
   projects(): ControlProject[];
   /** A task proposal the user accepts in the app (#80). Throws `ControlError` when orchestration is off. */
   proposeTask(params: ControlTaskProposeParams): Promise<ControlTaskProposeResult>;
@@ -304,6 +308,13 @@ export class ControlServer implements Disposable {
       case 'rename': {
         if (typeof p.name !== 'string' || p.name.length > 200) throw new ControlError(RPC_INVALID_PARAMS, 'name must be a string of at most 200 characters');
         return backend.rename(ref(p), p.name) satisfies ControlRenameResult;
+      }
+      case 'read': {
+        if (!isReadState(p.read)) throw new ControlError(RPC_INVALID_PARAMS, 'read must be unread, reviewed or snoozed');
+        if (p.read === 'snoozed' && !validSnoozeUntil(p.until, Date.now())) {
+          throw new ControlError(RPC_INVALID_PARAMS, 'until must be a time in the next 30 days');
+        }
+        return backend.setRead(ref(p), p.read, p.read === 'snoozed' ? (p.until as number) : undefined) satisfies ControlReadResult;
       }
       case 'projects':
         return { projects: backend.projects() };

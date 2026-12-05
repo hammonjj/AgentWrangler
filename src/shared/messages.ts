@@ -170,7 +170,12 @@ export type DashboardAction =
   | 'unpause'
   | 'allow'
   | 'deny'
-  | 'always';
+  | 'always'
+  /** Triage read state (#203): the daemon's value, shared by every client. */
+  | 'markReviewed'
+  | 'markUnread'
+  /** Snooze until the message's `until` (ms epoch), or for an hour when it has none. */
+  | 'snooze';
 
 export type DashboardToHost =
   | { type: 'ready' }
@@ -183,7 +188,16 @@ export type DashboardToHost =
    * answer meant for a prompt the session has since moved on from. Absent on
    * every other action, and on a card drawn before this field existed.
    */
-  | { type: 'action'; key: string; action: DashboardAction; requestId?: string }
+  | {
+      type: 'action';
+      key: string;
+      action: DashboardAction;
+      requestId?: string;
+      /** `snooze` only: when it ends (ms epoch). Default an hour from now. */
+      until?: number;
+      /** The read-state actions only: how the person did it (`button`, `key`, `swipe`). Default `button`. */
+      by?: string;
+    }
   | { type: 'answerQuestion'; key: string; requestId: string; answers: Record<string, string> }
   | { type: 'openExternal'; url: string }
   | { type: 'refresh' }

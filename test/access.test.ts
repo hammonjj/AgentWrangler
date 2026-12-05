@@ -111,6 +111,7 @@ type Samples<U extends { type: string }> = { [T in U['type']]: Extract<U, { type
 const ROW_ACTIONS: Record<DashboardAction, true> = {
   openInTab: true, rename: true, resume: true, resumeHere: true, archive: true, copyId: true, close: true,
   dismiss: true, dismissHide: true, pause: true, unpause: true, allow: true, deny: true, always: true,
+  markReviewed: true, markUnread: true, snooze: true,
 };
 
 const DASHBOARD: Samples<DashboardToHost> = {
@@ -405,6 +406,9 @@ describe('guardSessionActions: the menu, the tray and the remote link', () => {
     decidePermission: (a) => a.decidePermission(KEY, 'allow'),
     answerQuestion: (a) => a.answerQuestion(KEY, 'r1', {}),
     decidePlan: (a) => a.decidePlan(KEY, 'r1', true),
+    markReviewed: (a) => a.markReviewed(KEY),
+    markUnread: (a) => a.markUnread(KEY),
+    snooze: (a) => a.snooze(KEY, Date.now() + 60_000),
   };
 
   it.each(Object.entries(SAMPLES))('%s: refused → nothing ran', async (_name, call) => {
@@ -442,6 +446,11 @@ describe('control backend (aw): every method is authorised before it acts', () =
     const app = {
       store: { sessions: [session] },
       archive: { isArchived: () => false },
+      readState: {
+        set: () => calls.push('readState.set'),
+        noteSent: () => calls.push('readState.noteSent'),
+        view: () => ({ read: 'reviewed' }),
+      },
       sessions: { get: () => handle, onDidChange: () => ({ dispose() {} }), list: () => [] },
       sessionRegistry: { get: () => undefined },
       sessionCounts: () => ({ hosted: 0, local: 0 }),
@@ -520,6 +529,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
     send: (b) => b.send(KEY, 'synthetic'),
     stop: (b) => b.stop(KEY, false),
     rename: (b) => b.rename(KEY, 'Synthetic name'),
+    setRead: (b) => b.setRead(KEY, 'reviewed'),
     projects: (b) => b.projects(),
     proposeTask: (b) => b.proposeTask({ objective: 'synthetic', cwd: '/Users/test/proj' } as never),
     delegate: (b) => b.delegate({ objective: 'synthetic', cwd: '/Users/test/proj' } as never),
@@ -581,11 +591,21 @@ describe('control backend (aw): every method is authorised before it acts', () =
     const r = rig('allow');
     await r.backend.send(KEY, 'synthetic');
     await r.backend.stop(KEY, false);
-    expect(r.calls).toEqual(['handle.send', 'stopSession']);
+    // Replying and closing are reviewing (#203): the read state hears of both, after the gate.
+    expect(r.calls).toEqual(['handle.send', 'readState.noteSent', 'stopSession', 'readState.set']);
     expect(r.auth.asked.map((a) => [a.action, a.resource])).toEqual([
       ['session.send', KEY],
       ['session.close', KEY],
     ]);
+  });
+
+  it('allowed, review / unread / snooze are asked as their own actions (#203)', () => {
+    const r = rig('allow');
+    r.backend.setRead(KEY, 'reviewed');
+    r.backend.setRead(KEY, 'unread');
+    r.backend.setRead(KEY, 'snoozed', Date.now() + 60_000);
+    expect(r.calls).toEqual(['readState.set', 'readState.set', 'readState.set']);
+    expect(r.auth.asked.map((a) => a.action)).toEqual(['session.markReviewed', 'session.markUnread', 'session.snooze']);
   });
 
   it('allowed, rename sets the resolved session\'s nickname and reports what the table shows', () => {

@@ -12,6 +12,8 @@
  * No Node and no DOM: bundled into the daemon and the browser.
  */
 
+import type { ReadBy, ReadState } from './readState';
+
 export const ATTENTION_VERSION = 1;
 
 export type AttentionClient = 'loopback' | 'lan' | 'relay' | 'discord' | 'cli' | 'daemon';
@@ -81,6 +83,8 @@ export type AttentionRecord = Base &
     | { kind: 'compose.sent'; queued: boolean; hadAttachment: boolean }
     | { kind: 'tab.visibility'; state: TabState; route: TabRoute }
     | { kind: 'notify.clicked'; nid?: string }
+    /** Triage read state (#203): one per transition. `snoozeMs`: how long a snooze was set for. */
+    | { kind: 'session.read'; read: ReadState; by: ReadBy; snoozeMs?: number }
   );
 
 export type AttentionKind = AttentionRecord['kind'];

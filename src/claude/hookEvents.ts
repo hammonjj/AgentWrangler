@@ -92,6 +92,8 @@ export interface HookEvent {
   suggestions?: PermissionSuggestion[];
   /** Our own pending marker (see `PERMISSION_PENDING_EVENT`). */
   requestId?: string;
+  /** `UserPromptSubmit` only: typed by a person, or a background task's notification (#203). */
+  promptFrom?: 'person' | 'task-notification';
   /** Set on subagent events; those are folded into the parent, never shown as sessions. */
   agentId?: string;
   /**
@@ -266,8 +268,18 @@ export function parseHookLine(line: string, receivedAtMs: number): HookEvent | u
     agentId: undefined,
     todo: toolName === TODO_TOOL ? parseTodos(obj.tool_input) : undefined,
     effortLevel: effortLevelOf(obj.effort),
+    ...(hookEventName === 'UserPromptSubmit' ? { promptFrom: promptSourceOf(obj.prompt) } : {}),
     receivedAtMs,
   };
+}
+
+/**
+ * Who a `UserPromptSubmit` came from: a person, or Claude Code itself queuing a background
+ * task's `<task-notification>` as a new turn (`backgroundTasks.ts`). Only the opening tag is
+ * looked at; the prompt is never kept.
+ */
+function promptSourceOf(prompt: unknown): 'person' | 'task-notification' {
+  return typeof prompt === 'string' && prompt.trimStart().startsWith('<task-notification>') ? 'task-notification' : 'person';
 }
 
 function effortLevelOf(effort: unknown): string | undefined {

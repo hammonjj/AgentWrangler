@@ -33,6 +33,7 @@ import type { SessionViewEvent } from '../session/sessionHandle';
 import type { ConvBlock } from '../../shared/conversation';
 import type { MissionInspection } from '../../shared/orchestration/missionGrant';
 import type { MissionFinish } from '../../shared/orchestration/types';
+import type { ReadOutcome, ReadState } from '../../shared/readState';
 
 export const CONTROL_PROTOCOL_VERSION = 1;
 /** Beside the host sockets, or in the fallback run directory when that path is too long. */
@@ -53,10 +54,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -114,6 +115,10 @@ export interface ControlSession extends ControlSessionRef {
   runBy: RunBy;
   /** What a blocked session is waiting on: usually a tool name. */
   blockedOn?: string;
+  /** Triage read state (#203): `unread`, `reviewed` or `snoozed`. Absent for an ended session. */
+  read?: ReadState;
+  /** ms epoch a snooze ends. */
+  snoozeUntil?: number;
 }
 
 export interface ControlStatusResult {
@@ -205,6 +210,23 @@ export interface ControlSendResult {
   outcome: ControlCommandOutcome;
   /** Why it was not applied, when there is something to say (e.g. open read-only elsewhere). */
   reason?: string;
+}
+
+/**
+ * `read` (#203): mark a session reviewed or unread, or snooze it until `until` (ms epoch, in
+ * the future, at most 30 days away), as the row menu does (`aw review`, `aw unread`,
+ * `aw snooze`).
+ */
+export interface ControlReadParams extends ControlSessionParams {
+  read: ReadState;
+  until?: number;
+}
+
+export interface ControlReadResult {
+  /** `gone`: the session is not live; `unchanged`: it already was. */
+  outcome: ReadOutcome;
+  read: ReadState;
+  snoozeUntil?: number;
 }
 
 /**
