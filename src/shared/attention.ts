@@ -41,7 +41,7 @@ export type StartedWhere = 'aw' | 'terminal' | 'editor' | 'other';
 export type NotifyKind = 'waiting' | 'done' | 'ask';
 export type NotifyChannel = 'tab' | 'mac' | 'discord' | 'push';
 export type PaneVia = 'row' | 'notification' | 'keyboard' | 'deeplink' | 'auto-ask' | 'new-tab' | 'back' | 'other';
-export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'missions' | 'analytics' | 'preferences' | 'conversation';
+export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'missions' | 'analytics' | 'preferences' | 'conversation' | 'inbox';
 export type TabState = 'visible' | 'hidden' | 'focus' | 'blur';
 export type FeatureVia = 'route' | 'cli';
 /** Where a prompt was typed (#202): through Agent Wrangler, or in a terminal or editor it does not run. */
@@ -51,10 +51,13 @@ export type PromptWhere = 'aw' | 'outside';
  * tab, `idle` for a few minutes, `away` for longer, `asleep` while the Mac slept.
  */
 export type PresenceState = 'active' | 'idle' | 'asleep' | 'away';
+/** The Inbox's project filter (#205): everything, or one project. Never which project. */
+export type InboxFilterKind = 'all' | 'project';
 
 export const PANE_VIAS: readonly PaneVia[] = ['row', 'notification', 'keyboard', 'deeplink', 'auto-ask', 'new-tab', 'back', 'other'];
-export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation'];
+export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation', 'inbox'];
 const TAB_STATES: readonly TabState[] = ['visible', 'hidden', 'focus', 'blur'];
+export const INBOX_FILTER_KINDS: readonly InboxFilterKind[] = ['all', 'project'];
 
 interface Base {
   v: number;
@@ -107,6 +110,8 @@ export type AttentionRecord = Base &
     | { kind: 'session.read'; read: ReadState; by: ReadBy; snoozeMs?: number }
     /** A feature was used (#214): `feature` is a fixed name (`route.missions`, `cli.job.add`), never an argument. */
     | { kind: 'feature.used'; feature: string; via: FeatureVia }
+    /** The Inbox's project filter was changed (#205, §8.2). No project name. */
+    | { kind: 'inbox.filter'; filter: InboxFilterKind }
   );
 
 export type AttentionKind = AttentionRecord['kind'];
@@ -121,6 +126,8 @@ export type AttentionReport = { id: string; session?: string } & (
   | { kind: 'notify.clicked'; tag?: string }
   /** The tab moved to a workbench route (#214). */
   | { kind: 'feature.used'; route: TabRoute }
+  /** The Inbox's project filter changed (#205). */
+  | { kind: 'inbox.filter'; filter: InboxFilterKind }
 );
 
 /** A report id: short, URL-safe, random; not a secret. */
@@ -175,6 +182,9 @@ export function parseAttentionReport(body: unknown): AttentionReport | undefined
     case 'feature.used':
       if (!TAB_ROUTES.includes(m.route as TabRoute)) return undefined;
       return { ...base, kind: 'feature.used', route: m.route as TabRoute };
+    case 'inbox.filter':
+      if (!INBOX_FILTER_KINDS.includes(m.filter as InboxFilterKind)) return undefined;
+      return { id: base.id, kind: 'inbox.filter', filter: m.filter as InboxFilterKind };
     default:
       return undefined;
   }

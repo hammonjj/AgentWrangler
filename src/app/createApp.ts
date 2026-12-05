@@ -793,7 +793,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     storage: host.globalState,
     record: (key, read, by, extra) => attention.readChanged(key, read, by, extra),
     // S8 adds the setting to Preferences; the migration already honours it.
-    parkAfterMs: () => Math.max(0, Number(host.settings.get<number>('inbox.parkAfterMinutes', 120)) || 0) * 60_000,
+    parkAfterMs: () => getConfig().inboxParkAfterMinutes * 60_000,
     log,
   });
   host.subscribe(readState);

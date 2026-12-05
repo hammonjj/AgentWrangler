@@ -23,6 +23,7 @@ import {
   backRoute,
   formatRoute,
   initialRouterState,
+  isBareHash,
   layoutFor,
   parseRoute,
   routeTitle,
@@ -30,23 +31,26 @@ import {
   shellTableView,
   surfaceFor,
   type AppRoute,
+  type HomeRoute,
   type RouterEffect,
   type RouterInput,
   type RouterState,
   type ShellSurface,
 } from '../../shared/appRoutes';
 import { paneApi, shellApi } from '../common/paneApi';
-import { tabTitle } from '../../shared/tabAttention';
+import { inboxBadgeText, tabTitle } from '../../shared/tabAttention';
 import { setFaviconBadge } from './favicon';
 import {
   onAttention,
   onConversationShown,
+  onInbox,
   onOpenRoute,
   onTableViewShown,
   pageMounter,
   requestTableView,
   type PageKind,
 } from '../common/shellBus';
+import { rememberHome, rememberedHome } from '../common/homeRoute';
 import { trackViewport } from '../common/phone';
 import { mountConnectPage } from './connectPage';
 import { createModalHost } from './modalHost';
@@ -205,14 +209,21 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     nav.appendChild(a);
     return a;
   };
-  // Agents are the configured identities, Sessions the running conversations (#179).
+  // Agents are the configured identities, All sessions the running conversations (#179),
+  // and the Inbox those same conversations grouped by what you have to do (#205).
   const links = {
     agents: link({ kind: 'agents' }, 'Agents'),
-    sessions: link({ kind: 'sessions' }, 'Sessions'),
+    inbox: link({ kind: 'inbox' }, 'Inbox'),
+    sessions: link({ kind: 'sessions' }, 'All sessions'),
     jobs: link({ kind: 'jobs' }, 'Jobs'),
     analytics: link({ kind: 'analytics' }, 'Analytics'),
     preferences: link({ kind: 'preferences' }, 'Preferences'),
   };
+  // The Inbox's count: decisions plus unread finished work. Hidden at zero.
+  const inboxBadge = document.createElement('span');
+  inboxBadge.className = 'aw-nav-badge';
+  inboxBadge.hidden = true;
+  links.inbox.appendChild(inboxBadge);
   bar.append(back, heading, nav, actionsMenu(dashboard));
   // First in the document, above the table's launcher: the first tab stop and
   // the first thing a screen reader meets.
@@ -246,6 +257,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   let hasMissions = true;
   let settled = false;
   let attention = 0;
+  /** What the bare URL opens: remembered from the last snapshot, corrected by the next (#205). */
+  let home: HomeRoute = rememberedHome();
   /** Why a conversation the router shows is being shown (#201): the load's URL, history back, or anything else. */
   let openVia: PaneVia = 'other';
   const wide = window.matchMedia(`(min-width: ${SPLIT_MIN_VIEWPORT_PX}px)`);
@@ -303,7 +316,13 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     links.analytics.hidden = settled && !hasMissions;
     // A conversation has no link of its own: it belongs to the view that opened it.
     const current =
-      route.kind === 'pair' ? 'preferences' : route.kind === 'conversation' ? (state.tableView === 'agents' || state.tableView === 'jobs' || state.tableView === 'missions' ? state.tableView : 'sessions') : route.kind;
+      route.kind === 'pair'
+        ? 'preferences'
+        : route.kind === 'conversation'
+          ? state.tableView === 'agents' || state.tableView === 'inbox' || state.tableView === 'jobs' || state.tableView === 'missions'
+            ? state.tableView
+            : 'sessions'
+          : route.kind;
     for (const [kind, a] of Object.entries(links)) {
       if (kind === current) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
@@ -376,13 +395,13 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     } else {
       depth = marked;
     }
-    feed({ type: 'hash', route: parseRoute(location.hash) });
+    feed({ type: 'hash', route: parseRoute(location.hash, home) });
     openVia = 'other';
   });
   wide.addEventListener('change', () => paint());
 
   if (depthOf(history.state) === undefined) history.replaceState({ awDepth: depth } satisfies HistoryMark, '');
-  const startRoute = parseRoute(location.hash);
+  const startRoute = parseRoute(location.hash, home);
   openVia = startRoute.kind === 'conversation' ? 'deeplink' : 'other';
   feed({ type: 'start', route: startRoute, savedKey: conversationState.getState()?.key });
   openVia = 'other';
@@ -397,7 +416,20 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   onAttention((count) => {
     attention = count;
     setFaviconBadge(count);
+    // The Inbox link carries the same number as the title (D1, #204).
+    const text = inboxBadgeText(count);
+    inboxBadge.textContent = text;
+    inboxBadge.hidden = text === '';
+    links.inbox.setAttribute('aria-label', text ? `Inbox, ${count} need${count === 1 ? 's' : ''} you` : 'Inbox');
     paint();
+  });
+  onInbox((a) => {
+    const next: HomeRoute = a.enabled ? 'inbox' : 'sessions';
+    if (next === home) return;
+    home = next;
+    rememberHome(next);
+    // On the bare URL, what it opens just changed: show that, and leave the URL bare.
+    if (isBareHash(location.hash)) feed({ type: 'home', route: { kind: next } });
   });
   onConversationShown((a) => feed({ type: 'conversationShown', key: a.key, ...(a.previous ? { previous: a.previous } : {}) }));
   onOpenRoute((route) => feed({ type: 'go', route }));

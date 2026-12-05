@@ -16,7 +16,9 @@
 export type AppRoute =
   /** Durable agents (#179): the configured identities you come back to. */
   | { kind: 'agents' }
-  /** Runtime sessions: the fleet console. Was called Agents before #179; `#/` still lands here. */
+  /** The triage Inbox (#205): sessions grouped by what you have to do. `#/` when `inbox.enabled`. */
+  | { kind: 'inbox' }
+  /** Runtime sessions, *All sessions*: the fleet console. Was called Agents before #179; `#/` lands here with the Inbox off. */
   | { kind: 'sessions' }
   | { kind: 'missions' }
   /** Scheduled jobs (#166): work the daemon starts at a set time. */
@@ -33,25 +35,36 @@ export type AppRoute =
 
 export type RouteKind = AppRoute['kind'];
 
-/** The routes the table pane draws: Agents, its session views, Missions and Analytics. */
-export type TableRoute = Extract<AppRoute, { kind: 'agents' | 'sessions' | 'jobs' | 'missions' | 'analytics' }>;
+/** The routes the table pane draws: Agents, the Inbox, its session views, Missions and Analytics. */
+export type TableRoute = Extract<AppRoute, { kind: 'agents' | 'inbox' | 'sessions' | 'jobs' | 'missions' | 'analytics' }>;
 
 /**
  * The table's views as the shell names them. `sessions` is Status or Project,
  * whichever the table last used: the URL does not care how rows are grouped.
  */
-export type TableRouteView = 'agents' | 'sessions' | 'jobs' | 'missions' | 'analytics';
+export type TableRouteView = 'agents' | 'inbox' | 'sessions' | 'jobs' | 'missions' | 'analytics';
 
 /** The dashboard's own view names (`TableView` in `dashboard/main.ts`). */
-export type DashboardTableView = 'agents' | 'status' | 'project' | 'jobs' | 'missions' | 'analytics';
+export type DashboardTableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions' | 'analytics';
 
-export function parseRoute(hash: string): AppRoute {
+/** What the bare URL (`#/`) opens: the Inbox while `inbox.enabled` is on (#205), else the session table. */
+export type HomeRoute = 'inbox' | 'sessions';
+
+/** The URL names no route at all (`#/`, `#`, nothing): it opens the home route. */
+export function isBareHash(hash: string): boolean {
+  return hash.replace(/^#/, '').replace(/^\/+/, '').replace(/\/+$/, '') === '';
+}
+
+export function parseRoute(hash: string, home: HomeRoute = 'sessions'): AppRoute {
   const path = hash.replace(/^#/, '').replace(/^\/+/, '').replace(/\/+$/, '');
   const [head = '', ...rest] = path.split('/');
   switch (head) {
-    // The bare URL kept its meaning through the rename (#179): links and
-    // bookmarks made before it open the session table they always did.
+    // The bare URL is the home route: the Inbox (#205), or with it off the
+    // session table it always opened, through the rename (#179) too.
     case '':
+      return { kind: home };
+    case 'inbox':
+      return { kind: 'inbox' };
     case 'sessions':
       return { kind: 'sessions' };
     case 'agents':
@@ -102,8 +115,10 @@ export function routeTitle(route: AppRoute): string {
   switch (route.kind) {
     case 'agents':
       return 'Agents';
+    case 'inbox':
+      return 'Inbox';
     case 'sessions':
-      return 'Sessions';
+      return 'All sessions';
     case 'jobs':
       return 'Jobs';
     case 'missions':
@@ -122,7 +137,7 @@ export function routeTitle(route: AppRoute): string {
 }
 
 export function isTableRoute(route: AppRoute): route is TableRoute {
-  return route.kind === 'agents' || route.kind === 'sessions' || route.kind === 'jobs' || route.kind === 'missions' || route.kind === 'analytics';
+  return route.kind === 'agents' || route.kind === 'inbox' || route.kind === 'sessions' || route.kind === 'jobs' || route.kind === 'missions' || route.kind === 'analytics';
 }
 
 export function tableViewOf(route: TableRoute): TableRouteView {
@@ -130,12 +145,12 @@ export function tableViewOf(route: TableRoute): TableRouteView {
 }
 
 export function routeOfTableView(view: TableRouteView | DashboardTableView): TableRoute {
-  if (view === 'agents' || view === 'jobs' || view === 'missions' || view === 'analytics') return { kind: view };
+  if (view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'missions' || view === 'analytics') return { kind: view };
   return { kind: 'sessions' };
 }
 
 export function shellTableView(view: DashboardTableView): TableRouteView {
-  return view === 'agents' || view === 'jobs' || view === 'missions' || view === 'analytics' ? view : 'sessions';
+  return view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'missions' || view === 'analytics' ? view : 'sessions';
 }
 
 // ---- layout ----
@@ -238,7 +253,12 @@ export type RouterInput =
    * The table is on `view`. `user`: because someone clicked its tab. `settled`:
    * the table has had a snapshot, so it knows whether Missions exists at all.
    */
-  | { type: 'tableViewShown'; view: TableRouteView; user: boolean; settled: boolean };
+  | { type: 'tableViewShown'; view: TableRouteView; user: boolean; settled: boolean }
+  /**
+   * The home route changed (`inbox.enabled` was read or switched, #205) while the URL is bare:
+   * show the new one, leaving the URL bare and focus where it is.
+   */
+  | { type: 'home'; route: AppRoute };
 
 export interface RouterStep {
   state: RouterState;
@@ -276,6 +296,8 @@ export function routerStep(state: RouterState, input: RouterInput): RouterStep {
     case 'start':
       // The URL is already right, and focus stays where the browser put it.
       return apply({ ...state, shownKey: input.savedKey }, input.route, 'none', false);
+    case 'home':
+      return apply(state, input.route, 'none', false);
     case 'hash':
       return apply(state, input.route, 'none', true);
     case 'go':
