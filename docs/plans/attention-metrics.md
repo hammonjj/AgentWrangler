@@ -114,3 +114,22 @@ counts as seen live, not as a look.
 | Notification effectiveness | Share of first looks via a notification; notices with no look at their session within 30 min |
 | Waiting/Done heuristic check | Done sessions picked up again (busy) within 5 min: probably misfiled; Waiting sessions closed, archived or ended with no reply |
 | Sessions left sitting | Needs-you for over 60 min with no look, by project |
+
+## Added for the triage inbox (#202)
+
+`docs/plans/triage-inbox.md` §8 is the source; this is what S0 shipped.
+
+- **v1 is frozen.** The sections above read only the kinds they were defined over
+  (`V1_KINDS` in `attentionReport.ts`, which includes #214's `feature.used`), so records of
+  later kinds never move a v1 figure. `test/fixtures/attention-golden/` pins the v1 text and
+  JSON for a fixed stream; change it only with the plan.
+- **New kinds.** `prompt.submitted {where: aw | outside}` (the `UserPromptSubmit` hook via
+  `HookLog.onPromptSubmitted`; `aw` when `SessionExecutors` runs the process; for a Codex thread
+  run here, a turn starting from waiting/done). `presence {state: active | idle | away | asleep}`
+  from `PresenceTracker` (`core/telemetry/presence.ts`; decision in `shared/presence.ts`).
+  `notify.sent.group`: deliveries for one session within 60 s share the first one's id.
+- **Taps.** Web Push taps reach `notify.clicked` (service worker → `aw:notice-tapped` event, or
+  `?awNotice=` on a new window). Discord has no click event to report.
+- **Report.** After the v1 sections: active-time first look, outside work, why done, by hour
+  of day. `--until`, `--compare [file]` (default `attention/snapshots/baseline.json`, never
+  committed) and `--snapshot` (`attention/snapshots/YYYY-MM-DD.json`, outside the prune).

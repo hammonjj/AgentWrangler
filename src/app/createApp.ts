@@ -48,7 +48,7 @@ import { endProcess } from '../claude/runner/adopt';
 import { SessionRegistry, type SessionRecord } from '../core/session/sessionRegistry';
 import { stoppedCodexSession } from '../codex/stoppedStatus';
 import { autoResumeCandidate, outcomesFromDeadHosts, recordFromManifest } from '../core/session/recovery';
-import { checkoutFor } from '../core/checkout';
+import { checkoutFor, projectNameFor } from '../core/checkout';
 import { RunnerService } from '../claude/runner/runnerService';
 import type { RunnerView } from '../claude/runner/runnerView';
 import type { HostManifest } from '../shared/sessionProtocol';
@@ -104,6 +104,7 @@ import {
 import { TelemetryLog } from '../core/telemetry/telemetryLog';
 import { ATTENTION_DIR, ATTENTION_RETENTION_DAYS, ATTENTION_SETTING_KEY, AttentionLog } from '../core/telemetry/attentionLog';
 import { AttentionRecorder, clientOf } from '../core/telemetry/attentionRecorder';
+import { PresenceTracker, ioregHidIdle } from '../core/telemetry/presence';
 import { TELEMETRY_ENABLED_KEY, TELEMETRY_PRICES_KEY, TurnTelemetry } from '../core/telemetry/turnTelemetry';
 import type { PriceTable } from '../core/telemetry/turnUsage';
 import { SessionUsageIndex } from '../core/telemetry/sessionUsageIndex';
@@ -280,6 +281,8 @@ export interface AgentWranglerApp {
   access: AccessGate;
   /** Attention records (#201): the notifier and browser reports write through it. */
   attention: AttentionRecorder;
+  /** Presence records (#202): browser reports and the sleep watcher feed it. */
+  presence: PresenceTracker;
   getConfig: ConfigGetter;
 
   /**
@@ -767,8 +770,22 @@ export function createApp(host: HostServices): AgentWranglerApp {
     const removed = attentionLog.prune(Date.now());
     if (removed.length > 0) log(`attention: removed ${removed.length} month file(s) past ${ATTENTION_RETENTION_DAYS} days`);
   }
-  const attention = new AttentionRecorder({ log: attentionLog }).start();
+  const attention = new AttentionRecorder({
+    log: attentionLog,
+    // A conversation started here is opened before the store lists it (#202): its handle knows the folder.
+    projectOf: (key) => store.get(key)?.projectName ?? projectNameFor(sessions.get(key.slice(key.indexOf(':') + 1))?.cwd),
+  }).start();
   host.subscribe(attention);
+  // Presence (#202): the Mac's idle time, the tabs showing the workbench, and sleeps.
+  const presence = new PresenceTracker({
+    recorder: attention,
+    enabled: () => attentionLog.isEnabled,
+    readHidIdleMs: ioregHidIdle(log),
+  }).start();
+  host.subscribe(presence);
+  // Prompts (#202): a `UserPromptSubmit` is Agent Wrangler's own when it runs the process, else
+  // typed in a terminal or editor. Codex threads have no hooks; the recorder covers the ones run here.
+  host.subscribe(provider.onPromptSubmitted((e) => attention.promptSubmitted(`claude:${e.sessionId}`, sessions.owns(e.sessionId) ? 'aw' : 'outside')));
   // Triage read state (#203): unread / reviewed / snoozed per live session, in `state.json`,
   // decorated onto the store so every client sees one value. It watches the decorated list
   // (below, once `remoteSessions` exists) and Claude Code's prompt hooks for work done outside.
@@ -3551,6 +3568,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     actions,
     access,
     attention,
+    presence,
     getConfig,
 
     attachSurface(next) {

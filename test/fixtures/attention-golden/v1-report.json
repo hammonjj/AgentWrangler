@@ -1,0 +1,233 @@
+{
+  "window": {
+    "since": 1793606400000,
+    "until": 1793865600000,
+    "records": 291,
+    "sessions": 5,
+    "projects": 3
+  },
+  "timeToFirstLook": {
+    "overall": {
+      "n": 12,
+      "median": 1200000,
+      "p75": 3900000,
+      "p90": 9600000,
+      "max": 9600000
+    },
+    "byStatus": {
+      "waiting": {
+        "n": 3,
+        "median": 2100000,
+        "p75": 3900000,
+        "p90": 3900000,
+        "max": 3900000
+      },
+      "done": {
+        "n": 9,
+        "median": 1200000,
+        "p75": 9600000,
+        "p90": 9600000,
+        "max": 9600000
+      },
+      "asking": {
+        "n": 0
+      }
+    },
+    "byVia": {
+      "auto-ask": {
+        "n": 3,
+        "median": 1200000,
+        "p75": 1200000,
+        "p90": 1200000,
+        "max": 1200000
+      },
+      "keyboard": {
+        "n": 2,
+        "median": 2100000,
+        "p75": 3900000,
+        "p90": 3900000,
+        "max": 3900000
+      },
+      "notification": {
+        "n": 3,
+        "median": 360000,
+        "p75": 360000,
+        "p90": 360000,
+        "max": 360000
+      },
+      "row": {
+        "n": 4,
+        "median": 9600000,
+        "p75": 9600000,
+        "p90": 9600000,
+        "max": 9600000
+      }
+    },
+    "seenLive": 3,
+    "resolvedWithoutLook": 10,
+    "closedWithoutLook": 1
+  },
+  "backlog": {
+    "peak": 4,
+    "median": 2,
+    "minutesAtLeast3": 361,
+    "minutesSampled": 1890
+  },
+  "decisions": {
+    "permission": {
+      "n": 3,
+      "median": 41000,
+      "p75": 42000,
+      "p90": 42000,
+      "max": 42000,
+      "clients": {
+        "loopback": 3
+      }
+    },
+    "question": {
+      "n": 3,
+      "median": 300000,
+      "p75": 300000,
+      "p90": 300000,
+      "max": 300000,
+      "clients": {
+        "outside": 3
+      }
+    }
+  },
+  "lifecycle": {
+    "sessions": 5,
+    "closed": 1,
+    "archived": 1,
+    "firstBusyToFirstDone": {
+      "n": 4,
+      "median": 2160000,
+      "p75": 5100000,
+      "p90": 7440000,
+      "max": 7440000
+    },
+    "firstDoneToClosed": {
+      "n": 2,
+      "median": 253200000,
+      "p75": 255000000,
+      "p90": 255000000,
+      "max": 255000000
+    },
+    "firstBusyToLastActivity": {
+      "n": 5,
+      "median": 176280000,
+      "p75": 177900000,
+      "p90": 256440000,
+      "max": 256440000
+    },
+    "roundTrips": {
+      "n": 2,
+      "median": 2,
+      "p75": 5,
+      "p90": 5,
+      "max": 5
+    }
+  },
+  "load": {
+    "live": {
+      "n": 150,
+      "median": 5,
+      "p75": 5,
+      "p90": 5,
+      "max": 5
+    },
+    "busy": {
+      "n": 150,
+      "median": 0,
+      "p75": 0,
+      "p90": 1,
+      "max": 5
+    },
+    "needsYou": {
+      "n": 150,
+      "median": 1,
+      "p75": 1,
+      "p90": 1,
+      "max": 1
+    },
+    "minutesSampled": 1500
+  },
+  "switching": {
+    "looks": 15,
+    "activeHours": 16,
+    "looksPerActiveHour": 0.9,
+    "quickLooks": 6,
+    "reads": 9
+  },
+  "notifications": {
+    "sent": 15,
+    "byChannel": {
+      "tab": 6,
+      "push": 6,
+      "discord": 3
+    },
+    "clicked": 3,
+    "firstLooks": 12,
+    "firstLooksViaNotification": 3,
+    "shareViaNotification": 0.25,
+    "notices": 9,
+    "unlookedWithin30m": 2
+  },
+  "heuristic": {
+    "doneEpisodes": 15,
+    "doneReplyWithin5m": 0,
+    "waitingEpisodes": 6,
+    "waitingClosedWithoutReply": 0,
+    "doneReasons": {
+      "none": 15
+    },
+    "waitingReasons": {
+      "question": 2,
+      "empty": 2,
+      "phrase": 1,
+      "failed": 1
+    }
+  },
+  "leftSitting": {
+    "total": 10,
+    "byProject": {
+      "gamma": 3,
+      "alpha": 6,
+      "beta": 1
+    }
+  },
+  "projects": {
+    "alpha": {
+      "needsYou": 12,
+      "looks": 3,
+      "leftSitting": 6
+    },
+    "beta": {
+      "needsYou": 9,
+      "looks": 9,
+      "leftSitting": 1
+    },
+    "gamma": {
+      "needsYou": 3,
+      "looks": 3,
+      "leftSitting": 3
+    }
+  },
+  "features": {
+    "route.sessions": {
+      "count": 2,
+      "lastUsed": 1793779380000,
+      "via": "route"
+    },
+    "cli.status": {
+      "count": 3,
+      "lastUsed": 1793797200000,
+      "via": "cli"
+    },
+    "route.missions": {
+      "count": 1,
+      "lastUsed": 1793692980000,
+      "via": "route"
+    }
+  }
+}

@@ -151,6 +151,8 @@ export interface BrowserConnectionsOptions {
   tracer?: InteractionTracer;
   /** An attention report from a tab (#201), parsed, with who sent it. The callee authorises it. */
   attention?(report: AttentionReport, context: RequestContext): void;
+  /** A connection closed (#202: its tab no longer counts towards presence). */
+  disconnected?(connectionId: string): void;
 }
 
 export interface BrowserConnections extends Disposable {
@@ -382,6 +384,7 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
       if (ping) clearInterval(ping);
       if (ackTimer) clearImmediate(ackTimer);
       tracer?.end(connectionId);
+      opts.disconnected?.(connectionId);
       snapshots.dispose();
       if (code !== undefined && ws.readyState === ws.OPEN) ws.close(code, reason);
       else ws.terminate();

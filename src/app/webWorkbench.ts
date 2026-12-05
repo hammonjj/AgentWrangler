@@ -110,7 +110,9 @@ export function createBrowserClients(opts: BrowserClientsOptions): BrowserClient
     attention: (report, context) => {
       if (!app.access.admit(context, 'attention.report')) return;
       app.attention.report(report, clientOf(context));
+      app.presence.report(report, clientOf(context), context.connectionId);
     },
+    disconnected: (connectionId) => app.presence.gone(connectionId),
     createPanes: (transport, context) => createWorkbenchHosts(app, host, ui, transport, context, opts.preferences),
   });
 }

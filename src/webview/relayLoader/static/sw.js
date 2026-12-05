@@ -21,7 +21,10 @@ self.addEventListener('push', (event) => {
       body: typeof notice.body === 'string' ? notice.body : '',
       tag: typeof notice.tag === 'string' ? notice.tag : undefined,
       icon: '/icon-192.png',
-      data: { key: typeof notice.key === 'string' ? notice.key : undefined },
+      data: {
+        key: typeof notice.key === 'string' ? notice.key : undefined,
+        tag: typeof notice.tag === 'string' ? notice.tag : undefined,
+      },
     }),
   );
 });
@@ -29,14 +32,18 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const key = event.notification.data && event.notification.data.key;
-  const target = key ? `/#/c/${encodeURIComponent(key)}` : '/';
+  // The tag goes with the tap so the Mac can log it as `notify.clicked` (#202): posted to an
+  // open page, or in the address of a new one (`awNotice`, read once by the workbench).
+  const tag = event.notification.data && event.notification.data.tag;
+  const query = tag ? `?awNotice=${encodeURIComponent(tag)}` : '';
+  const target = key ? `/${query}#/c/${encodeURIComponent(key)}` : `/${query}`;
   event.waitUntil(
     (async () => {
       const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       const open = wins.find((w) => new URL(w.url).origin === self.location.origin);
       if (open) {
         await open.focus();
-        if (key) open.postMessage({ awRelay: 'show', key });
+        open.postMessage({ awRelay: 'show', key, tag });
         return;
       }
       await self.clients.openWindow(target);

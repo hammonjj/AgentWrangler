@@ -7,7 +7,8 @@
  * repo name the Project column shows.
  *
  * Kinds are namespaced and stable; a reader ignores kinds it does not know, so later ones
- * (`session.reviewed`, `session.snoozed`, `inbox.next`) need no schema change.
+ * (`session.reviewed`, `session.snoozed`, `inbox.next`) need no schema change. Every v1 kind and
+ * field keeps its meaning; new fields are additive (`docs/plans/triage-inbox.md` §8.1).
  *
  * No Node and no DOM: bundled into the daemon and the browser.
  */
@@ -43,6 +44,13 @@ export type PaneVia = 'row' | 'notification' | 'keyboard' | 'deeplink' | 'auto-a
 export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'missions' | 'analytics' | 'preferences' | 'conversation';
 export type TabState = 'visible' | 'hidden' | 'focus' | 'blur';
 export type FeatureVia = 'route' | 'cli';
+/** Where a prompt was typed (#202): through Agent Wrangler, or in a terminal or editor it does not run. */
+export type PromptWhere = 'aw' | 'outside';
+/**
+ * Is the person around (#202; `presenceOf` in `presence.ts`): `active` at the Mac or in a paired
+ * tab, `idle` for a few minutes, `away` for longer, `asleep` while the Mac slept.
+ */
+export type PresenceState = 'active' | 'idle' | 'asleep' | 'away';
 
 export const PANE_VIAS: readonly PaneVia[] = ['row', 'notification', 'keyboard', 'deeplink', 'auto-ask', 'new-tab', 'back', 'other'];
 export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation'];
@@ -65,7 +73,15 @@ export type AttentionRecord = Base &
     | { kind: 'ask.opened'; ask: AskKind; askId: string }
     | { kind: 'ask.answered'; ask: AskKind; askId?: string; answer?: AskAnswer; latencyMs?: number; outside?: true }
     | { kind: 'session.lifecycle'; action: LifecycleAction; where?: StartedWhere; how?: 'x' | 'menu' }
-    | { kind: 'notify.sent'; notify: NotifyKind; channel: NotifyChannel }
+    /**
+     * `group` (#202): one id shared by every channel that delivered the same event (tab, push and
+     * Discord for one finish), so deliveries and events can be told apart. Absent on v1 records.
+     */
+    | { kind: 'notify.sent'; notify: NotifyKind; channel: NotifyChannel; group?: string }
+    /** A prompt reached a session (#202): from a `UserPromptSubmit` hook, or a send through Agent Wrangler. */
+    | { kind: 'prompt.submitted'; where: PromptWhere }
+    /** The person's presence changed (#202). Written on change only; `asleep` is dated to when the sleep began. */
+    | { kind: 'presence'; state: PresenceState }
     | {
         kind: 'load.sample';
         live: number;
