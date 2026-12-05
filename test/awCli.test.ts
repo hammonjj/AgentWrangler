@@ -144,6 +144,22 @@ describe('formatting', () => {
     );
   });
 
+  it('says what needs you, the number the tab shows (#204)', () => {
+    expect(
+      formatStatus(
+        {
+          build: 'abc',
+          appPid: 42,
+          startedAt: NOW - 2 * 3600_000,
+          byStatus: { blocked: 1, done: 3 },
+          attention: { total: 3, asks: 1, turns: 2, missions: 0 },
+          running: { hosted: 0, app: 0 },
+        },
+        NOW,
+      ).split('\n')[2],
+    ).toBe('3 need you: 1 ask, 2 unread finished.');
+  });
+
   it('shows one session, leaving out what is unknown', () => {
     const text = formatSession(
       {

@@ -26,7 +26,7 @@ import {
 } from '../../shared/attention';
 import type { AgentSession } from '../../shared/model';
 import type { ReadBy, ReadState } from '../../shared/readState';
-import { attentionTotal } from '../../shared/tabAttention';
+import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import type { AttentionLog } from './attentionLog';
 
 export const LOAD_SAMPLE_MS = 60_000;
@@ -269,7 +269,9 @@ export class AttentionRecorder implements Disposable {
       done: count((s) => s.status === 'done'),
       stuck: count((s) => s.status === 'stuck'),
       paused: rows.length - running.length,
-      attention: attentionTotal(this.lastSessions),
+      attention: attentionV1(this.lastSessions),
+      // D1 (#204): asks + unread finished work. Sessions only, like `attention` (no missions here).
+      attentionV2: attentionTotal(this.lastSessions, 0, at),
     };
     const last = this.lastSample;
     // Nothing live and nothing was: quiet. Nothing live now but something was: one zero sample closes the span.

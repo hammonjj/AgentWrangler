@@ -180,7 +180,14 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       }
       const counts = app.sessionCounts();
       const remote = deps.remoteStatus?.();
-      return { ...describe(), byStatus, running: { hosted: counts.hosted, app: counts.local }, ...(remote ? { remote } : {}) };
+      const { total, asks, turns, missions } = app.attentionNow();
+      return {
+        ...describe(),
+        byStatus,
+        attention: { total, asks, turns, missions },
+        running: { hosted: counts.hosted, app: counts.local },
+        ...(remote ? { remote } : {}),
+      };
     },
 
     sessions: ({ all }) => {

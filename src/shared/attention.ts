@@ -77,7 +77,10 @@ export type AttentionRecord = Base &
         done: number;
         stuck: number;
         paused: number;
+        /** The v1 count (`attentionV1`): blocked + waiting. Kept as it was (§8.1). */
         attention: number;
+        /** D1's count (#204, `attentionTotal`): asks + unread waiting/done. Absent before S2. */
+        attentionV2?: number;
       }
     | { kind: 'pane.opened'; via: PaneVia }
     | { kind: 'pane.left'; visibleMs: number; scrolledToEnd: boolean; replied: boolean }
