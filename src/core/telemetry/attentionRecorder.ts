@@ -22,6 +22,7 @@ import {
   type NotifyChannel,
   type NotifyKind,
   type StartedWhere,
+  routeFeature,
 } from '../../shared/attention';
 import type { AgentSession } from '../../shared/model';
 import { attentionTotal } from '../../shared/tabAttention';
@@ -227,6 +228,8 @@ export class AttentionRecorder implements Disposable {
           return { ...who, client, kind: r.kind, queued: r.queued, hadAttachment: r.hadAttachment };
         case 'tab.visibility':
           return { client, kind: r.kind, state: r.state, route: r.route };
+        case 'feature.used':
+          return { client, kind: r.kind, feature: routeFeature(r.route), via: 'route' };
         case 'notify.clicked': {
           const nid = r.tag ? this.notices.get(r.tag) : undefined;
           return { ...who, client, kind: r.kind, ...(nid ? { nid } : {}) };

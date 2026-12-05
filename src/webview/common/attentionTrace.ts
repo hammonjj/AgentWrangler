@@ -46,8 +46,8 @@ interface Shown {
 }
 
 /** The route a hash names, as the records spell it. */
-export function routeOfHash(hash: string): TabRoute {
-  const h = hash.replace(/^#\/?/, '');
+export function routeOfHash(hash: string | undefined): TabRoute {
+  const h = (hash ?? '').replace(/^#\/?/, '');
   const first = h.split(/[/?]/)[0] ?? '';
   if (first === 'c') return 'conversation';
   if (first === 'agents' || first === 'jobs' || first === 'missions' || first === 'analytics' || first === 'preferences') return first;
@@ -148,6 +148,16 @@ export class AttentionTrace {
     this.lastState = state;
     this.flushVisibility();
   }
+
+  /** The tab's route may have changed (#214): one `feature.used` each time it enters a different route. */
+  navigated(): void {
+    const route = this.env.route();
+    if (route === this.featureRoute) return;
+    this.featureRoute = route;
+    this.send({ kind: 'feature.used', route });
+  }
+
+  private featureRoute?: TabRoute;
 
   /** The conversation shown is going away: the tab is closing, or another replaces it. */
   leave(): void {

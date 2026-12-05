@@ -63,12 +63,23 @@ anything oversized are dropped), admits it through `authorize()` as `attention.r
 | `compose.sent` | `queued` (the session was busy, so the message waits), `hadAttachment`. No text |
 | `tab.visibility` | `state: visible \| hidden \| focus \| blur`, `route: sessions \| agents \| jobs \| missions \| analytics \| preferences \| conversation`; repeats dropped, at most one a second |
 | `notify.clicked` | `nid`: the `notify.sent` record it answers, when the daemon still has it |
+| `feature.used` | `route` (same values as `tab.visibility`), recorded as `feature: route.<route>`, `via: route`. Once per entry into a different route, and once when the tab connects (#214) |
 
 `via` is known from what caused the conversation to change: the table's row click or a
 keyboard Enter on a row (a DOM event from the table to the shim), the shell's route
 (`deeplink` on load, `back` on history back), a tapped notification, *Open in tab*. A
 conversation that arrives with no cause is `auto-ask` when the session is asking, else
 `other`. A re-`init` of the conversation already shown (a reconnect) is not a new look.
+
+### Feature usage (#214)
+
+`feature.used` is `{ feature, via: route \| cli }`. `feature` is a fixed name: `route.<route>` from
+a tab, `cli.<command>` (`cli.sessions`, `cli.jobAdd`…) or `cli.<command>.<action>` (`cli.web.open`,
+`cli.daemon.status`, `cli.mission.finish`) from `aw`. Never an argument, id, path or text. `aw`
+appends its record straight to the local log (so it works with the daemon stopped) and skips
+`help`, `version` and `metrics`. Same gate (`telemetry.attention`) and retention as the rest.
+`aw metrics attention` ends with a *Feature usage* table (count and time since last use, most used
+first); `--json` has it as `features`.
 
 ## Privacy
 
