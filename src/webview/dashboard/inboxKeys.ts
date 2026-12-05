@@ -20,6 +20,7 @@ import {
   blocksShortcuts,
   caughtUpText,
   keyActionApplies,
+  keySkip,
   nextItem,
   rowOrder,
   shortcutOf,
@@ -62,6 +63,8 @@ export interface InboxKeys {
   clearFocus(): void;
   /** Recompute the up-next bar (each snapshot and redraw). */
   publish(): void;
+  /** The host's `dismissResult`: an X'd row is skipped only if it really closed. */
+  closed(key: string, ok: boolean): void;
 }
 
 /** A session just dealt with is not "next" for this long, whatever the snapshot still says. */
@@ -97,6 +100,8 @@ export function createInboxKeys(deps: InboxKeysDeps): InboxKeys {
     return [...skips.keys()];
   };
   const skip = (key: string) => skips.set(key, Date.now() + SKIP_MS);
+  /** Rows X asked to close, waiting on the host's `dismissResult` (the confirm may be declined). */
+  const closing = new Set<string>();
   const find = (key: string | undefined) => (key ? deps.sessions().find((s) => s.key === key) : undefined);
 
   function say(text: string): void {
@@ -260,7 +265,8 @@ export function createInboxKeys(deps: InboxKeysDeps): InboxKeys {
         deps.post({ type: 'action', key: s.key, action: 'markReviewed', by: 'key' });
         noteInboxAction(s.key, 'review', 'key');
       }
-      next(marked ? 'after-review' : 'key', s?.key, true);
+      // Only a row R marked is "just dealt with"; R on a permission row hides nothing.
+      next(marked ? 'after-review' : 'key', keySkip('review', marked) === 'now' ? s?.key : undefined, true);
       return;
     }
     if (!s || !keyActionApplies(action, s)) {
@@ -284,11 +290,15 @@ export function createInboxKeys(deps: InboxKeysDeps): InboxKeys {
         skip(s.key);
         publish();
         return;
-      case 'close':
+      case 'close': {
         noteInboxAction(s.key, 'close', 'key');
-        skip(s.key);
-        deps.close(s.key, deps.closeAction(s));
+        const how = deps.closeAction(s);
+        // A close may still be declined at its confirm: skip the row once it really closed.
+        if (keySkip('close', true, how) === 'now') skip(s.key);
+        else closing.add(s.key);
+        deps.close(s.key, how);
         return;
+      }
     }
   }
 
@@ -368,5 +378,12 @@ export function createInboxKeys(deps: InboxKeysDeps): InboxKeys {
     },
     clearFocus,
     publish,
+    closed(key, ok) {
+      if (!closing.delete(key)) return;
+      if (ok) {
+        skip(key);
+        publish();
+      }
+    },
   };
 }

@@ -53,6 +53,16 @@ export interface ReadEntry {
   at: number;
   /** ms epoch; only with `read: 'snoozed'`. */
   snoozeUntil?: number;
+  /**
+   * The ask (`pendingQuestion`/`pendingPlan` requestId) that was open when the snooze was set:
+   * only that ask is hidden by the snooze (W8). Only with `read: 'snoozed'`.
+   */
+  snoozedAsk?: string;
+  /**
+   * When the latest unread turn ended, if a turn ended again while already unread (no record is
+   * written for unread → unread, so `at` stays). The digest's "unread since" reads it.
+   */
+  unreadSince?: number;
   parked?: true;
   /** ms epoch a `session.parked` record was written; cleared with the `session.unparked` one. */
   parkedAt?: number;
@@ -62,6 +72,8 @@ export interface ReadEntry {
 export interface ReadView {
   read: ReadState;
   snoozeUntil?: number;
+  /** The requestId of the question or plan the snooze is for (W8); a different ask is not hidden. */
+  snoozedAsk?: string;
   parked?: true;
 }
 
@@ -117,6 +129,41 @@ export function turnEnded(prev: SessionStatus, next: SessionStatus): boolean {
   return isYourTurn(next) && (prev === 'busy' || prev === 'stuck' || prev === 'blocked');
 }
 
+/**
+ * The session started working again between two readings (`busy`/`stuck` from anything else):
+ * an answered ask, a reply, an outside prompt. It ends a snooze, whose work is now moving.
+ */
+export function woke(prev: SessionStatus, next: SessionStatus): boolean {
+  const running = (st: SessionStatus): boolean => st === 'busy' || st === 'stuck';
+  return running(next) && !running(prev);
+}
+
+/** The open question's or plan's requestId (a runner holds it), if any. */
+export function openAskId(s: { pendingQuestion?: { requestId: string }; pendingPlan?: { requestId: string } }): string | undefined {
+  return s.pendingQuestion?.requestId ?? s.pendingPlan?.requestId;
+}
+
+/**
+ * A question or plan snoozed from its row (#207, W8), so hidden from the count and kept out of
+ * *Needs a decision* until the snooze ends. Only the very ask that was snoozed: a new question
+ * or plan (another requestId) shows, and a permission prompt is never snoozed.
+ */
+export function isSnoozedAsk(
+  s: { pendingQuestion?: { requestId: string }; pendingPlan?: { requestId: string } },
+  read: { read?: ReadState; snoozeUntil?: number; snoozedAsk?: string },
+  now: number,
+): boolean {
+  if (read.read !== 'snoozed' || read.snoozeUntil === undefined || read.snoozeUntil <= now) return false;
+  const id = openAskId(s);
+  return id !== undefined && read.snoozedAsk === id;
+}
+
+/** When the session's finished work became unread (the digest's clock); undefined unless unread. */
+export function unreadSinceOf(e: ReadEntry | undefined): number | undefined {
+  if (!e || e.read !== 'unread') return undefined;
+  return e.unreadSince ?? e.at;
+}
+
 /** A snooze whose time has come. */
 export function snoozeExpired(e: ReadEntry, now: number): boolean {
   return e.read === 'snoozed' && (e.snoozeUntil === undefined || e.snoozeUntil <= now);
@@ -149,11 +196,12 @@ export function finishedWhileAway(e: ReadEntry, s: { status: SessionStatus; last
 }
 
 /** The entry after a change to `read`, keeping what is not about `read` (the S8 park flag). */
-export function withRead(e: ReadEntry | undefined, read: ReadState, at: number, snoozeUntil?: number): ReadEntry {
+export function withRead(e: ReadEntry | undefined, read: ReadState, at: number, snoozeUntil?: number, snoozedAsk?: string): ReadEntry {
   return {
     read,
     at,
     ...(read === 'snoozed' && snoozeUntil !== undefined ? { snoozeUntil } : {}),
+    ...(read === 'snoozed' && snoozedAsk !== undefined ? { snoozedAsk } : {}),
     ...(e?.parked ? { parked: true as const } : {}),
     ...(e?.parkedAt !== undefined ? { parkedAt: e.parkedAt } : {}),
   };
@@ -164,6 +212,7 @@ export function readViewOf(e: ReadEntry): ReadView {
   return {
     read: e.read,
     ...(e.read === 'snoozed' && e.snoozeUntil !== undefined ? { snoozeUntil: e.snoozeUntil } : {}),
+    ...(e.read === 'snoozed' && e.snoozedAsk !== undefined ? { snoozedAsk: e.snoozedAsk } : {}),
     ...(e.parked ? { parked: true as const } : {}),
   };
 }
@@ -178,6 +227,8 @@ export function parseReadEntry(value: unknown): ReadEntry | undefined {
     read: v.read,
     at: v.at,
     ...(v.read === 'snoozed' && until !== undefined ? { snoozeUntil: until } : {}),
+    ...(v.read === 'snoozed' && typeof v.snoozedAsk === 'string' ? { snoozedAsk: v.snoozedAsk } : {}),
+    ...(v.read === 'unread' && typeof v.unreadSince === 'number' && Number.isFinite(v.unreadSince) ? { unreadSince: v.unreadSince } : {}),
     ...(v.parked === true ? { parked: true as const } : {}),
     ...(typeof v.parkedAt === 'number' && Number.isFinite(v.parkedAt) ? { parkedAt: v.parkedAt } : {}),
   };

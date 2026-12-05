@@ -20,7 +20,8 @@ import {
   rowPeekOf,
   testsText,
 } from '../src/shared/inboxRow';
-import { inboxGroupOfSession } from '../src/shared/inbox';
+import { buildInbox, inboxGroupOfSession } from '../src/shared/inbox';
+import { nextItem } from '../src/shared/inboxNext';
 import { attentionParts } from '../src/shared/tabAttention';
 import { parseAttentionReport, type AttentionRecord } from '../src/shared/attention';
 import { AttentionRecorder } from '../src/core/telemetry/attentionRecorder';
@@ -194,8 +195,8 @@ describe('rows as drawn', () => {
 
 describe('snoozing a question from its row (W8)', () => {
   it('a snoozed question or plan waits in Snoozed and leaves the count; a permission never does', () => {
-    const q = s({ status: 'blocked', pendingQuestion: question, read: 'snoozed', snoozeUntil: NOW + 60 * MIN });
-    const p = s({ sessionId: 'b', status: 'blocked', pendingPlan: plan, read: 'snoozed', snoozeUntil: NOW + 60 * MIN });
+    const q = s({ status: 'blocked', pendingQuestion: question, read: 'snoozed', snoozeUntil: NOW + 60 * MIN, snoozedAsk: 'q1' });
+    const p = s({ sessionId: 'b', status: 'blocked', pendingPlan: plan, read: 'snoozed', snoozeUntil: NOW + 60 * MIN, snoozedAsk: 'p1' });
     const perm = s({ sessionId: 'c', status: 'blocked', read: 'snoozed', snoozeUntil: NOW + 60 * MIN });
     expect(inboxGroupOfSession(q, NOW, settings)).toBe('snoozed');
     expect(inboxGroupOfSession(p, NOW, settings)).toBe('snoozed');
@@ -203,8 +204,22 @@ describe('snoozing a question from its row (W8)', () => {
     expect(attentionParts([q, p, perm], 0, NOW)).toEqual({ asks: 1, turns: 0, missions: 0, total: 1 });
   });
 
+  it('only the ask that was snoozed is hidden: a new question or plan shows and counts (review #1)', () => {
+    // Snoozed on question q1, answered, and now a plan p1 (another requestId) is open.
+    const newPlan = s({ status: 'blocked', pendingPlan: plan, read: 'snoozed', snoozeUntil: NOW + 60 * MIN, snoozedAsk: 'q1' });
+    expect(inboxGroupOfSession(newPlan, NOW, settings)).toBe('decision');
+    expect(attentionParts([newPlan], 0, NOW).asks).toBe(1);
+    // A snooze with no ask on record (set on a finished turn) hides no ask either.
+    const later = s({ status: 'blocked', pendingQuestion: question, read: 'snoozed', snoozeUntil: NOW + 60 * MIN });
+    expect(inboxGroupOfSession(later, NOW, settings)).toBe('decision');
+    expect(attentionParts([later], 0, NOW).asks).toBe(1);
+    // And N goes to it.
+    const view = buildInbox([newPlan], NOW, settings);
+    expect(nextItem(view, NOW)?.key).toBe(newPlan.key);
+  });
+
   it('at the hour it comes back as a decision and counts again', () => {
-    const q = s({ status: 'blocked', pendingQuestion: question, read: 'snoozed', snoozeUntil: NOW - 1 });
+    const q = s({ status: 'blocked', pendingQuestion: question, read: 'snoozed', snoozeUntil: NOW - 1, snoozedAsk: 'q1' });
     expect(inboxGroupOfSession(q, NOW, settings)).toBe('decision');
     expect(attentionParts([q], 0, NOW).asks).toBe(1);
   });

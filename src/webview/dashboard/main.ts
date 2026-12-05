@@ -1810,11 +1810,41 @@ function muteFromNotice(): void {
   post({ type: 'muteNotifications', ms: 60 * 60_000 });
 }
 onNoticeMute(muteFromNotice);
+/**
+ * `?awMute=1` (a phone's push notice opened a window): any link on any site can carry it, so it
+ * never mutes by itself. It asks in the page, and only *Mute* sends the mute (and logs it).
+ */
+function confirmMuteFromLink(): void {
+  const box = document.createElement('div');
+  box.className = 'banner warn mutelink';
+  box.setAttribute('role', 'alertdialog');
+  box.setAttribute('aria-label', 'Mute notifications');
+  const txt = document.createElement('span');
+  txt.className = 'txt';
+  txt.textContent = 'Mute notifications for 1 hour?';
+  const mute = document.createElement('button');
+  mute.type = 'button';
+  mute.className = 'bact';
+  mute.textContent = 'Mute';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'bsec';
+  cancel.textContent = 'Cancel';
+  mute.addEventListener('click', () => {
+    box.remove();
+    muteFromNotice();
+  });
+  cancel.addEventListener('click', () => box.remove());
+  box.append(txt, mute, cancel);
+  bar.insertAdjacentElement('afterend', box);
+  cancel.focus();
+}
 {
   const param = muteParamOf(location.search);
   if (param) {
+    // Stripped either way, so a reload or a shared link does not ask again.
     history.replaceState(history.state, '', `${location.pathname}${param.rest}${location.hash}`);
-    muteFromNotice();
+    confirmMuteFromLink();
   }
 }
 
@@ -2021,6 +2051,7 @@ vscodeApi.onMessage((body) => {
     return;
   }
   if (m.type === 'dismissResult') {
+    inboxKeys.closed(m.key, m.ok);
     if (!m.ok && dismissals.fail(m.key)) applyDismissals();
     return;
   }

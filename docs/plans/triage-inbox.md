@@ -112,6 +112,7 @@ What follows from it:
 | Close (× or menu), Archive | `reviewed` | |
 | *Snooze* (S, button, swipe left) | `snoozed` until now + 1 h (choices: 1 h, 3 h, tomorrow 9:00 local) | |
 | `snoozeUntil` passes | `unread` | It comes back with a dot |
+| A snoozed session starts working (`busy`/`stuck`) | `reviewed`, `by: auto` | The snooze was for the work as it stood; the next turn end makes it `unread` |
 | The session asks | unchanged | Asks show in *Needs a decision* whatever `read` is |
 | Opening the conversation | unchanged | A look, logged as `pane.opened` |
 
@@ -125,14 +126,20 @@ Inbox group, as a pure function in `src/shared/inbox.ts`
 | Condition, first match wins | Group |
 |---|---|
 | archived | none (All sessions only) |
-| `blocked`, or an open question or plan (except a question or plan snoozed from its row, #207: W8) | `decision` |
+| `blocked`, or an open question or plan (except the very question or plan snoozed from its row, by requestId, #207: W8) | `decision` |
 | `ended` | `ended` (folded footer) |
-| `snoozed` and `snoozeUntil > now` | `snoozed` (folded footer) |
 | `busy` or `stuck` | `running` |
+| `snoozed` and `snoozeUntil > now` | `snoozed` (folded footer) |
 | `paused` | `running`, with the existing paused chip |
 | `waiting`/`done` and `unread` | `turn` |
 | `waiting`/`done`, `reviewed`, idle < `parkAfterMinutes`, not parked by hand | `turn` (no dot) |
 | otherwise | `parked` (folded footer) |
+
+`busy`/`stuck` comes before `snoozed` (moved after the epic's review): a snoozed session that
+starts working again is running, not put off. The daemon also ends the snooze when that happens
+(`session.read` `reviewed`, `by: auto`), so a new ask or turn after it shows as usual, and a
+snooze hides only the ask whose requestId it stored. A paused session's finished turn is not in
+the attention count or the digest, matching its place in *Running*.
 
 Sort order: *decision* by wait time, longest first. *turn* puts unread first, then by time since
 the turn ended, oldest first. *running* is soonest ETA first.

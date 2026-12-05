@@ -33,7 +33,8 @@ export function onNoticeTap(listener: (tap: NoticeTap) => void): void {
 /**
  * *Mute 1h* pressed on a Web Push notice (#211). The service worker cannot reach the Mac, so
  * it tells an open page (the relay loader turns that into this event), or opens one with
- * `?awMute=1` in the address. The dashboard pane sends the mute, as its own bell does.
+ * `?awMute=1` in the address. The dashboard pane sends the mute, as its own bell does; for the
+ * address it asks in the page first (any link can carry the parameter) and strips it either way.
  */
 export const NOTICE_MUTE_EVENT = 'aw:notice-mute';
 export const MUTE_PARAM = 'awMute';

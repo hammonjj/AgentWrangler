@@ -52,7 +52,14 @@ describe('inboxGroupOf: every row of the §3 table', () => {
 
   it('snoozed and snoozeUntil > now: snoozed', () => {
     expect(inboxGroupOfSession(s({ read: 'snoozed', snoozeUntil: NOW + MIN }), NOW, settings)).toBe('snoozed');
-    expect(inboxGroupOfSession(s({ status: 'busy', read: 'snoozed', snoozeUntil: NOW + MIN }), NOW, settings)).toBe('snoozed');
+    expect(inboxGroupOfSession(s({ status: 'waiting', read: 'snoozed', snoozeUntil: NOW + MIN }), NOW, settings)).toBe('snoozed');
+  });
+
+  it('busy or stuck beats a snooze: running (review #5, the busy check is above the snoozed one)', () => {
+    expect(inboxGroupOfSession(s({ status: 'busy', read: 'snoozed', snoozeUntil: NOW + MIN }), NOW, settings)).toBe('running');
+    expect(inboxGroupOfSession(s({ status: 'stuck', read: 'snoozed', snoozeUntil: NOW + MIN }), NOW, settings)).toBe('running');
+    // Paused stays below snoozed, as the table has it.
+    expect(inboxGroupOfSession(s({ status: 'done', paused: true, read: 'snoozed', snoozeUntil: NOW + MIN }), NOW, settings)).toBe('snoozed');
   });
 
   it('a snooze that has passed comes back unread', () => {
