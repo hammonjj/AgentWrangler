@@ -83,6 +83,7 @@ function materialFingerprint(s: AgentSession): string {
     // Read state (#203) changes nothing a provider scan sees; every client must get the new value.
     s.read ?? '',
     s.snoozeUntil ?? '',
+    s.snoozedAsk ?? '',
     s.parked ? 'parked' : '',
     // Memoized per turn, so it changes only when a turn does; small and bounded.
     s.turnDigest ? JSON.stringify(s.turnDigest) : '',
@@ -101,8 +102,8 @@ function becameNotable(prev: AgentSession, next: AgentSession): boolean {
 /** The read-state fields on a live session; an ended one has none. */
 function withRead(s: AgentSession, lookup: (key: string) => ReadView | undefined): AgentSession {
   // A row re-decorated from its previous decoration must not keep a stale snooze or park.
-  const { read: _r, snoozeUntil: _u, parked: _p, ...rest } = s;
-  const bare = _r === undefined && _u === undefined && _p === undefined ? s : (rest as AgentSession);
+  const { read: _r, snoozeUntil: _u, snoozedAsk: _a, parked: _p, ...rest } = s;
+  const bare = _r === undefined && _u === undefined && _a === undefined && _p === undefined ? s : (rest as AgentSession);
   if (bare.status === 'ended') return bare;
   const v = lookup(bare.key);
   if (!v) return bare;
@@ -110,6 +111,7 @@ function withRead(s: AgentSession, lookup: (key: string) => ReadView | undefined
     ...bare,
     read: v.read,
     ...(v.snoozeUntil !== undefined ? { snoozeUntil: v.snoozeUntil } : {}),
+    ...(v.snoozedAsk !== undefined ? { snoozedAsk: v.snoozedAsk } : {}),
     ...(v.parked ? { parked: true } : {}),
   };
 }

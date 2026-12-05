@@ -11,6 +11,9 @@ import type { AgentProvider } from '../src/core/provider';
 import { AttentionRecorder } from '../src/core/telemetry/attentionRecorder';
 import type { AttentionRecord } from '../src/shared/attention';
 import type { AgentSession, SessionStatus } from '../src/shared/model';
+import { unreadSinceOf } from '../src/shared/readState';
+import { inboxGroupOfSession } from '../src/shared/inbox';
+import { attentionParts } from '../src/shared/tabAttention';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -256,6 +259,91 @@ describe('ReadStateService', () => {
     t.svc.observe([session('done')]);
     expect(t.svc.set(KEY, 'snoozed', 'button')).toBe('unchanged');
     expect(t.svc.set(KEY, 'snoozed', 'button', { until: t.now() })).toBe('unchanged');
+  });
+});
+
+describe('a snooze ends with the work it was for (triage review #1)', () => {
+  const question = { requestId: 'q1', questions: [] };
+  const plan = { requestId: 'p1', plan: '## Plan' };
+
+  it('snoozed on a question, answered, busy, then a new plan: the snooze is over and the plan shows', () => {
+    const t = rig(undefined, { fresh: false });
+    t.svc.observe([session('busy')]);
+    t.svc.observe([session('blocked', { pendingQuestion: question })]);
+    expect(t.svc.set(KEY, 'snoozed', 'button', { until: t.now() + HOUR })).toBe('applied');
+    // The ask it was snoozed on is stored with it.
+    expect(t.svc.entry(KEY)).toMatchObject({ read: 'snoozed', snoozedAsk: 'q1' });
+    expect(t.svc.view(KEY)).toEqual({ read: 'snoozed', snoozeUntil: t.now() + HOUR, snoozedAsk: 'q1' });
+    // Answered in the conversation: the session works again.
+    t.advance(MIN);
+    t.svc.observe([session('busy')]);
+    expect(t.svc.view(KEY)).toEqual({ read: 'reviewed' });
+    expect(t.reads()).toEqual(['snoozed:button', 'reviewed:auto']);
+    // A new plan: nothing hides it.
+    t.svc.observe([session('blocked', { pendingPlan: plan })]);
+    const s = { ...session('blocked', { pendingPlan: plan }), ...t.svc.view(KEY) };
+    expect(inboxGroupOfSession(s, t.now(), { parkAfterMinutes: 120 })).toBe('decision');
+    expect(attentionParts([s], 0, t.now()).asks).toBe(1);
+    // And the next turn end makes it unread as usual.
+    t.svc.observe([session('busy')]);
+    t.svc.observe([session('done')]);
+    expect(t.svc.view(KEY).read).toBe('unread');
+  });
+
+  it('a snooze on a finished turn ends when it starts working; stuck counts as working too', () => {
+    const t = rig(undefined, { fresh: false });
+    t.svc.observe([session('busy')]);
+    t.svc.observe([session('done')]);
+    t.svc.set(KEY, 'snoozed', 'key', { until: t.now() + HOUR });
+    expect(t.svc.entry(KEY)?.snoozedAsk).toBeUndefined();
+    t.svc.observe([session('stuck')]);
+    expect(t.svc.view(KEY).read).toBe('reviewed');
+    expect(t.reads()).toEqual(['unread:auto', 'snoozed:key', 'reviewed:auto']);
+  });
+
+  it('a snooze set while it is already working is not ended by that work', () => {
+    const t = rig(undefined, { fresh: false });
+    t.svc.observe([session('busy')]);
+    t.svc.set(KEY, 'snoozed', 'button', { until: t.now() + HOUR });
+    t.svc.observe([session('busy')]);
+    expect(t.svc.view(KEY).read).toBe('snoozed');
+  });
+});
+
+describe('unread since: the digest clock (triage review #2)', () => {
+  it('a second turn on an unread session restarts unreadSince, writes no record and keeps at', () => {
+    const t = rig(undefined, { fresh: false });
+    t.svc.observe([session('busy')]);
+    const first = t.now();
+    t.svc.observe([session('done')]);
+    expect(unreadSinceOf(t.svc.entry(KEY))).toBe(first);
+    t.advance(40 * MIN);
+    t.svc.observe([session('busy')]);
+    t.advance(2 * MIN);
+    const second = t.now();
+    t.svc.observe([session('done')]);
+    expect(unreadSinceOf(t.svc.entry(KEY))).toBe(second);
+    expect(t.svc.entry(KEY)?.at).toBe(first);
+    expect(t.reads()).toEqual(['unread:auto']);
+    // It survives a restart.
+    const again = rig(t.storage, { start: t.now() });
+    expect(unreadSinceOf(again.svc.entry(KEY))).toBe(second);
+    // Reviewed: no unread-since at all; unread again starts from that change.
+    t.svc.set(KEY, 'reviewed', 'button');
+    expect(unreadSinceOf(t.svc.entry(KEY))).toBeUndefined();
+  });
+
+  it('a snooze that expires while it works is not backdated: the turn end is the unread time', () => {
+    const t = rig(undefined, { fresh: false });
+    t.svc.observe([session('busy')]);
+    t.svc.set(KEY, 'snoozed', 'button', { until: t.now() + HOUR });
+    t.advance(HOUR);
+    t.timers.at(-1)!.run();
+    expect(t.svc.view(KEY).read).toBe('unread');
+    t.advance(45 * MIN);
+    const ended = t.now();
+    t.svc.observe([session('done')]);
+    expect(unreadSinceOf(t.svc.entry(KEY))).toBe(ended);
   });
 });
 

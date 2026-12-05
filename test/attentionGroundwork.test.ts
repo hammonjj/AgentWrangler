@@ -83,7 +83,9 @@ describe('the golden v1 report (§8.1)', () => {
     const mixed = [...goldenV1Stream(), ...goldenLaterRecords()].sort((a, b) => a.at - b.at);
     const s = summarizeAttention(mixed, GOLDEN_WINDOW);
     expect(s.notificationsV2.suppressed).toEqual({ 'stale-wait': 3, muted: 3 });
-    expect(s.notificationsV2).toMatchObject({ mutes: 3, mutedMs: 3 * 60 * MIN, deliveries: s.notifications.sent });
+    // Deliveries are v1's notices plus the digests, which v1 leaves out (§8.1).
+    expect(s.notificationsV2).toMatchObject({ mutes: 3, mutedMs: 3 * 60 * MIN, digests: 3, digestSessions: 6, deliveries: s.notifications.sent + 3 });
+    expect(s.notificationsV2.byChannel.tab).toBe((s.notifications.byChannel.tab ?? 0) + 3);
     expect(s.notificationsV2.events).toBeLessThanOrEqual(s.notificationsV2.deliveries);
     const report = formatAttentionSummary(s);
     expect(report.indexOf('Notifications (v2')).toBeGreaterThan(report.indexOf(text));

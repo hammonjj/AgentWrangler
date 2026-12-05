@@ -15,7 +15,7 @@
  */
 import type { AgentSession, SessionStatus } from './model';
 import { projectGroupOf, workingElapsedMs } from './model';
-import type { ReadView } from './readState';
+import { isSnoozedAsk, type ReadView } from './readState';
 
 export type InboxGroup = 'decision' | 'turn' | 'running' | 'parked' | 'snoozed' | 'ended';
 
@@ -54,7 +54,7 @@ export function inboxSettingsOf(raw: { enabled?: unknown; parkAfterMinutes?: unk
 
 /** What `inboxGroupOf` reads off a session. */
 export type InboxSession = Pick<AgentSession, 'status' | 'lastActivityAt'> &
-  Partial<Pick<AgentSession, 'archived' | 'paused' | 'pendingQuestion' | 'pendingPlan' | 'read' | 'snoozeUntil' | 'parked' | 'turnDigest' | 'progress'>>;
+  Partial<Pick<AgentSession, 'archived' | 'paused' | 'pendingQuestion' | 'pendingPlan' | 'read' | 'snoozeUntil' | 'snoozedAsk' | 'parked' | 'turnDigest' | 'progress'>>;
 
 /** An ask is open: a permission prompt (`blocked`), or a question or plan a runner holds. */
 export function hasOpenAsk(s: Pick<InboxSession, 'status' | 'pendingQuestion' | 'pendingPlan'>): boolean {
@@ -71,10 +71,11 @@ function isTurnStatus(status: SessionStatus): boolean {
 }
 
 /** The read state the wire model carries; a live session without one reads `reviewed` (#203). */
-export function sessionReadView(s: Pick<InboxSession, 'read' | 'snoozeUntil' | 'parked'>): ReadView {
+export function sessionReadView(s: Pick<InboxSession, 'read' | 'snoozeUntil' | 'snoozedAsk' | 'parked'>): ReadView {
   return {
     read: s.read ?? 'reviewed',
     ...(s.snoozeUntil !== undefined ? { snoozeUntil: s.snoozeUntil } : {}),
+    ...(s.snoozedAsk !== undefined ? { snoozedAsk: s.snoozedAsk } : {}),
     ...(s.parked ? { parked: true as const } : {}),
   };
 }
@@ -88,12 +89,15 @@ export function sessionReadView(s: Pick<InboxSession, 'read' | 'snoozeUntil' | '
 export function inboxGroupOf(s: InboxSession, read: ReadView, now: number, settings: Pick<InboxSettings, 'parkAfterMinutes'>): InboxGroup | undefined {
   if (s.archived) return undefined;
   const snoozed = read.read === 'snoozed' && read.snoozeUntil !== undefined && read.snoozeUntil > now;
-  // A question or plan the person snoozed from its row waits in Snoozed (W8, #207). A permission
-  // prompt cannot be snoozed: it holds the agent's tool call open.
-  if (hasOpenAsk(s) && !(snoozed && isSnoozableAsk(s))) return 'decision';
+  // The question or plan the person snoozed from its row waits in Snoozed (W8, #207); a later
+  // ask (another requestId) does not. A permission prompt cannot be snoozed: it holds the
+  // agent's tool call open.
+  if (hasOpenAsk(s) && !isSnoozedAsk(s, read, now)) return 'decision';
   if (s.status === 'ended') return 'ended';
-  if (snoozed) return 'snoozed';
+  // Working beats a snooze: the daemon ends the snooze when the session wakes, and until its
+  // next list says so the row is shown where the work is.
   if (s.status === 'busy' || s.status === 'stuck') return 'running';
+  if (snoozed) return 'snoozed';
   if (s.paused) return 'running';
   if (isTurnStatus(s.status)) {
     // Not snoozed any more (checked above): an expired snooze is unread.

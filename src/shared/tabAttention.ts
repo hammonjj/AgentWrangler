@@ -4,7 +4,7 @@
  * and the phone's bottom bar. Pure, so the wording and the rule are tested.
  */
 
-import type { ReadState } from './readState';
+import { isSnoozedAsk, type ReadState } from './readState';
 import type { SessionStatus } from './model';
 
 /** What the count reads off a session: the wire model (`AgentSession`) satisfies it. */
@@ -13,9 +13,13 @@ export interface AttentionRow {
   archived?: boolean;
   read?: ReadState;
   snoozeUntil?: number;
-  /** A runner-held question or plan (only whether there is one is read). */
-  pendingQuestion?: unknown;
-  pendingPlan?: unknown;
+  /** The requestId of the question or plan snoozed from its row (W8). */
+  snoozedAsk?: string;
+  /** Paused (`AgentSession.paused`): in Running, so its finished turn is not counted (§3). */
+  paused?: boolean;
+  /** A runner-held question or plan (its requestId is matched against `snoozedAsk`). */
+  pendingQuestion?: { requestId: string };
+  pendingPlan?: { requestId: string };
 }
 
 /** D1's count, split: asks (a permission, question or plan) and unread finished turns. */
@@ -39,20 +43,15 @@ export function attentionV1(sessions: readonly { status: SessionStatus; archived
 /**
  * Unread finished work: `waiting` or `done` and not dealt with. A snooze whose time has passed
  * counts as unread already, so the count rises at `snoozeUntil` even before the daemon's own
- * timer turns it `unread`. A session with no read state (an older host) does not count.
+ * timer turns it `unread`. A session with no read state (an older host) does not count, nor a
+ * paused one: the Inbox shows it in *Running* (§3), so counting it would say 1 beside an empty
+ * *Your turn*.
  */
 export function isUnreadTurn(s: AttentionRow, now: number): boolean {
   if (s.status !== 'waiting' && s.status !== 'done') return false;
+  if (s.paused) return false;
   if (s.read === 'unread') return true;
   return s.read === 'snoozed' && s.snoozeUntil !== undefined && s.snoozeUntil <= now;
-}
-
-/**
- * A question or plan snoozed from its Inbox row (#207, W8): it leaves the count until the snooze
- * ends. A permission prompt is never snoozed.
- */
-function isSnoozedAsk(s: AttentionRow, now: number): boolean {
-  return s.read === 'snoozed' && s.snoozeUntil !== undefined && s.snoozeUntil > now && (s.pendingQuestion !== undefined || s.pendingPlan !== undefined);
 }
 
 /**
@@ -66,7 +65,9 @@ export function attentionParts(sessions: readonly AttentionRow[], missionAttenti
   for (const s of sessions) {
     if (s.archived) continue;
     if (s.status === 'blocked') {
-      if (!isSnoozedAsk(s, now)) asks++;
+      // A question or plan snoozed from its row (#207, W8) leaves the count until the snooze
+      // ends, and only that ask: a new one (another requestId) counts.
+      if (!isSnoozedAsk(s, s, now)) asks++;
     } else if (isUnreadTurn(s, now)) turns++;
   }
   return { asks, turns, missions: missionAttention, total: asks + turns + missionAttention };

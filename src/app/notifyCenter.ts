@@ -82,7 +82,7 @@ export interface NotifyCenterOptions {
   storage: HostStorage;
   /** The live, decorated list: read state applied. */
   sessions: () => readonly AgentSession[];
-  /** When a session's finished work became unread (its read entry's `at`). */
+  /** When a session's finished work became unread: its latest unread turn's end (`unreadSinceOf`). */
   unreadSince: (key: string) => number | undefined;
   /** Sessions whose notices someone else sends (an orchestrated attempt: its mission says it). */
   quiet?: (s: AgentSession) => boolean;
@@ -313,6 +313,8 @@ export class NotifyCenter implements Disposable {
     for (const s of this.opts.sessions()) {
       if (s.status !== 'waiting' && s.status !== 'done') continue;
       if (s.read !== 'unread' || s.archived) continue;
+      // Paused is in Running (plan §3), not waiting on the person: no digest for it.
+      if (s.paused) continue;
       if (this.opts.quiet?.(s)) continue;
       out.push({ key: s.key, unreadSince: this.opts.unreadSince(s.key) ?? now });
     }

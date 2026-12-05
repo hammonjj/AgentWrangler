@@ -133,6 +133,10 @@ export function goldenLaterRecords(): AttentionRecord[] {
     at(d + 33, { session: KEYS[1]!, project: 'beta', provider: 'claude', client: 'loopback', kind: 'inbox.next', via: 'after-review', target: 'turn' });
     at(d + 34, { session: KEYS[1]!, project: 'beta', provider: 'claude', client: 'loopback', kind: 'inbox.action', action: 'allow', where: 'key' });
     at(d + 34, { client: 'loopback', kind: 'inbox.next', via: 'key', target: 'none' });
+    // #211: a digest is a `notify.sent` of a kind v1 never had; neither it nor a tap on it
+    // may move v1's sent, by-channel or tapped figures.
+    at(d + 36, { client: 'daemon', kind: 'notify.sent', notify: 'done', channel: 'tab', group: `digest-${day}`, digestOf: 2 });
+    at(d + 37, { client: 'loopback', kind: 'notify.clicked', nid: `digest-${day}` });
   }
   return out;
 }

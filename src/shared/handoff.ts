@@ -185,6 +185,16 @@ export function handoffView(s: HandoffSession, now: number): HandoffView | undef
   };
 }
 
+/**
+ * What the card's DOM is built from, as one string: the view minus the headline's "N ago" (the
+ * only part the clock moves every tick), plus the card's own UI state. Same key: the card only
+ * updates its age text, so a redraw does not take the keyboard focus away (#208 review).
+ */
+export function handoffRenderKey(v: HandoffView, ui: { turn: string; folded: boolean; menuOpen: boolean; parked: boolean }): string {
+  const { headline: _h, ...rest } = v;
+  return JSON.stringify([rest, ui]);
+}
+
 /** The once-per-turn identity of a card, so `handoff.shown` is written once per turn shown, not per redraw. */
 export function handoffTurnId(s: Pick<HandoffSession, 'key' | 'lastActivityAt' | 'turnDigest'>): string {
   return `${s.key}@${s.turnDigest?.endedAt ?? s.lastActivityAt}`;
