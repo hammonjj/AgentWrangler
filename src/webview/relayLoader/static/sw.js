@@ -21,6 +21,8 @@ self.addEventListener('push', (event) => {
       body: typeof notice.body === 'string' ? notice.body : '',
       tag: typeof notice.tag === 'string' ? notice.tag : undefined,
       icon: '/icon-192.png',
+      // #211: every notice can mute them all for an hour (where the browser shows actions).
+      actions: [{ action: 'mute', title: 'Mute 1h' }],
       data: {
         key: typeof notice.key === 'string' ? notice.key : undefined,
         tag: typeof notice.tag === 'string' ? notice.tag : undefined,
@@ -31,6 +33,22 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  // *Mute 1h* (#211). This worker cannot reach the Mac: an open page sends it, or one is opened
+  // with `?awMute=1`, which the workbench reads once.
+  if (event.action === 'mute') {
+    event.waitUntil(
+      (async () => {
+        const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        const open = wins.find((w) => new URL(w.url).origin === self.location.origin);
+        if (open) {
+          open.postMessage({ awRelay: 'mute' });
+          return;
+        }
+        await self.clients.openWindow('/?awMute=1');
+      })(),
+    );
+    return;
+  }
   const key = event.notification.data && event.notification.data.key;
   // The tag goes with the tap so the Mac can log it as `notify.clicked` (#202): posted to an
   // open page, or in the address of a new one (`awNotice`, read once by the workbench).

@@ -11,7 +11,19 @@
  *
  * The clock, the DOM reads and the timer are injected so this is tested without a browser.
  */
-import { newReportId, type AttentionReport, type InboxFilterKind, type PaneVia, type TabRoute, type TabState } from '../../shared/attention';
+import {
+  newReportId,
+  type AttentionReport,
+  type HandoffEvidence,
+  type InboxActionKind,
+  type InboxActionWhere,
+  type InboxFilterKind,
+  type PaneVia,
+  type RowPeekHow,
+  type TabRoute,
+  type TabState,
+} from '../../shared/attention';
+import type { ReadState } from '../../shared/readState';
 
 export interface AttentionTraceEnv {
   now(): number;
@@ -163,6 +175,21 @@ export class AttentionTrace {
   /** The Inbox's project filter changed (#205): which kind, never which project. */
   inboxFilter(filter: InboxFilterKind): void {
     this.send({ kind: 'inbox.filter', filter });
+  }
+
+  /** An Inbox or handoff action (#207, #208): what and where, on which session. Never the reply or the command. */
+  inboxAction(session: string, action: InboxActionKind, where: InboxActionWhere): void {
+    this.send({ kind: 'inbox.action', session, action, where });
+  }
+
+  /** A row looked at without being opened (#207); `rowPeekOf` has already decided it counts. */
+  rowPeek(session: string, how: RowPeekHow, ms: number): void {
+    this.send({ kind: 'row.peek', session, how, ms });
+  }
+
+  /** A handoff card was shown for a finished turn (#208). The pane sends it once per turn. */
+  handoffShown(session: string, read: ReadState, evidence: HandoffEvidence[]): void {
+    this.send({ kind: 'handoff.shown', session, read, evidence });
   }
 
   private featureRoute?: TabRoute;

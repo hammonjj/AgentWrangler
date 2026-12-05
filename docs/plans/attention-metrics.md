@@ -66,6 +66,10 @@ anything oversized are dropped), admits it through `authorize()` as `attention.r
 | `tab.visibility` | `state: visible \| hidden \| focus \| blur`, `route: sessions \| agents \| jobs \| missions \| analytics \| preferences \| conversation`; repeats dropped, at most one a second |
 | `notify.clicked` | `nid`: the `notify.sent` record it answers, when the daemon still has it |
 | `feature.used` | `route` (same values as `tab.visibility`), recorded as `feature: route.<route>`, `via: route`. Once per entry into a different route, and once when the tab connects (#214) |
+| `inbox.filter` | `filter: all \| project` (#205). Never the project name |
+| `inbox.action` | `action: allow \| deny \| always \| reply \| review \| snooze \| close \| park`, `where: row \| handoff \| menu \| swipe \| key \| notification`, on a session (#207 sends `where: row`; the handoff card, #208, sends `where: handoff` for `review`, `snooze` and `close`). The answer itself is still `ask.answered` |
+| `handoff.shown` | `read: unread \| reviewed \| snoozed`, `evidence`: flags `tests`, `files`, or `['none']` (#208). Once per finished turn per tab, when the card is first drawn for it. Never its text |
+| `row.peek` | `how: hover \| tooltip \| expand`, `ms` (#207). A mouse resting on an Inbox row ≥ 600 ms (`tooltip` from 1.5 s) that leaves without opening it; `ms` capped at 60 s. `expand` is reserved for the phone layout |
 
 `via` is known from what caused the conversation to change: the table's row click or a
 keyboard Enter on a row (a DOM event from the table to the shim), the shell's route

@@ -89,6 +89,11 @@ interface RemoteAskBase {
    * more annoying lie than "do this at the machine".
    */
   note?: string;
+  /**
+   * Post the card without a push to phones (#211): another channel already told the person
+   * about this ask, or *Mute* is on. The card still works. Never part of `renderHash`.
+   */
+  silent?: true;
 }
 
 /** A hook-backed permission prompt. Answerable from any process on the machine. */
@@ -156,6 +161,8 @@ export interface RemoteNotice {
   body?: string;
   /** A hint, not an instruction; a transport with no notion of tone ignores it. */
   tone?: 'info' | 'warn';
+  /** Offer *Mute 1h* on it (#211): a notice the notification policy sent. */
+  mute?: true;
 }
 
 /**

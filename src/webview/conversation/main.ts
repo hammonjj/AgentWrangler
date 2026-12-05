@@ -62,6 +62,9 @@ import { announceConversation } from '../common/shellBus';
 import type { AnalyticsDetail } from '../../shared/orchestration/analyticsView';
 import { renderAnalyticsDetail } from './analyticsDetail';
 import { createMemoryStrip } from './agentMemory';
+import { createHandoffCard } from './handoff';
+import { turnPatchOf } from '../../shared/handoff';
+import { showPatchView } from '../common/hostView';
 
 // See `common/paneApi.ts`: one acquire, one message envelope and one state slot
 // per pane, so the dashboard can share this webview.
@@ -118,6 +121,7 @@ app.innerHTML = `
 <div id="delegated" class="delegated" hidden></div>
 <div id="agentMemory" hidden></div>
 <div id="banner" hidden></div>
+<section id="handoff" class="handoff" aria-label="Handoff: what the last turn did" hidden></section>
 <form id="findbar"><input id="find" type="search" placeholder="Find in conversation" aria-label="Find in conversation"><button>Find</button><button type="button" id="clearfind">Clear</button></form>
 <div id="opening" hidden></div>
 <div id="scroll"><div id="searchresults" hidden></div><button id="notch" hidden>Load earlier messages</button><div id="blocks"></div><div id="convDelegationOffer" hidden></div><div id="proposals" hidden></div><div id="memoryProposals" hidden></div></div>
@@ -1153,6 +1157,10 @@ function setMeta(session: SessionDTO): void {
   usageEl.textContent = session.usage ? usageHeaderText(session.usage, (id) => modelLabel(id) ?? id) : '';
   usageEl.title = session.usage ? usageTitle(session.usage) : '';
 
+  // The handoff card follows the session: it shows for a finished turn and hides while it works (#208).
+  handoffCwd = session.cwd;
+  handoff.set(session);
+
   // A classified rate-limit stoppage (#75): which window, and its reported
   // reset time when the source gave one. Shown even mid-turn — the session
   // can still be `busy` on the evidence's last known state.
@@ -1393,6 +1401,32 @@ let policyOpen = false;
 let ladderOpen = false;
 
 // ---- the durable agent's memory (#180) ----
+
+// ---- the handoff card (#208) ----
+let handoffCwd: string | undefined;
+/** The blocks on screen in conversation order (earlier pages are prepended, so not the map's order). */
+function orderedBlocks(): ConvBlock[] {
+  const out: ConvBlock[] = [];
+  for (const node of blocksEl.querySelectorAll<HTMLElement>('[data-id]')) {
+    const b = node.dataset.id ? blockState.get(node.dataset.id) : undefined;
+    if (b) out.push(b);
+  }
+  return out;
+}
+const handoff = createHandoffCard(document.getElementById('handoff')!, {
+  openFile: (path) => post({ type: 'openFile', path }),
+  showRest: () => {
+    // The last reply, top aligned, so its opening paragraph (what the card showed) leads.
+    const last = orderedBlocks().reverse().find((b) => b.kind === 'assistant');
+    const node = last ? nodes.get(last.id) : undefined;
+    if (!node) return scrollToBottom();
+    stick = false;
+    node.scrollIntoView({ block: 'start' });
+  },
+  turnPatch: () => turnPatchOf(orderedBlocks(), handoffCwd),
+  showPatch: (title, patch) => showPatchView(title, patch),
+  note: (text) => note(text),
+});
 
 const memoryStrip = createMemoryStrip(document.getElementById('agentMemory')!, document.getElementById('memoryProposals')!, post);
 

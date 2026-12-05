@@ -125,6 +125,7 @@ const DASHBOARD: Samples<DashboardToHost> = {
   installHooks: [{ type: 'installHooks' }],
   setColumns: [{ type: 'setColumns', prefs: {} as never }],
   setDiscordNotifications: [{ type: 'setDiscordNotifications', value: false }],
+  muteNotifications: [{ type: 'muteNotifications', ms: 3_600_000 }],
   newConversation: [{ type: 'newConversation', cwd: '/Users/test/proj', provider: 'claude' }],
   taskMenu: [{ type: 'taskMenu', cwd: '/Users/test/proj' }],
   newMission: [{ type: 'newMission', cwd: '/Users/test/proj' }],

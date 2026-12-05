@@ -15,6 +15,7 @@
 
 import type { ReadBy, ReadState } from './readState';
 import type { ParkBy } from './parking';
+import type { SuppressReason } from './notifyPolicy';
 
 export const ATTENTION_VERSION = 1;
 
@@ -54,11 +55,26 @@ export type PromptWhere = 'aw' | 'outside';
 export type PresenceState = 'active' | 'idle' | 'asleep' | 'away';
 /** The Inbox's project filter (#205): everything, or one project. Never which project. */
 export type InboxFilterKind = 'all' | 'project';
+/** What the person did to an Inbox item (§8.2 `inbox.action`). Never the reply text or the command. */
+export type InboxActionKind = 'allow' | 'deny' | 'always' | 'reply' | 'review' | 'snooze' | 'close' | 'park';
+/** Where they did it: the row (#207), the handoff card, the row menu, a swipe, a key, a notice. */
+export type InboxActionWhere = 'row' | 'handoff' | 'menu' | 'swipe' | 'key' | 'notification';
+/** How a row was peeked at without opening it (#207, `rowPeekOf` in `inboxRow.ts`). */
+export type RowPeekHow = 'hover' | 'tooltip' | 'expand';
 
 export const PANE_VIAS: readonly PaneVia[] = ['row', 'notification', 'keyboard', 'deeplink', 'auto-ask', 'new-tab', 'back', 'other'];
 export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation', 'inbox'];
 const TAB_STATES: readonly TabState[] = ['visible', 'hidden', 'focus', 'blur'];
 export const INBOX_FILTER_KINDS: readonly InboxFilterKind[] = ['all', 'project'];
+export const INBOX_ACTION_KINDS: readonly InboxActionKind[] = ['allow', 'deny', 'always', 'reply', 'review', 'snooze', 'close', 'park'];
+export const INBOX_ACTION_WHERES: readonly InboxActionWhere[] = ['row', 'handoff', 'menu', 'swipe', 'key', 'notification'];
+export const ROW_PEEK_HOWS: readonly RowPeekHow[] = ['hover', 'tooltip', 'expand'];
+/** The longest `row.peek.ms` accepted off the wire (a minute, `PEEK_MAX_MS`). */
+const MAX_PEEK_MS = 60_000;
+/** What a handoff card could show as evidence (#208): tests that ran, files changed, or neither. */
+export type HandoffEvidence = 'tests' | 'files' | 'none';
+export const HANDOFF_EVIDENCE: readonly HandoffEvidence[] = ['tests', 'files', 'none'];
+const READ_VALUES: readonly ReadState[] = ['unread', 'reviewed', 'snoozed'];
 
 interface Base {
   v: number;
@@ -81,7 +97,15 @@ export type AttentionRecord = Base &
      * `group` (#202): one id shared by every channel that delivered the same event (tab, push and
      * Discord for one finish), so deliveries and events can be told apart. Absent on v1 records.
      */
-    | { kind: 'notify.sent'; notify: NotifyKind; channel: NotifyChannel; group?: string }
+    /**
+     * `digestOf` (#211): the batched notice for finished work left unread, and how many sessions
+     * it counted. A digest has no `session`; its `notify` is `done`.
+     */
+    | { kind: 'notify.sent'; notify: NotifyKind; channel: NotifyChannel; group?: string; digestOf?: number }
+    /** A notice the policy did not send (#211), and why. `session` when it was about one. */
+    | { kind: 'notify.suppressed'; reason: SuppressReason }
+    /** *Mute* was turned on (#211) for `ms`. */
+    | { kind: 'notify.muted'; ms: number }
     /** A prompt reached a session (#202): from a `UserPromptSubmit` hook, or a send through Agent Wrangler. */
     | { kind: 'prompt.submitted'; where: PromptWhere }
     /** The person's presence changed (#202). Written on change only; `asleep` is dated to when the sleep began. */
@@ -119,6 +143,12 @@ export type AttentionRecord = Base &
     | { kind: 'feature.used'; feature: string; via: FeatureVia }
     /** The Inbox's project filter was changed (#205, §8.2). No project name. */
     | { kind: 'inbox.filter'; filter: InboxFilterKind }
+    /** An Inbox action (#207, §8.2): what and where. The answer itself is `ask.answered`. */
+    | { kind: 'inbox.action'; action: InboxActionKind; where: InboxActionWhere }
+    /** A row looked at without opening it (#207): hovered at least 600 ms. `ms` capped at a minute. */
+    | { kind: 'row.peek'; how: RowPeekHow; ms: number }
+    /** A handoff card was shown for a finished turn (#208): once per turn per tab. `evidence`: flags, `['none']` for neither. */
+    | { kind: 'handoff.shown'; read: ReadState; evidence: HandoffEvidence[] }
   );
 
 export type AttentionKind = AttentionRecord['kind'];
@@ -135,6 +165,12 @@ export type AttentionReport = { id: string; session?: string } & (
   | { kind: 'feature.used'; route: TabRoute }
   /** The Inbox's project filter changed (#205). */
   | { kind: 'inbox.filter'; filter: InboxFilterKind }
+  /** An Inbox action (#207; the handoff card's, #208). */
+  | { kind: 'inbox.action'; action: InboxActionKind; where: InboxActionWhere }
+  /** A row peek (#207). */
+  | { kind: 'row.peek'; how: RowPeekHow; ms: number }
+  /** A handoff card was shown for a finished turn (#208). */
+  | { kind: 'handoff.shown'; read: ReadState; evidence: HandoffEvidence[] }
 );
 
 /** A report id: short, URL-safe, random; not a secret. */
@@ -192,6 +228,23 @@ export function parseAttentionReport(body: unknown): AttentionReport | undefined
     case 'inbox.filter':
       if (!INBOX_FILTER_KINDS.includes(m.filter as InboxFilterKind)) return undefined;
       return { id: base.id, kind: 'inbox.filter', filter: m.filter as InboxFilterKind };
+    case 'inbox.action':
+      if (!base.session || !INBOX_ACTION_KINDS.includes(m.action as InboxActionKind) || !INBOX_ACTION_WHERES.includes(m.where as InboxActionWhere)) return undefined;
+      return { ...base, kind: 'inbox.action', action: m.action as InboxActionKind, where: m.where as InboxActionWhere };
+    case 'row.peek': {
+      const ms = m.ms;
+      if (!base.session || !ROW_PEEK_HOWS.includes(m.how as RowPeekHow)) return undefined;
+      if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0 || ms > MAX_PEEK_MS) return undefined;
+      return { ...base, kind: 'row.peek', how: m.how as RowPeekHow, ms: Math.round(ms) };
+    }
+    case 'handoff.shown': {
+      if (!base.session || !READ_VALUES.includes(m.read as ReadState) || !Array.isArray(m.evidence)) return undefined;
+      const flags = m.evidence as unknown[];
+      if (flags.length === 0 || flags.length > HANDOFF_EVIDENCE.length || !flags.every((f) => HANDOFF_EVIDENCE.includes(f as HandoffEvidence))) return undefined;
+      const evidence = HANDOFF_EVIDENCE.filter((f) => flags.includes(f));
+      if (evidence.includes('none') && evidence.length > 1) return undefined;
+      return { ...base, kind: 'handoff.shown', read: m.read as ReadState, evidence };
+    }
     default:
       return undefined;
   }

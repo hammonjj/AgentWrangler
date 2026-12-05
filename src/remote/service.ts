@@ -40,9 +40,22 @@ import { MirrorStore, type Mirror } from './mirrorStore';
 import { redactForDisplay } from './redact';
 import type { RemoteClose, RemoteInvocation, RemoteTransport } from './transport';
 import { runInRequest } from '../core/requestScope';
+import { NOTICE_MUTE_CHOICE, NOTICE_MUTE_INTERACTION } from './discord/ids';
+import { MUTE_MS } from '../shared/notifyPolicy';
 
 /** A press from an allow-listed Discord user: the owner, via 'discord' (#123). */
 const DISCORD_CONTEXT = ownerContext('discord');
+
+/**
+ * The notification policy's say over Discord (#211). Absent: every card is posted as before,
+ * with a push to phones, and *Mute 1h* answers that muting is not available.
+ */
+export interface RemoteNoticeHooks {
+  /** Post this session's new ask card with a push: Discord is the channel the policy chose. */
+  loud(sessionKey: string): boolean;
+  /** *Mute 1h* was pressed by an allow-listed user. */
+  mute(ms: number): void;
+}
 
 /** Just enough of the store to reconcile against, so tests need no real one. */
 export interface SessionSnapshot {
@@ -117,6 +130,8 @@ export class RemoteControlService implements Disposable {
     private log: (message: string) => void = () => undefined,
     /** The access policy a press passes after the allowlist (#123). Tests pass one that refuses. */
     private authorize: Authorizer = defaultAuthorize,
+    /** The notification policy (#211): which cards ping, and what *Mute 1h* does. */
+    private notices?: RemoteNoticeHooks,
   ) {
     this.subs.push(this.sessions.onDidUpdate(() => void this.reconcile()));
   }
@@ -302,6 +317,12 @@ export class RemoteControlService implements Disposable {
       return;
     }
 
+    // 1b. *Mute 1h* (#211): not a mirror's button, and it decides nothing about an agent.
+    if (invocation.interactionId === NOTICE_MUTE_INTERACTION) {
+      await this.applyMute(invocation, base);
+      return;
+    }
+
     // 2. Do we know this message?
     await this.mirrors.load();
     const mirror = this.mirrors.byInteractionId(invocation.interactionId);
@@ -396,6 +417,36 @@ export class RemoteControlService implements Disposable {
   }
 
   /**
+   * *Mute 1h* (#211): the allowlist, then the same `authorize` every other way to mute passes
+   * (`notify.mute`), then the policy's own mute. Audited like a press, with no ask.
+   */
+  private async applyMute(
+    invocation: RemoteInvocation,
+    base: { interactionId: string; actorId: string; actorName?: string; via: 'discord' },
+  ): Promise<void> {
+    const transport = this.transport;
+    if (!transport) return;
+    const cfg = this.config();
+    if (!cfg.authorizedUserIds.includes(invocation.actor.id)) {
+      this.audit.write({ event: 'refused-unauthorised', ...base, choiceId: invocation.choiceId });
+      await transport.reply(invocation, 'You are not authorised to change Agent Wrangler notifications.');
+      return;
+    }
+    const ctx = DISCORD_CONTEXT;
+    const resource = { kind: 'setting' as const, id: 'notify.mute' };
+    const who = { ...base, principal: ctx.principal.id, via: ctx.via, action: 'notify.mute' as const, resource };
+    if (invocation.choiceId !== NOTICE_MUTE_CHOICE || !this.notices || this.authorize(ctx, 'notify.mute', resource) !== 'allow') {
+      this.audit.write({ event: 'refused-unauthorised', ...who, choiceId: invocation.choiceId });
+      await transport.reply(invocation, this.notices ? 'You are not authorised to change Agent Wrangler notifications.' : 'Muting is not available here.');
+      return;
+    }
+    this.audit.write({ event: 'pressed', ...who, choiceId: invocation.choiceId });
+    runInRequest(ctx, () => this.notices!.mute(MUTE_MS));
+    this.audit.write({ event: 'applied', ...who, choiceId: invocation.choiceId, outcome: 'applied' });
+    await transport.reply(invocation, 'Notifications are muted for an hour. Asks still show in Agent Wrangler.');
+  }
+
+  /**
    * Route a pressed choice to the action that settles it.
    *
    * Exhaustive on `kind` on purpose: adding a fourth sort of ask should fail to
@@ -432,7 +483,10 @@ export class RemoteControlService implements Disposable {
   private async publish(transport: RemoteTransport, ask: RemoteAsk): Promise<void> {
     const interactionId = randomBytes(16).toString('base64url');
     try {
-      const ref = await transport.publish(interactionId, this.redact(ask));
+      // Silent unless the notification policy chose Discord for this ask (#211): the card
+      // still works, but the person was told once already, somewhere else.
+      const silent = this.notices !== undefined && !this.notices.loud(ask.sessionKey);
+      const ref = await transport.publish(interactionId, { ...this.redact(ask), ...(silent ? { silent: true as const } : {}) });
       await this.mirrors.put({
         interactionId,
         askKey: ask.askKey,

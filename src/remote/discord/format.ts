@@ -12,7 +12,7 @@
  */
 import type { RemoteAsk, RemoteNotice } from '../../shared/remote';
 import type { RemoteClose } from '../transport';
-import { encodeCustomId } from './ids';
+import { encodeCustomId, NOTICE_MUTE_CHOICE, NOTICE_MUTE_INTERACTION } from './ids';
 
 /** Discord's documented ceilings. Exceeding one is a 400, not a truncation. */
 const LIMIT = {
@@ -41,6 +41,19 @@ const STYLE = { primary: 3, secondary: 2, danger: 4 } as const;
 export interface DiscordMessagePayload {
   embeds: unknown[];
   components: unknown[];
+  /** `SUPPRESS_NOTIFICATIONS` (an @silent message): posted without a push to anyone's phone. */
+  flags?: number;
+}
+
+/** Discord's message flag for "@silent": the message is posted, nobody's device is pinged. */
+export const SUPPRESS_NOTIFICATIONS = 1 << 12;
+
+/** The *Mute 1h* button's row (#211): the same handle on every message, pressed means mute. */
+function muteRow(): unknown {
+  return {
+    type: 1,
+    components: [{ type: 2, style: STYLE.secondary, label: 'Mute 1h', custom_id: encodeCustomId(NOTICE_MUTE_INTERACTION, NOTICE_MUTE_CHOICE) }],
+  };
 }
 
 function clip(s: string, max: number): string {
@@ -151,7 +164,10 @@ export function askPayload(interactionId: string, ask: RemoteAsk): DiscordMessag
 
   return {
     embeds: [fit(embed)],
-    components: buttons(interactionId, ask),
+    // *Mute 1h* under the ask's own buttons (#211): a row of its own, so it is never mistaken
+    // for an answer. A card with nothing to press stays without components.
+    components: ask.choices.length > 0 ? [...buttons(interactionId, ask), muteRow()] : [],
+    ...(ask.silent ? { flags: SUPPRESS_NOTIFICATIONS } : {}),
   };
 }
 
@@ -212,11 +228,10 @@ export function closedPayload(ask: RemoteAsk, outcome: RemoteClose): DiscordMess
 }
 
 /**
- * An announcement: an embed and nothing else.
+ * An announcement: an embed, and *Mute 1h* when the notification policy sent it (#211).
  *
- * No components, because there is nothing to press, and no mentions are parsed
- * — a notice must never be able to ping a channel because of a character that
- * happened to be in its text.
+ * Nothing else to press, and no mentions are parsed — a notice must never be able to ping a
+ * channel because of a character that happened to be in its text.
  */
 export function noticePayload(notice: RemoteNotice): DiscordMessagePayload & { allowed_mentions: unknown } {
   const embed = {
@@ -226,7 +241,7 @@ export function noticePayload(notice: RemoteNotice): DiscordMessagePayload & { a
     fields: [] as unknown[],
     footer: { text: 'Agent Wrangler' },
   };
-  return { embeds: [fit(embed)], components: [], allowed_mentions: { parse: [] } };
+  return { embeds: [fit(embed)], components: notice.mute ? [muteRow()] : [], allowed_mentions: { parse: [] } };
 }
 
 /** One action row. Five buttons is Discord's limit and three is our maximum. */

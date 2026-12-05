@@ -12,7 +12,16 @@ import type { LanStatus } from '../core/web/lan';
 import type { HostServices } from '../host/hostServices';
 import { parseRoutingSettings, ROUTING_KEY } from '../shared/orchestration/executionPolicy';
 import { sourceStatus } from '../shared/orchestration/sourceHealth';
-import { isRelayActionId, type OrchestrationPrefsView } from '../shared/preferences';
+import { isMuteActionId, isRelayActionId, type OrchestrationPrefsView } from '../shared/preferences';
+import { MUTE_MS, muteLabel } from '../shared/notifyPolicy';
+import { currentRequest } from '../core/requestScope';
+import { clientOf } from '../core/telemetry/attentionRecorder';
+
+/** Under *Where notifications go* (#211): whether everything is muted, and until when (local time). */
+function muteStatusLine(mutedUntil: number | undefined, now: number): string {
+  const fmt = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return muteLabel(mutedUntil, now, fmt) ?? 'Not muted.';
+}
 import type { RelayService } from './relayService';
 import type { PreferencesBackend } from '../ui/preferencesHost';
 
@@ -34,6 +43,11 @@ export function createPreferencesBackend(opts: PreferencesBackendOptions): Prefe
     log: (line) => host.log(line),
     // Prompts (a bot token) go to whoever pressed the button: the host runs this in that request.
     runAction: (id) => {
+      // Mute (#211): the notification policy's own, from whichever browser pressed it.
+      if (isMuteActionId(id)) {
+        app.notices.mute(id === 'muteNotifications' ? MUTE_MS : 0, clientOf(currentRequest()));
+        return Promise.resolve({ ok: true, lines: [] });
+      }
       if (!isRelayActionId(id)) return app.runSettingAction(id);
       const relay = opts.relay?.();
       return relay ? relay.runAction(id) : Promise.resolve({ ok: false, lines: ['Remote control is not available here.'] });
@@ -46,10 +60,11 @@ export function createPreferencesBackend(opts: PreferencesBackendOptions): Prefe
         return {
           'web.lan.enabled': { ok: s.state !== 'error', lines: s.lines },
           ...(relay ? { 'remote.relay.enabled': relay.status() } : {}),
+          'notify.channels': { ok: true, lines: [muteStatusLine(app.notices.mutedUntil(), Date.now())] },
         };
       },
       onDidChange: (listener) => {
-        const subs = [lan.onDidChange(listener)];
+        const subs = [lan.onDidChange(listener), app.notices.onDidChange(listener)];
         const relay = opts.relay?.();
         if (relay) subs.push(relay.onDidChange(listener));
         return { dispose: () => subs.forEach((s) => s.dispose()) };

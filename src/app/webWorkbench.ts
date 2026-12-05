@@ -163,6 +163,8 @@ export interface WebWorkbench extends Disposable {
   relayStatus(): { ok: boolean; lines: string[] };
   /** A "needs you" notice to paired remote devices by Web Push (#177). */
   relayPush(notice: HostNotice): boolean;
+  /** Would `relayPush` reach a device now (#211). */
+  canRelayPush(): boolean;
 }
 
 interface Running {
@@ -344,6 +346,7 @@ export function startWebWorkbench(opts: WebWorkbenchOptions): WebWorkbench {
     pairingOffer: () => web?.server.pairingOffer(),
     relayStatus: () => relay?.status() ?? { ok: true, lines: ['Off.'] },
     relayPush: (notice) => relay?.push(notice) === true,
+    canRelayPush: () => relay?.canPush() === true,
     dispose: () => {
       if (disposed) return;
       disposed = true;

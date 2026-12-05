@@ -727,7 +727,7 @@ body,
 /* A click in the table, before the host's answer: the last conversation is
  * hidden (not dropped, in case the open never comes) and the pane says what
  * it is opening. */
-#convApp.switching > :is(#scroll, #taskStrip, #delegated, #agentMemory, #banner, #jump, #asknav) {
+#convApp.switching > :is(#scroll, #taskStrip, #delegated, #agentMemory, #banner, #handoff, #jump, #asknav) {
   display: none !important;
 }
 #convApp #opening {
@@ -2461,4 +2461,237 @@ body,
 #convApp.touch summary,
 #convApp.touch label {
   touch-action: manipulation;
+}
+
+/* ---- the handoff card (#208, docs/plans/triage-inbox.css §handoff) ----
+ * Pinned above the transcript while the session is the person's turn. Blue
+ * (`--aw-unread`) while unread, quiet once reviewed or snoozed. The columns
+ * stack on a narrow pane (`#convApp.narrow`, from the pane's ResizeObserver),
+ * and wrap on their own when the pane is just under three columns' worth. */
+#convApp .handoff {
+  flex: 0 0 auto;
+  margin: 8px 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--aw-unread-bg);
+  border: 1px solid var(--aw-unread-border);
+  max-height: 45%;
+  overflow-y: auto;
+  min-width: 0;
+}
+#convApp .handoff.reviewed,
+#convApp .handoff.snoozed {
+  background: transparent;
+  border-color: var(--vscode-panel-border);
+}
+#convApp .handoff.folded {
+  gap: 8px;
+}
+#convApp .handoff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+#convApp .handoff-head strong {
+  color: var(--vscode-foreground);
+}
+#convApp .handoff.reviewed .handoff-head strong,
+#convApp .handoff.snoozed .handoff-head strong {
+  font-weight: 600;
+  color: var(--vscode-descriptionForeground);
+}
+#convApp .handoff-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--aw-unread);
+  flex-shrink: 0;
+}
+#convApp .handoff-note {
+  color: var(--vscode-descriptionForeground);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#convApp .handoff.reviewed .handoff-note {
+  color: var(--aw-reviewed);
+}
+#convApp .handoff-fold,
+#convApp .handoff-link,
+#convApp .handoff-file {
+  font: inherit;
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  color: var(--vscode-textLink-foreground);
+  cursor: pointer;
+  text-align: left;
+}
+#convApp .handoff-fold:hover,
+#convApp .handoff-link:hover,
+#convApp .handoff-file:hover {
+  text-decoration: underline;
+}
+#convApp .handoff-fold:focus-visible,
+#convApp .handoff-link:focus-visible,
+#convApp .handoff-file:focus-visible,
+#convApp .ibtn:focus-visible,
+#convApp .handoff-menuitem:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+#convApp .handoff-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px 16px;
+}
+#convApp.narrow .handoff-cols {
+  grid-template-columns: minmax(0, 1fr);
+}
+#convApp .handoff-col {
+  min-width: 0;
+}
+#convApp .handoff-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  color: var(--vscode-descriptionForeground);
+  margin-bottom: 4px;
+}
+#convApp .handoff-text,
+#convApp .handoff-ev {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+  color: var(--vscode-foreground);
+}
+#convApp .handoff-text.quiet {
+  color: var(--vscode-descriptionForeground);
+}
+#convApp .handoff-text.ask {
+  font-weight: 600;
+}
+#convApp .handoff-ev {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+#convApp .handoff-ev.pass {
+  color: var(--aw-reviewed);
+}
+#convApp .handoff-ev.fail {
+  color: var(--vscode-errorForeground);
+}
+#convApp .handoff-files {
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+  font-size: 12px;
+}
+#convApp .handoff-file {
+  padding: 1px 0;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#convApp .handoff-more-files {
+  color: var(--vscode-descriptionForeground);
+}
+#convApp .handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#convApp .handoff-actions .spacer {
+  flex: 1 1 auto;
+}
+#convApp.narrow .handoff-actions .spacer {
+  display: none;
+}
+#convApp .ibtn {
+  font: inherit;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+#convApp .ibtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#convApp .ibtn.primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  font-weight: 600;
+}
+#convApp .ibtn.primary:hover {
+  background: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+}
+#convApp .ibtn.secondary {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  border-color: var(--vscode-widget-border, transparent);
+}
+#convApp .ibtn.secondary:hover:not(:disabled) {
+  background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-secondaryBackground));
+}
+#convApp .ibtn.quiet {
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  border-color: transparent;
+}
+#convApp .ibtn.quiet:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+#convApp .handoff-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 6px;
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border));
+}
+#convApp .handoff-menuitem {
+  font: inherit;
+  text-align: left;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+#convApp .handoff-menuitem:hover {
+  background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-menu-selectionForeground, inherit);
+}
+#convApp.narrow .handoff {
+  margin: 6px 8px 0;
+  padding: 8px 10px;
+}
+/* A narrow pane: the buttons share the width, two to a line, so every one stays on screen. */
+#convApp.narrow .handoff-actions > .ibtn,
+#convApp.narrow .handoff-actions > .handoff-menuwrap {
+  flex: 1 1 calc(50% - 6px);
+}
+#convApp.narrow .handoff-actions > .handoff-menuwrap > .ibtn {
+  width: 100%;
+}
+#convApp.narrow .handoff-actions .ibtn {
+  white-space: normal;
+}
+#convApp.touch .ibtn,
+#convApp.touch .handoff-menuitem,
+#convApp.touch .handoff-fold {
+  min-height: 44px;
+}
+#convApp.touch .handoff-file {
+  min-height: 32px;
 }

@@ -102,7 +102,8 @@ describe('askPayload', () => {
   it('survives an ask with no subject at all', () => {
     const payload = askPayload(INTERACTION, ask({ subject: undefined }));
     expect((payload.embeds[0] as { description: string }).description).toBe('');
-    expect(payload.components).toHaveLength(1);
+    // The choices, then *Mute 1h* in a row of its own (#211).
+    expect(payload.components).toHaveLength(2);
   });
 
   it('puts the one-line title in the footer, where a notification shows it', () => {

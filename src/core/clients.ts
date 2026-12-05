@@ -186,6 +186,12 @@ export class ClientRegistry {
     }
   }
 
+  /** Is a browser tab connected that can show a notice (#211's channel choice)? */
+  notifiable(): boolean {
+    for (const { channel } of this.clients.values()) if (channel.canNotify && channel.notify) return true;
+    return false;
+  }
+
   /**
    * Send a notice to every browser tab that can show one; how many were sent.
    * Each tab decides for itself whether the user is already looking at it.

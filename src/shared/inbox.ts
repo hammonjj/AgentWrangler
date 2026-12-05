@@ -61,6 +61,11 @@ export function hasOpenAsk(s: Pick<InboxSession, 'status' | 'pendingQuestion' | 
   return s.status === 'blocked' || s.pendingQuestion !== undefined || s.pendingPlan !== undefined;
 }
 
+/** A question or a plan (a runner holds it), which the Inbox row can snooze; a permission prompt cannot be. */
+export function isSnoozableAsk(s: { pendingQuestion?: unknown; pendingPlan?: unknown }): boolean {
+  return s.pendingQuestion !== undefined || s.pendingPlan !== undefined;
+}
+
 function isTurnStatus(status: SessionStatus): boolean {
   return status === 'waiting' || status === 'done';
 }
@@ -82,9 +87,11 @@ export function sessionReadView(s: Pick<InboxSession, 'read' | 'snoozeUntil' | '
  */
 export function inboxGroupOf(s: InboxSession, read: ReadView, now: number, settings: Pick<InboxSettings, 'parkAfterMinutes'>): InboxGroup | undefined {
   if (s.archived) return undefined;
-  if (hasOpenAsk(s)) return 'decision';
-  if (s.status === 'ended') return 'ended';
   const snoozed = read.read === 'snoozed' && read.snoozeUntil !== undefined && read.snoozeUntil > now;
+  // A question or plan the person snoozed from its row waits in Snoozed (W8, #207). A permission
+  // prompt cannot be snoozed: it holds the agent's tool call open.
+  if (hasOpenAsk(s) && !(snoozed && isSnoozableAsk(s))) return 'decision';
+  if (s.status === 'ended') return 'ended';
   if (snoozed) return 'snoozed';
   if (s.status === 'busy' || s.status === 'stuck') return 'running';
   if (s.paused) return 'running';

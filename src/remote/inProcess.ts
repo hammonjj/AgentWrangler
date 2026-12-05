@@ -27,7 +27,7 @@ import { guardSessionActions } from '../ui/guardedActions';
 import type { AuditLog } from './audit';
 import { RemoteConnector } from './connector';
 import { DISCORD_BOT_TOKEN_KEY } from './paths';
-import type { RemoteConfig } from './service';
+import type { RemoteConfig, RemoteNoticeHooks } from './service';
 import type { RemoteTransport } from './transport';
 
 export interface InProcessRemoteOptions {
@@ -47,6 +47,8 @@ export interface InProcessRemoteOptions {
   makeTransport?: (token: string, cfg: RemoteConfig) => RemoteTransport;
   mirrorFile?: string;
   audit?: AuditLog;
+  /** The notification policy (#211): which ask cards ping, and *Mute 1h*. */
+  notices?: RemoteNoticeHooks;
 }
 
 export interface InProcessRemoteControl {
@@ -82,6 +84,7 @@ export function createInProcessRemoteControl(opts: InProcessRemoteOptions): InPr
     makeTransport: opts.makeTransport,
     mirrorFile: opts.mirrorFile,
     audit: opts.audit,
+    notices: opts.notices,
   });
 
   let syncing: Promise<void> = Promise.resolve();

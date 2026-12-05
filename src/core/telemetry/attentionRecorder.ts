@@ -29,6 +29,7 @@ import {
 import type { AgentSession } from '../../shared/model';
 import type { ReadBy, ReadState } from '../../shared/readState';
 import type { ParkBy } from '../../shared/parking';
+import type { SuppressReason } from '../../shared/notifyPolicy';
 import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import type { AttentionLog } from './attentionLog';
 
@@ -272,6 +273,32 @@ export class AttentionRecorder implements Disposable {
   }
 
   /**
+   * The batched notice for stale finished work was delivered (#211): `notify.sent` with
+   * `digestOf`, no session, and a group of its own. Its id, joined to a tap by `tag`.
+   */
+  notifyDigest(count: number, channel: NotifyChannel, tag?: string): string | undefined {
+    if (!this.opts.log.isEnabled) return undefined;
+    const rid = this.nextId();
+    const id = this.write(this.now(), { client: 'daemon', kind: 'notify.sent', notify: 'done', channel, group: rid, digestOf: Math.max(0, Math.round(count)) }, rid);
+    if (id && tag && channel !== 'discord') {
+      this.notices.delete(tag);
+      this.notices.set(tag, id);
+      if (this.notices.size > MAX_NOTICES) this.notices.delete(this.notices.keys().next().value as string);
+    }
+    return id;
+  }
+
+  /** A notice the policy held back (#211), and why. `key` when it was about one session. */
+  notifySuppressed(key: string | undefined, reason: SuppressReason): void {
+    this.write(this.now(), { ...(key ? this.who(key) : {}), client: 'daemon', kind: 'notify.suppressed', reason });
+  }
+
+  /** *Mute* was turned on for `ms` (#211), from `client`. */
+  notifyMuted(ms: number, client?: AttentionClient): void {
+    this.write(this.now(), { ...(client ? { client } : {}), kind: 'notify.muted', ms: Math.max(0, Math.round(ms)) });
+  }
+
+  /**
    * A prompt reached a session (#202): a `UserPromptSubmit` hook (`outside` unless Agent
    * Wrangler runs the process), or a send through Agent Wrangler. No text.
    */
@@ -310,6 +337,12 @@ export class AttentionRecorder implements Disposable {
           return { client, kind: r.kind, feature: routeFeature(r.route), via: 'route' };
         case 'inbox.filter':
           return { client, kind: r.kind, filter: r.filter };
+        case 'inbox.action':
+          return { ...who, client, kind: r.kind, action: r.action, where: r.where };
+        case 'row.peek':
+          return { ...who, client, kind: r.kind, how: r.how, ms: r.ms };
+        case 'handoff.shown':
+          return { ...who, client, kind: r.kind, read: r.read, evidence: [...r.evidence] };
         case 'notify.clicked': {
           const nid = r.tag ? this.notices.get(r.tag) : undefined;
           return { ...who, client, kind: r.kind, ...(nid ? { nid } : {}) };

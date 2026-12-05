@@ -58,6 +58,8 @@ export type HostToDashboard =
        * read settings once.
        */
       discord?: { configured: boolean; on: boolean };
+      /** The bar's bell (#211): `until` while every notification is muted. Absent: no mute here. */
+      notifyMute?: { until?: number };
       /**
        * What the launcher's model and effort dropdowns show: the models the
        * last conversation reported, and the defaults a new one will start on.
@@ -213,6 +215,8 @@ export type DashboardToHost =
   | { type: 'setColumns'; prefs: ColumnPrefs }
   /** The bar's Discord button: post announcements to the channel, or go quiet. */
   | { type: 'setDiscordNotifications'; value: boolean }
+  /** Mute every notification for `ms` (0 unmutes, #211): the bar's bell, or a push's *Mute 1h*. */
+  | { type: 'muteNotifications'; ms: number }
   /** Start a Claude Code conversation in `cwd`, this window running it, and show the pane. */
   | { type: 'newConversation'; cwd: string; provider?: 'claude' | 'codex' }
   /** The Tasks button: run a task in `cwd` on the launcher's route, or act on a running one (#33). */

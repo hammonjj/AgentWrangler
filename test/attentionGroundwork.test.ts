@@ -79,6 +79,16 @@ describe('the golden v1 report (§8.1)', () => {
     expect(formatAttentionSummary(s).startsWith(`${text}\n`)).toBe(true);
   });
 
+  it('adds the Notifications (v2) section after v1 (#211): held back by reason, mutes, events vs deliveries', () => {
+    const mixed = [...goldenV1Stream(), ...goldenLaterRecords()].sort((a, b) => a.at - b.at);
+    const s = summarizeAttention(mixed, GOLDEN_WINDOW);
+    expect(s.notificationsV2.suppressed).toEqual({ 'stale-wait': 3, muted: 3 });
+    expect(s.notificationsV2).toMatchObject({ mutes: 3, mutedMs: 3 * 60 * MIN, deliveries: s.notifications.sent });
+    expect(s.notificationsV2.events).toBeLessThanOrEqual(s.notificationsV2.deliveries);
+    const report = formatAttentionSummary(s);
+    expect(report.indexOf('Notifications (v2')).toBeGreaterThan(report.indexOf(text));
+  });
+
   it('does not move for records of kinds added later', () => {
     const mixed = [...goldenV1Stream(), ...goldenLaterRecords()].sort((a, b) => a.at - b.at);
     const s = summarizeAttention(mixed, GOLDEN_WINDOW);
@@ -119,6 +129,28 @@ describe('the new records carry their §8.2 fields and nothing else', () => {
     t.rec.observe([session({ key: K1, status: 'done' })]);
     t.rec.notifySent(K1, 'done', 'push', `attention:${K1}:done`);
     expect(keys(t.written[0])).toEqual([...BASE, 'session', 'project', 'provider', 'client', 'notify', 'channel', 'group'].sort());
+  });
+
+  it('notify.sent for a digest (#211): no session, a group of its own, and digestOf; a tap joins to it', () => {
+    const t = rig();
+    const nid = t.rec.notifyDigest(3, 'push', 'digest:abc');
+    expect(keys(t.written[0])).toEqual([...BASE, 'client', 'notify', 'channel', 'group', 'digestOf'].sort());
+    expect(t.written[0]).toMatchObject({ notify: 'done', digestOf: 3, group: nid });
+    t.rec.report({ id: 'tap00002', kind: 'notify.clicked', tag: 'digest:abc' }, 'relay');
+    expect(t.written.find((r) => r.kind === 'notify.clicked')).toMatchObject({ nid });
+  });
+
+  it('notify.suppressed and notify.muted (#211): the reason, the length, and nothing else', () => {
+    const t = rig();
+    t.rec.observe([session({ key: K1, status: 'done' })]);
+    t.rec.notifySuppressed(K1, 'stale-wait');
+    t.rec.notifySuppressed(undefined, 'muted');
+    t.rec.notifyMuted(3_600_000, 'loopback');
+    const [held, muted, mute] = t.written;
+    expect(keys(held)).toEqual([...BASE, 'session', 'project', 'provider', 'client', 'reason'].sort());
+    expect(keys(muted)).toEqual([...BASE, 'client', 'reason'].sort());
+    expect(keys(mute)).toEqual([...BASE, 'client', 'ms'].sort());
+    expect(mute).toMatchObject({ ms: 3_600_000, client: 'loopback' });
   });
 });
 
