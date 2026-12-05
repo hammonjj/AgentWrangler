@@ -128,6 +128,11 @@ export function goldenLaterRecords(): AttentionRecord[] {
     at(d + 30, { session: KEYS[0]!, project: 'alpha', provider: 'claude', client: 'daemon', kind: 'notify.suppressed', reason: 'stale-wait' });
     at(d + 31, { client: 'loopback', kind: 'notify.muted', ms: 60 * MIN });
     at(d + 32, { client: 'daemon', kind: 'notify.suppressed', reason: 'muted' });
+    // #209: the Inbox flow and where actions happen are new kinds too.
+    at(d + 33, { session: KEYS[0]!, project: 'alpha', provider: 'claude', client: 'loopback', kind: 'session.read', read: 'reviewed', by: 'key' });
+    at(d + 33, { session: KEYS[1]!, project: 'beta', provider: 'claude', client: 'loopback', kind: 'inbox.next', via: 'after-review', target: 'turn' });
+    at(d + 34, { session: KEYS[1]!, project: 'beta', provider: 'claude', client: 'loopback', kind: 'inbox.action', action: 'allow', where: 'key' });
+    at(d + 34, { client: 'loopback', kind: 'inbox.next', via: 'key', target: 'none' });
   }
   return out;
 }

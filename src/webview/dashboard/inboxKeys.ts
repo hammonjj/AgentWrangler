@@ -358,7 +358,7 @@ export function createInboxKeys(deps: InboxKeysDeps): InboxKeys {
       if (e.defaultPrevented) return;
       const id = shortcutOf(e);
       if (!id || id === 'open' || id === 'escape') return; // Enter on a row and Esc are the table's own handlers
-      if (blocksShortcuts(focusChain(document.activeElement)) || blocksShortcuts(focusChain(e.target as Element | null))) return;
+      if (blocksShortcuts(focusChain(document.activeElement)) || blocksShortcuts(focusChain(e.target instanceof Element ? e.target : null))) return;
       if (document.querySelector('dialog[open], .aw-modal-layer:not([hidden])') || deps.menuOpen()) return;
       if (id !== 'help' && !deps.active()) return;
       e.preventDefault();
