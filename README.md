@@ -1620,6 +1620,19 @@ Inference cannot distinguish a permission prompt from a long tool call from a we
 
 Transcripts and hook logs are both read incrementally (bounded tail reads with a per-file byte offset) — large files are never loaded whole.
 
+**Turn digest (#206).** The same tail read also collects what the latest turn did, and once that turn finishes (Waiting, Done, or the last turn of an Ended session) the daemon digests it, once per turn, onto the session snapshot as `turnDigest` (`shared/turnDigest.ts`). It is what the Inbox row and the handoff card read. It holds reply text and paths, so it is never logged and never goes in an attention record. A fact that is not known is left out, never guessed or zeroed:
+
+| Field | What it is |
+|---|---|
+| `leadSentence`, `lead`, `leadMore` | The reply's first prose paragraph (headings, code and tables skipped), markdown stripped: its first sentence (≤140 characters), the paragraph (≤300), and whether the reply says more |
+| `ask` | The sentence the Waiting/Done heuristic matched as asking you something |
+| `followUp` | The last sentence naming a follow-up, from a short phrase list ("worth a look before you merge", "you may want to…", "not yet tested", …) |
+| `files`, `added`, `removed` | Files changed by successful Edit, Write and MultiEdit calls in the turn (relative to the session folder when inside it) and their line counts from the edit results. `files: []` means the whole turn was read and nothing changed; `files` is absent when the turn started before the read began; the counts are absent when no file changed or any change's size is unknown |
+| `tests` | The turn's last test-like Bash command (`npm`/`pnpm`/`yarn`/`bun test`, `vitest`, `jest`, `pytest`, `go test`, `cargo test`/`nextest`, `dotnet test`): `pass` or `fail` from its exit status, with the runner `kind`; `none` when the whole turn was read and none ran. Absent when the exit status cannot be trusted: a piped command (`npm test \| tail`), one followed by `;` or `\|\|`, a backgrounded or interrupted run, or a failure in `npm test && npm run build` (the build may be what failed) |
+| `endedAt` | When the final reply was written |
+
+Codex sessions get the lead, ask, follow-up, end time and the files from applied patches; `tests` is always absent for them, since test runs are not read from rollouts yet.
+
 ### 3. Rate-limit classification (#75)
 
 A row's rate-limit stoppage (the `ratelimit` chip, on the row and in the conversation header) is classified, not the single generic "rate limited" state this used to be: which provider, which window when known (Claude's five-hour session limit vs. its weekly limit; Codex's primary vs. secondary window), the reported reset time when the source gave one, and the raw evidence for troubleshooting (`shared/rateLimitClassification.ts`). A source that cannot say which window it hit reports `unknown` rather than guessing — in particular, a bare API-level 429 with no accompanying event is never read as the weekly limit, since nothing about a 429 says which window it was.

@@ -84,6 +84,8 @@ function materialFingerprint(s: AgentSession): string {
     s.read ?? '',
     s.snoozeUntil ?? '',
     s.parked ? 'parked' : '',
+    // Memoized per turn, so it changes only when a turn does; small and bounded.
+    s.turnDigest ? JSON.stringify(s.turnDigest) : '',
   ].join('\u0000');
 }
 
