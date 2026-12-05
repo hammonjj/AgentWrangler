@@ -144,9 +144,13 @@ describe('Ticket done', () => {
 
 describe('the overflow menu', () => {
   it('offers the other snoozes and the read toggle the primary button is not showing', () => {
-    expect(handoffMenuItems('unread').map((i) => i.id)).toEqual(['snooze-3h', 'snooze-tomorrow', 'mark-reviewed']);
-    expect(handoffMenuItems('reviewed').map((i) => i.id)).toEqual(['snooze-3h', 'snooze-tomorrow', 'mark-unread']);
+    expect(handoffMenuItems('unread').map((i) => i.id)).toEqual(['snooze-3h', 'snooze-tomorrow', 'mark-reviewed', 'park']);
+    expect(handoffMenuItems('reviewed').map((i) => i.id)).toEqual(['snooze-3h', 'snooze-tomorrow', 'mark-unread', 'park']);
     expect(handoffMenuItems('unread')[0]!.snooze).toBe('3h');
+  });
+
+  it('offers Park (#210) unless it is parked by hand already', () => {
+    expect(handoffMenuItems('reviewed', true).map((i) => i.id)).not.toContain('park');
   });
 });
 

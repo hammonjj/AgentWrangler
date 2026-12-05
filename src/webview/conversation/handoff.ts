@@ -78,7 +78,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     }
   });
 
-  function act(r: Omit<SessionActionRequest, 'key'>, record?: 'review' | 'snooze' | 'close', optimistic?: ReadState): boolean {
+  function act(r: Omit<SessionActionRequest, 'key'>, record?: 'review' | 'snooze' | 'close' | 'park', optimistic?: ReadState): boolean {
     const s = session;
     if (!s) return false;
     if (!requestSessionAction({ key: s.key, ...r })) {
@@ -109,6 +109,8 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     if (item.snooze) snooze(item.snooze);
     else if (item.id === 'mark-unread') act({ action: 'markUnread', by: 'button' }, undefined, 'unread');
     else if (item.id === 'mark-reviewed') review(false);
+    // Parking (#210) marks it reviewed too, so the card shows reviewed until it leaves.
+    else if (item.id === 'park') act({ action: 'park', by: 'button' }, 'park', 'reviewed');
   }
 
   function openDiff(v: HandoffView): void {
@@ -255,7 +257,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     if (menuOpen) {
       const menu = el('div', 'handoff-menu');
       menu.setAttribute('role', 'menu');
-      for (const item of handoffMenuItems(v.read)) {
+      for (const item of handoffMenuItems(v.read, s.parked === true)) {
         const b = el('button', 'handoff-menuitem', item.label);
         b.type = 'button';
         b.setAttribute('role', 'menuitem');
