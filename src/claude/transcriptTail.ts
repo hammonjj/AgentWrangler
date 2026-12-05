@@ -17,6 +17,7 @@ import {
   stoppedTaskOf,
   type BackgroundTaskRef,
 } from './backgroundTasks';
+import { createTurnState, reduceTurnLines, type ClaudeTurnState } from './turnFacts';
 
 export const TAIL_CHUNK_BYTES = 256 * 1024;
 export const MAX_CHUNK_BYTES = 1024 * 1024;
@@ -84,6 +85,12 @@ export interface TranscriptSummary {
    * Capped at a reasonable size to prevent unbounded growth.
    */
   subagentList?: import('../shared/model').SubagentInfo[];
+  /**
+   * Facts of the latest turn (#206): its reply, the files it changed and its
+   * last test run, for the turn digest. Absent until the reader has seen lines.
+   * Reply text and paths: never log it.
+   */
+  turn?: ClaudeTurnState;
   /** Head-read fallback title, fetched at most once per file. */
   firstUserText?: string;
   headReadDone: boolean;
@@ -454,6 +461,8 @@ export function mergeSummaries(
     lastResultError: next.lastResultError ?? prev?.lastResultError,
     backgroundTasks: applyTaskChanges(prev?.backgroundTasks, next.tasksOpened ?? [], next.tasksClosed ?? []),
     subagentList,
+    // Folded separately by `readTranscriptSummary` (it needs the previous state).
+    turn: prev?.turn,
     firstUserText: prev?.firstUserText,
     headReadDone: stat.headReadDone ?? prev?.headReadDone ?? false,
     byteOffset: stat.byteOffset,
@@ -530,6 +539,7 @@ export async function readTranscriptSummary(
   let partial: SummaryPartial = {};
   let byteOffset: number;
   let coveredHead = false;
+  let turn = base?.turn;
 
   if (base && size > base.byteOffset && size - base.byteOffset <= tailChunk) {
     // Incremental: read only the appended bytes; offset is a line boundary.
@@ -537,6 +547,8 @@ export async function readTranscriptSummary(
     if (buf === undefined) return undefined;
     const { lines, endOffset } = splitCompleteLines(buf, false);
     partial = parseSummaryLines(lines);
+    // A summary from before turn facts existed starts not knowing the turn's start.
+    turn = reduceTurnLines(base.turn ?? createTurnState(false), lines);
     byteOffset = base.byteOffset + endOffset;
   } else if (base && size === base.byteOffset) {
     // mtime changed but nothing appended (touch) — just refresh stat fields.
@@ -555,6 +567,8 @@ export async function readTranscriptSummary(
       split = splitCompleteLines(buf, readStart > 0);
     }
     partial = parseSummaryLines(split.lines);
+    // Read from the top, the first turn's start is seen; from mid-file it is not until a prompt is.
+    turn = reduceTurnLines(createTurnState(readStart === 0), split.lines);
     byteOffset = readStart + split.endOffset;
     coveredHead = readStart === 0;
   }
@@ -566,6 +580,7 @@ export async function readTranscriptSummary(
     headReadDone: coveredHead ? true : undefined,
     startedAtMs: birthTime(stat),
   });
+  summary.turn = turn;
 
   // Head fallback for a title, at most once per file.
   if (

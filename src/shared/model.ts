@@ -228,6 +228,12 @@ export interface AgentSession {
    * (`needsReplyReason`), for the attention records (#201). An enum, never the text.
    */
   idleReason?: import('./attention').IdleReason;
+  /**
+   * For `waiting`, `done` and `ended`: what the last finished turn did — lead,
+   * ask, follow-up, files, tests (#206, `shared/turnDigest.ts`). Computed once
+   * per turn in the daemon. Holds reply text and paths, so it is never logged.
+   */
+  turnDigest?: import('./turnDigest').TurnDigest;
   /** For `blocked`: what Claude is asking for (tool name, or an elicitation label). */
   blockedReason?: string;
   /**

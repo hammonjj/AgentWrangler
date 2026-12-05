@@ -8,7 +8,8 @@ import { projectNameFor } from '../core/checkout';
 import type { AgentSession } from '../shared/model';
 import { subagentListByParent, summarizeSubagents, visibleCodexSummaries } from './subagents';
 import { codexSessionIndex, codexSessionsDir } from './paths';
-import { findRollouts, readRolloutSummary, rolloutStatus, type CodexRolloutSummary } from './rollout';
+import { codexTurnDigest, findRollouts, readRolloutSummary, rolloutStatus, type CodexRolloutSummary } from './rollout';
+import { TurnDigestMemo } from '../shared/turnDigest';
 
 const RESCAN_MS = 5_000;
 
@@ -24,6 +25,8 @@ export class CodexProvider implements AgentProvider {
   private started = false;
   private disposed = false;
   private threadNames = new Map<string, string>();
+  /** One turn digest per finished turn (#206), however often `scan` runs. */
+  private digests = new TurnDigestMemo();
 
   constructor(private getConfig: ConfigGetter, private log: (message: string) => void = () => undefined) {}
 
@@ -77,13 +80,17 @@ export class CodexProvider implements AgentProvider {
     const subagents = summarizeSubagents(summaries, now, cfg.stuckThresholdSeconds * 1000);
     const subagentLists = subagentListByParent(summaries, now, cfg.stuckThresholdSeconds * 1000);
     // Subagents are never rows of their own; their counts ride on the parent (`subagents`).
-    return visibleCodexSummaries(summaries, false)
+    const rows = visibleCodexSummaries(summaries, false)
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
       .slice(0, cfg.maxEndedSessions + 100)
       .map((summary) => {
         const cwd = summary.cwd;
         const worktree = worktreeFor(cwd);
         const sessionKey = summary.sessionId.toLowerCase();
+        const status = rolloutStatus(summary, now, cfg.stuckThresholdSeconds * 1000);
+        const turnDigest = status === 'waiting' || status === 'done'
+          ? codexTurnDigest(this.digests, `${this.id}:${sessionKey}`, summary)
+          : undefined;
         return {
           provider: this.id,
           subagents: subagents.get(sessionKey),
@@ -98,7 +105,8 @@ export class CodexProvider implements AgentProvider {
           worktreePath: worktree?.root,
           gitBranch: summary.gitBranch,
           model: summary.model,
-          status: rolloutStatus(summary, now, cfg.stuckThresholdSeconds * 1000),
+          status,
+          ...(turnDigest ? { turnDigest } : {}),
           lastActivityAt: summary.lastActivityAt,
           conversationStartedAt: summary.startedAtMs,
           transcriptPath: summary.path,
@@ -111,6 +119,8 @@ export class CodexProvider implements AgentProvider {
             : undefined,
         } satisfies AgentSession;
       });
+    this.digests.retain(new Set(rows.map((row) => row.key)));
+    return rows;
   }
 
   private watch(): void {

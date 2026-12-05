@@ -79,6 +79,8 @@ function materialFingerprint(s: AgentSession): string {
     s.rateLimit ? `${s.rateLimit.category}:${s.rateLimit.resetAtMs ?? ''}` : '',
     s.pendingQuestion?.requestId ?? '',
     s.pendingPlan?.requestId ?? '',
+    // Memoized per turn, so it changes only when a turn does; small and bounded.
+    s.turnDigest ? JSON.stringify(s.turnDigest) : '',
   ].join('\u0000');
 }
 

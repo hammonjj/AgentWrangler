@@ -1,7 +1,18 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { capText, type ConvBlock } from '../shared/conversation';
-import { finishedTurnStatus } from '../core/needsReply';
+import { askOf, finishedTurnStatus } from '../core/needsReply';
+import {
+  buildTurnDigest,
+  capReply,
+  contentLineCount,
+  countPatchLines,
+  emptyTurnFacts,
+  noteFileChanged,
+  type TurnDigest,
+  type TurnDigestMemo,
+  type TurnFacts,
+} from '../shared/turnDigest';
 
 const HEAD_BYTES = 512 * 1024;
 const TAIL_BYTES = 512 * 1024;
@@ -28,6 +39,23 @@ export interface CodexRolloutSummary {
   subagentLabel?: string;
   /** Agent type from session_meta subagent metadata. */
   subagentType?: string;
+  /** Facts of the latest turn for the turn digest (#206). Reply text and paths: never log it. */
+  turn?: TurnFacts;
+}
+
+/**
+ * Written between the head and tail of a rollout read in two parts: the turn
+ * that spans it cannot claim to have been read whole.
+ */
+export const ROLLOUT_GAP_LINE = '{"type":"aw-gap"}';
+
+/** Lines changed by one entry of a `patch_apply_end` change set; undefined when it does not say. */
+function patchChangeLines(change: any): { added: number; removed: number } | undefined {
+  if (!change || typeof change !== 'object') return undefined;
+  if (typeof change.unified_diff === 'string') return countPatchLines(change.unified_diff.split('\n'));
+  if (change.type === 'add' && typeof change.content === 'string') return { added: contentLineCount(change.content), removed: 0 };
+  if (change.type === 'delete' && typeof change.content === 'string') return { added: 0, removed: contentLineCount(change.content) };
+  return undefined;
 }
 
 function textContent(content: unknown): string | undefined {
@@ -84,12 +112,28 @@ export function summarizeRolloutLines(lines: string[], filePath: string, mtimeMs
   let failed = false;
   let subagentLabel: string | undefined;
   let subagentType: string | undefined;
+  // Lines before the first `task_started` belong to a turn whose start may not have been read.
+  let turn: TurnFacts = emptyTurnFacts('tail', false);
+  const setReply = (text: string | undefined): void => {
+    if (!text) return;
+    turn.reply = capReply(text);
+    turn.version++;
+  };
 
   for (const line of lines) {
     const obj = parseLine(line);
     if (!obj) continue;
     const ts = typeof obj.timestamp === 'string' ? Date.parse(obj.timestamp) : NaN;
     const payload = obj.payload;
+    if (obj.type === 'aw-gap') {
+      turn.startSeen = false;
+      continue;
+    }
+    if (obj.type === 'event_msg' && payload?.type === 'patch_apply_end' && payload.success !== false) {
+      const changes = payload.changes && typeof payload.changes === 'object' ? Object.entries(payload.changes) : [];
+      for (const [file, change] of changes) noteFileChanged(turn, file, patchChangeLines(change));
+      continue;
+    }
     if (obj.type === 'session_meta' && payload) {
       sessionId = typeof payload.id === 'string' ? payload.id : payload.session_id;
       cwd = typeof payload.cwd === 'string' ? payload.cwd : cwd;
@@ -121,12 +165,21 @@ export function summarizeRolloutLines(lines: string[], filePath: string, mtimeMs
       turnComplete = false;
       failed = false;
       turnStartedAtMs = typeof payload.started_at === 'number' ? payload.started_at * 1000 : Number.isFinite(ts) ? ts : undefined;
+      const turnId = typeof payload.turn_id === 'string' && payload.turn_id ? payload.turn_id : `t${turnStartedAtMs ?? turn.turnId}`;
+      turn = emptyTurnFacts(turnId, true);
       continue;
     }
     if (obj.type === 'event_msg' && payload?.type === 'task_complete') {
       turnComplete = true;
       failed = !!payload.error;
-      if (typeof payload.last_agent_message === 'string') lastAssistantText = visibleAssistantText(payload.last_agent_message);
+      if (typeof payload.last_agent_message === 'string') {
+        lastAssistantText = visibleAssistantText(payload.last_agent_message);
+        setReply(lastAssistantText);
+      }
+      if (Number.isFinite(ts)) {
+        turn.endedAt = ts;
+        turn.version++;
+      }
       continue;
     }
     if (obj.type === 'event_msg' && payload?.type === 'user_message') {
@@ -147,6 +200,7 @@ export function summarizeRolloutLines(lines: string[], filePath: string, mtimeMs
         title ??= subtitle;
       } else if (payload.role === 'assistant' && payload.phase !== 'commentary') {
         lastAssistantText = visibleAssistantText(text);
+        setReply(lastAssistantText);
       }
     }
   }
@@ -184,7 +238,20 @@ export function summarizeRolloutLines(lines: string[], filePath: string, mtimeMs
     failed,
     subagentLabel,
     subagentType,
+    turn,
   };
+}
+
+/**
+ * The digest of a rollout's last finished turn, at most once per turn. Codex
+ * gives the reply, the applied patches and when the turn ended; test runs are
+ * not read from rollouts yet, so `tests` is always absent.
+ */
+export function codexTurnDigest(memo: TurnDigestMemo, sessionKey: string, summary: CodexRolloutSummary): TurnDigest | undefined {
+  const turn = summary.turn;
+  if (!turn || !summary.turnComplete || turn.endedAt === undefined) return undefined;
+  return memo.get(sessionKey, turn, (facts) =>
+    buildTurnDigest(facts, { cwd: summary.cwd, ask: askOf(facts.reply), tests: false }));
 }
 
 async function readSlice(filePath: string, start: number, length: number): Promise<string> {
@@ -206,8 +273,11 @@ export async function readRolloutSummary(filePath: string): Promise<CodexRollout
     readSlice(filePath, 0, headLength),
     tailStart < stat.size ? readSlice(filePath, tailStart, stat.size - tailStart) : Promise.resolve(''),
   ]);
-  const tailText = tailStart > headLength ? tail.slice(Math.max(0, tail.indexOf('\n') + 1)) : tail;
-  return summarizeRolloutLines(`${head}${tailText}`.split('\n'), filePath, stat.mtimeMs);
+  const gap = tailStart > headLength;
+  const tailText = gap ? tail.slice(Math.max(0, tail.indexOf('\n') + 1)) : tail;
+  // The head may end mid-line; the gap marker goes on a line of its own after it.
+  const joined = gap ? `${head}\n${ROLLOUT_GAP_LINE}\n${tailText}` : `${head}${tailText}`;
+  return summarizeRolloutLines(joined.split('\n'), filePath, stat.mtimeMs);
 }
 
 export function rolloutStatus(
