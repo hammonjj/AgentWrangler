@@ -1,0 +1,178 @@
+/*
+ * Triage inbox: reference stylesheet (docs/plans/triage-inbox.md §6).
+ *
+ * A starting point, not a drop-in. Move what you use into
+ * src/webview/dashboard/dashboard.css (Inbox, rows) and
+ * src/webview/conversation/*.css (handoff card, up-next bar).
+ *
+ * Rules this file already follows, and the real CSS must too:
+ * - The page's CSP forbids inline styles: every look is a class.
+ * - Scope every selector to a pane root (#app, #convApp), or it leaks into
+ *   rendered markdown.
+ * - Size off the pane, never the viewport: narrow styles hang off
+ *   #app.narrow (set by the table's ResizeObserver below 720px), not @media.
+ * - Colours come from the --vscode-* tokens in src/webview/theme/vscodeTokens.css,
+ *   so light and dark both work. The only new tokens are the five --aw-* attention
+ *   colours below, defined for both themes.
+ */
+
+/* ---- attention tokens (dark is the default, as in vscodeTokens.css) ---- */
+:root {
+  --aw-ask: #e5a540;            /* needs a decision: orange */
+  --aw-ask-bg: #2a2418;
+  --aw-ask-border: #4a3a1c;
+  --aw-unread: #4daafc;         /* your turn, unread: blue */
+  --aw-unread-bg: #172433;
+  --aw-unread-border: #2f5277;
+  --aw-reviewed: #5fc98a;       /* evidence passed / reviewed: green */
+  --aw-parked: var(--vscode-descriptionForeground);
+}
+:root[data-aw-theme='light'] {
+  --aw-ask: #9a5b00;
+  --aw-ask-bg: #fff6e5;
+  --aw-ask-border: #f0d29a;
+  --aw-unread: #005fb8;
+  --aw-unread-bg: #eaf3fc;
+  --aw-unread-border: #a9cbec;
+  --aw-reviewed: #2f7d46;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-aw-theme='dark']) {
+    --aw-ask: #9a5b00;
+    --aw-ask-bg: #fff6e5;
+    --aw-ask-border: #f0d29a;
+    --aw-unread: #005fb8;
+    --aw-unread-bg: #eaf3fc;
+    --aw-unread-border: #a9cbec;
+    --aw-reviewed: #2f7d46;
+  }
+}
+/* Every pair above passes 4.5:1 for text on its own bg and on the editor background, in both themes.
+   Check any shade you change. Orange and blue also differ in lightness, so they can be told apart without hue. */
+
+/* ---- inbox list ---- */
+#app .inbox { display: flex; flex-direction: column; min-width: 0; }
+#app .inbox-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 16px 16px 8px; }
+#app .inbox-head h1 { margin: 0; font-size: 18px; color: var(--vscode-foreground); }
+#app .inbox-counts { color: var(--vscode-descriptionForeground); }
+
+#app .inbox-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 8px; }
+#app .inbox-filter {
+  font: inherit; font-size: 12px; min-height: 28px; padding: 4px 10px; border-radius: 14px;
+  background: transparent; color: var(--vscode-foreground); border: 1px solid var(--vscode-widget-border);
+}
+#app .inbox-filter[aria-pressed='true'] { background: var(--vscode-foreground); color: var(--vscode-editor-background); border-color: var(--vscode-foreground); }
+
+#app .inbox-group-head {
+  display: flex; align-items: center; gap: 8px; margin: 14px 16px 6px;
+  font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600;
+}
+#app .inbox-group-head::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+#app .inbox-group-head.ask { color: var(--aw-ask); }
+#app .inbox-group-head.turn { color: var(--aw-unread); }
+#app .inbox-group-head.running { color: var(--vscode-descriptionForeground); }
+#app .inbox-group-head.running::before { display: none; }
+
+/* ---- a row ---- */
+#app .irow {
+  display: flex; gap: 8px; margin: 0 12px 6px; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--vscode-panel-border); background: transparent; cursor: pointer;
+}
+#app .irow:hover { background: var(--vscode-toolbar-hoverBackground); }
+#app .irow:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+#app .irow.selected { background: var(--aw-unread-bg); border-color: var(--aw-unread-border); }
+#app .irow.ask { background: var(--aw-ask-bg); border-color: var(--aw-ask-border); flex-direction: column; }
+
+#app .irow-dot { width: 10px; flex-shrink: 0; padding-top: 5px; }
+#app .irow-dot.unread::before { content: ''; display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--aw-unread); }
+
+#app .irow-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+#app .irow-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#app .irow-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); }
+#app .irow.unread .irow-title { color: var(--vscode-foreground); font-weight: 700; }
+#app .irow-age { font-size: 12px; white-space: nowrap; color: var(--vscode-descriptionForeground); }
+#app .irow.ask .irow-age { color: var(--aw-ask); }
+#app .irow-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-foreground); opacity: 0.85; }
+#app .irow-evidence { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+#app .irow-evidence .pass { color: var(--aw-reviewed); }
+#app .irow-evidence .fail { color: var(--vscode-errorForeground); }
+#app .irow-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* project chip: one hue per project, chosen by hashing the repo name into this fixed set */
+#app .pchip { border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600; white-space: nowrap; flex-shrink: 0; }
+#app .pchip.h0 { background: #1d3a5c; color: #8cc8ff; }
+#app .pchip.h1 { background: #173d2c; color: #7fdca6; }
+#app .pchip.h2 { background: #3d2a17; color: #f0b97a; }
+#app .pchip.h3 { background: #33244a; color: #c9a7f5; }
+#app .pchip.h4 { background: #3a2230; color: #f2a6c8; }
+#app .pchip.h5 { background: #203a3d; color: #8ad8de; }
+/* light theme: same hues, light ground, dark text (still at least 4.5:1) */
+:root[data-aw-theme='light'] #app .pchip.h0 { background: #dcebfb; color: #0b4a85; }
+:root[data-aw-theme='light'] #app .pchip.h1 { background: #dcf3e6; color: #1d5c37; }
+:root[data-aw-theme='light'] #app .pchip.h2 { background: #fbe9d6; color: #7a4100; }
+:root[data-aw-theme='light'] #app .pchip.h3 { background: #ece2fa; color: #4f2c87; }
+:root[data-aw-theme='light'] #app .pchip.h4 { background: #f9e0ec; color: #7d2350; }
+:root[data-aw-theme='light'] #app .pchip.h5 { background: #dbf1f3; color: #145a60; }
+
+/* running rows: compact, one line */
+#app .irow.running { padding: 7px 12px; border-width: 0 0 1px; border-radius: 0; }
+#app .irow-eta { width: 52px; text-align: right; font-size: 12px; color: var(--vscode-descriptionForeground); }
+#app .irow-eta.late { color: var(--aw-ask); }
+
+/* the folded footer: Parked · Snoozed · Ended */
+#app .inbox-fold {
+  margin: 14px 12px 16px; min-height: 44px; padding: 10px 12px; text-align: left; font: inherit;
+  background: transparent; color: var(--vscode-descriptionForeground);
+  border: 1px dashed var(--vscode-widget-border); border-radius: 8px;
+}
+
+/* ---- buttons (reuse the app's existing button classes where they exist) ---- */
+#app .ibtn, #convApp .ibtn { font: inherit; min-height: 32px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--vscode-button-border, transparent); }
+#app .ibtn.primary, #convApp .ibtn.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); font-weight: 600; }
+#app .ibtn.secondary, #convApp .ibtn.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border-color: var(--vscode-widget-border); }
+#app .ibtn.quiet, #convApp .ibtn.quiet { background: transparent; color: var(--vscode-descriptionForeground); border-color: transparent; }
+#app .ibtn kbd, #convApp .ibtn kbd { font-family: var(--vscode-editor-font-family); font-size: 11px; opacity: 0.8; margin-left: 6px; }
+
+/* ---- handoff card (conversation pane) ---- */
+#convApp .handoff {
+  margin: 16px 20px 0; padding: 16px; border-radius: 10px; display: flex; flex-direction: column; gap: 14px;
+  background: var(--aw-unread-bg); border: 1px solid var(--aw-unread-border);
+}
+#convApp .handoff.reviewed { background: transparent; border-color: var(--vscode-panel-border); }
+#convApp .handoff-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+#convApp .handoff-head strong { color: var(--vscode-foreground); }
+#convApp .handoff-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+#convApp .handoff-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
+#convApp .handoff-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#convApp .handoff-actions .spacer { flex: 1 1 auto; }
+/* the conversation pane has no .narrow class of its own: add one from a ResizeObserver, as the table does */
+#convApp.narrow .handoff-cols { grid-template-columns: minmax(0, 1fr); }
+#convApp.narrow .handoff-actions .spacer { display: none; }
+
+/* ---- up-next bar (above the composer or under the conversation header) ---- */
+#convApp .upnext {
+  display: flex; align-items: center; gap: 8px; margin: 8px 20px; padding: 8px 10px; border-radius: 8px;
+  background: var(--aw-unread-bg); border: 1px solid var(--aw-unread-border);
+}
+#convApp .upnext .asks { color: var(--aw-ask); font-weight: 700; }
+#convApp .upnext .turns { color: var(--aw-unread); font-weight: 700; }
+
+/* ---- shortcut strip (desktop only: hidden on touch and on a narrow pane) ---- */
+#convApp .keys { display: flex; flex-wrap: wrap; gap: 16px; padding: 8px 20px 12px; font-size: 12px; color: var(--vscode-descriptionForeground); border-top: 1px solid var(--vscode-panel-border); }
+#convApp .keys kbd { font-family: var(--vscode-editor-font-family); color: var(--vscode-foreground); }
+#convApp.narrow .keys { display: none; }
+@media (hover: none) { #convApp .keys { display: none; } }
+
+/* ---- narrow table pane (< 720px measured on the pane) ---- */
+#app.narrow .irow-evidence { display: none; }
+#app.narrow .irow-summary { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#app.narrow .inbox-filters { flex-wrap: nowrap; overflow-x: auto; }
+
+/* ---- touch: src/webview/common/phone.ts puts .touch on the pane roots when the pointer is a finger ---- */
+#app.touch .irow { min-height: 44px; }
+#app.touch .irow.ask .ibtn { min-height: 44px; flex: 1 1 0; }
+#app.touch .irow-swipe-hint { font-size: 12px; color: var(--vscode-descriptionForeground); }
+
+@media (prefers-reduced-motion: reduce) {
+  #app .irow, #convApp .handoff { transition: none; }
+}
