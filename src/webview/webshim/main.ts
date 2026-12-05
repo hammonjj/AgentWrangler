@@ -48,7 +48,9 @@ import {
   shouldShowNotifyBanner,
   type NotificationState,
 } from '../../shared/webCapabilities';
-import { formatRoute, tableShownForClasses } from '../../shared/appRoutes';
+import { formatRoute, parseRoute, tableShownForClasses } from '../../shared/appRoutes';
+import type { AttentionReport } from '../../shared/attention';
+import { noticeParamOf, onNoticeTap } from '../common/noticeTap';
 import { MAX_1009_CLOSES, MAX_ASSEMBLED_CHARS, envelopeLabel, mb, oversizedResends, splitLine } from '../../shared/wireParts';
 import { REAUTH_STORAGE_KEY, REAUTH_TOKEN_PATH } from '../../shared/webReauth';
 import { ClickTrace } from '../common/clickTrace';
@@ -115,6 +117,8 @@ let partSeq = 0;
 let socket: WebSocket | undefined;
 /** The current socket has opened and the server's `hello` matched. */
 let live = false;
+/** Tapped-notice reports from before the first `hello` (#202), sent once live. */
+const earlyTaps: AttentionReport[] = [];
 /** Some earlier socket got that far: the next handshake is a reconnect. */
 let connectedBefore = false;
 let attempt = 0;
@@ -268,6 +272,7 @@ function onHello(protocol: number, build: string): void {
   // The route this tab opened on (a later change is reported on `hashchange`; a repeat is not).
   attentionTrace.navigated();
   reportNotifications();
+  for (const report of earlyTaps.splice(0)) sendShell({ type: 'attention', report });
   // What was not acknowledged before the drop. A pane's old `ready` is
   // dropped: each pane sends a new one now, ahead of anything resent, so the
   // conversation is bound again before a resent `send` arrives for it.
@@ -343,8 +348,15 @@ const clickTrace = new ClickTrace({
 /** How sessions get noticed and handled in this tab (#201); ids, enums and durations go to the daemon. */
 const attentionTrace = new AttentionTrace({
   now: () => Date.now(),
-  report: (report) => sendShell({ type: 'attention', report }),
-  looking: () => !document.hidden && (document.hasFocus?.() ?? true),
+  report: (report) => {
+    // A tap that opened this page arrives before the connection: kept until it is live (#202).
+    if (!live && report.kind === 'notify.clicked') {
+      if (earlyTaps.length < 5) earlyTaps.push(report);
+      return;
+    }
+    sendShell({ type: 'attention', report });
+  },
+  looking: () =>!document.hidden && (document.hasFocus?.() ?? true),
   scrolledToEnd: () => {
     const scroller = document.getElementById('scroll');
     return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
@@ -353,6 +365,17 @@ const attentionTrace = new AttentionTrace({
   later: (run, ms) => void setTimeout(run, ms),
 });
 onOpenCause((via) => attentionTrace.noteCause(via));
+// A tapped Web Push notice (#202): from the relay loader on an open page, or in the address of
+// the window the service worker opened for it.
+onNoticeTap((tap) => attentionTrace.notificationClicked(tap.tag, tap.key));
+{
+  const param = noticeParamOf(location.search);
+  if (param) {
+    history.replaceState(history.state, '', `${location.pathname}${param.rest}${location.hash}`);
+    const route = parseRoute(location.hash);
+    attentionTrace.notificationClicked(param.tag, route.kind === 'conversation' ? route.key : undefined);
+  }
+}
 document.addEventListener('visibilitychange', () => attentionTrace.visibility(document.hidden ? 'hidden' : 'visible'));
 window.addEventListener('focus', () => attentionTrace.visibility('focus'));
 window.addEventListener('blur', () => attentionTrace.visibility('blur'));

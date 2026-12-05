@@ -9,7 +9,7 @@
  * `pane.opened` for it. A session already on screen in a visible tab when it changed was seen
  * live, not looked at later.
  */
-import type { AttentionRecord, FeatureVia, IdleReason } from '../../shared/attention';
+import type { AttentionRecord, FeatureVia, IdleReason, PresenceState, PromptWhere } from '../../shared/attention';
 import { percentile } from '../../shared/trace';
 
 const MIN = 60_000;
@@ -92,6 +92,23 @@ export interface AttentionSummary {
   projects: Record<string, { needsYou: number; looks: number; leftSitting: number }>;
   /** Feature usage (#214): uses and last use per feature name. */
   features: Record<string, FeatureUse>;
+  // ---- Added by #202 (`docs/plans/triage-inbox.md` §8.3). Everything above keeps its v1 meaning. ----
+  /** Minutes in each presence state, from the first `presence` record on. */
+  presence: { records: number; minutes: Record<PresenceState, number> };
+  /**
+   * Time to first look counting only `presence: active` time. Only waits that began after the
+   * first presence record count; the rest are `unmeasured` (the v1 figure still has them).
+   */
+  activeFirstLook: { overall: Dist; byStatus: Record<NeedKind, Dist>; unmeasured: number };
+  /** Prompts by where they were typed. */
+  outsideWork: { prompts: Record<PromptWhere, number>; reviewsOutside: number };
+  /** Each local hour of the day with any data: the backlog median and the first-look median of waits that began in it. */
+  byHour: { hour: number; backlogMedian: number; minutesSampled: number; firstLooks: number; firstLookMedian?: number }[];
+}
+
+export interface SummarizeOptions {
+  /** The local hour (0–23) of a time; default the machine's time zone. */
+  hourOf?: (ms: number) => number;
 }
 
 export interface FeatureUse {
@@ -153,9 +170,52 @@ export function parseSince(text: string): number | undefined {
   return n > 0 ? n * unit : undefined;
 }
 
+/**
+ * `--until`: `2026-12-04` is the end of that day in local time (so the day is included); a full
+ * ISO time is that instant. Undefined for anything else.
+ */
+export function parseUntil(text: string): number | undefined {
+  const t = text.trim();
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (day) {
+    const [y, m, d] = [Number(day[1]), Number(day[2]), Number(day[3])];
+    const start = new Date(y, m - 1, d);
+    if (start.getFullYear() !== y || start.getMonth() !== m - 1 || start.getDate() !== d) return undefined;
+    return new Date(y, m - 1, d + 1).getTime() - 1;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(t)) return undefined;
+  const ms = Date.parse(t);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/** The local date of a time, `YYYY-MM-DD`: a snapshot's file name. */
+export function localDay(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 const BROWSER = new Set(['loopback', 'lan', 'relay']);
 
-export function summarizeAttention(records: readonly AttentionRecord[], window: { since: number; until: number }): AttentionSummary {
+/**
+ * The kinds the report was defined over before #202 (#201, plus #214's `feature.used`). Its
+ * figures read these and nothing else (`docs/plans/triage-inbox.md` §8.1).
+ */
+export const V1_KINDS: ReadonlySet<string> = new Set([
+  'feature.used',
+  'status.changed',
+  'ask.opened',
+  'ask.answered',
+  'session.lifecycle',
+  'notify.sent',
+  'load.sample',
+  'pane.opened',
+  'pane.left',
+  'compose.sent',
+  'tab.visibility',
+  'notify.clicked',
+]);
+
+export function summarizeAttention(records: readonly AttentionRecord[], window: { since: number; until: number }, opts: SummarizeOptions = {}): AttentionSummary {
   const recs = records.filter((r) => r.at >= window.since && r.at <= window.until).sort((a, b) => a.at - b.at);
   const sessions = new Map<string, SessionState>();
   const projects: AttentionSummary['projects'] = {};
@@ -170,7 +230,11 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     return s;
   };
 
-  const ttfl: { ms: number; kind: NeedKind; via: string }[] = [];
+  const ttfl: { ms: number; kind: NeedKind; via: string; since: number; at: number }[] = [];
+  // #202: presence as a step function, and prompts by where.
+  const presenceSteps: { at: number; state: PresenceState }[] = [];
+  const prompts: Record<PromptWhere, number> = { aw: 0, outside: 0 };
+  let reviewsOutside = 0;
   let seenLive = 0;
   let resolvedWithoutLook = 0;
   let closedWithoutLook = 0;
@@ -233,7 +297,17 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     }
   };
 
+  let v1Records = 0;
   for (const r of recs) {
+    // Kinds added after v1 (#202 on) feed only the sections added with them: the v1 figures
+    // (record and session counts, downtime gaps, everything below) see the stream they always saw.
+    if (!V1_KINDS.has(r.kind)) {
+      if (r.kind === 'presence') presenceSteps.push({ at: r.at, state: r.state });
+      else if (r.kind === 'prompt.submitted' && (r.where === 'aw' || r.where === 'outside')) prompts[r.where]++;
+      else if (r.kind === 'session.read' && r.read === 'reviewed' && r.by === 'outside') reviewsOutside++;
+      continue;
+    }
+    v1Records++;
     recordTimes.push(r.at);
     if (r.client && BROWSER.has(r.client)) activeHours.add(Math.floor(r.at / HOUR));
     const s = stateOf(r);
@@ -325,7 +399,7 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
         times.push(r.at);
         if (s.pending) {
           sat(s, r.at);
-          ttfl.push({ ms: r.at - s.pending.since, kind: s.pending.kind, via: r.via });
+          ttfl.push({ ms: r.at - s.pending.since, kind: s.pending.kind, via: r.via, since: s.pending.since, at: r.at });
           if (r.via === 'notification') firstLooksViaNotification++;
           setPending(s, r.at, undefined);
         }
@@ -358,6 +432,7 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
 
   // Backlog, a minute at a time, skipping downtime.
   const backlogValues: number[] = [];
+  const backlogTimes: number[] = [];
   {
     let step = 0;
     let rec = 0;
@@ -368,6 +443,7 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
       while (rec < recordTimes.length && recordTimes[rec]! <= t) lastRecordAt = recordTimes[rec++]!;
       if (lastRecordAt === undefined || t - lastRecordAt > GAP_MS) continue;
       backlogValues.push(count);
+      backlogTimes.push(t);
     }
   }
 
@@ -408,8 +484,46 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
   const closedSessions = all.filter((s) => s.closedAt !== undefined);
   const hours = activeHours.size;
 
+  // ---- #202's sections ----
+  const presenceMinutes: Record<PresenceState, number> = { active: 0, idle: 0, away: 0, asleep: 0 };
+  presenceSteps.sort((a, b) => a.at - b.at);
+  presenceSteps.forEach((p, i) => {
+    const end = Math.min(presenceSteps[i + 1]?.at ?? window.until, window.until);
+    presenceMinutes[p.state] += Math.max(0, end - p.at);
+  });
+  for (const k of Object.keys(presenceMinutes) as PresenceState[]) presenceMinutes[k] = Math.round(presenceMinutes[k] / MIN);
+  /** ms spent `active` between two times, or undefined before the first presence record. */
+  const activeBetween = (from: number, to: number): number | undefined => {
+    if (presenceSteps.length === 0 || from < presenceSteps[0]!.at) return undefined;
+    let ms = 0;
+    presenceSteps.forEach((p, i) => {
+      if (p.state !== 'active') return;
+      const start = Math.max(p.at, from);
+      const end = Math.min(presenceSteps[i + 1]?.at ?? Infinity, to);
+      if (end > start) ms += end - start;
+    });
+    return ms;
+  };
+  const active = ttfl.map((x) => ({ ...x, active: activeBetween(x.since, x.at) }));
+  const measured = active.filter((x): x is typeof x & { active: number } => x.active !== undefined);
+  const hourOf = opts.hourOf ?? ((ms: number) => new Date(ms).getHours());
+  const byHour: AttentionSummary['byHour'] = [];
+  for (let hour = 0; hour < 24; hour++) {
+    const backlogHere = backlogValues.filter((_, i) => hourOf(backlogTimes[i]!) === hour);
+    const looksHere = ttfl.filter((x) => hourOf(x.since) === hour).map((x) => x.ms);
+    if (backlogHere.length === 0 && looksHere.length === 0) continue;
+    const median = percentile(looksHere, 0.5);
+    byHour.push({
+      hour,
+      backlogMedian: percentile(backlogHere, 0.5) ?? 0,
+      minutesSampled: backlogHere.length,
+      firstLooks: looksHere.length,
+      ...(median !== undefined ? { firstLookMedian: median } : {}),
+    });
+  }
+
   return {
-    window: { since: window.since, until: window.until, records: recs.length, sessions: sessions.size, projects: new Set(all.map((s) => s.project)).size },
+    window: { since: window.since, until: window.until, records: v1Records, sessions: sessions.size, projects: new Set(all.map((s) => s.project)).size },
     timeToFirstLook: { overall: dist(ttfl.map((x) => x.ms)), byStatus, byVia, seenLive, resolvedWithoutLook, closedWithoutLook },
     backlog: {
       peak: backlogValues.length > 0 ? Math.max(...backlogValues) : 0,
@@ -449,6 +563,18 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     leftSitting: { total: sittingTotal, byProject: sitting },
     projects,
     features,
+    presence: { records: presenceSteps.length, minutes: presenceMinutes },
+    activeFirstLook: {
+      overall: dist(measured.map((x) => x.active)),
+      byStatus: {
+        waiting: dist(measured.filter((x) => x.kind === 'waiting').map((x) => x.active)),
+        done: dist(measured.filter((x) => x.kind === 'done').map((x) => x.active)),
+        asking: dist(measured.filter((x) => x.kind === 'asking').map((x) => x.active)),
+      },
+      unmeasured: active.length - measured.length,
+    },
+    outsideWork: { prompts, reviewsOutside },
+    byHour,
   };
 }
 
@@ -471,8 +597,62 @@ const counts = (m: Record<string, number>) =>
     .map(([k, v]) => `${k} ${v}`)
     .join(', ') || 'none';
 
-/** The summary as `aw metrics attention` prints it. */
+/** The summary as `aw metrics attention` prints it: the v1 sections exactly as #201 defined them, then #202's. */
 export function formatAttentionSummary(s: AttentionSummary): string {
+  const v1 = formatAttentionV1(s);
+  if (s.window.records === 0) return v1;
+  return `${v1}\n${formatAttentionV2(s).join('\n')}`;
+}
+
+/** The sections added after v1 (#202, `docs/plans/triage-inbox.md` §8.3). */
+function formatAttentionV2(s: AttentionSummary): string[] {
+  const out: string[] = [];
+  const a = s.activeFirstLook;
+  out.push('', 'Active-time first look (needs you → conversation opened, counting only time you were active)');
+  if (s.presence.records === 0) out.push('  no presence records yet');
+  else {
+    out.push(`  all       ${timeDist(a.overall)}   (wall clock: ${timeDist(s.timeToFirstLook.overall)})`);
+    for (const k of ['waiting', 'done', 'asking'] as const) out.push(`  ${k.padEnd(9)} ${timeDist(a.byStatus[k])}`);
+    if (a.unmeasured > 0) out.push(`  ${a.unmeasured} first look(s) began before presence was recorded and are not counted here`);
+    const m = s.presence.minutes;
+    out.push(`  presence: active ${formatDuration(m.active * MIN)}, idle ${formatDuration(m.idle * MIN)}, away ${formatDuration(m.away * MIN)}, asleep ${formatDuration(m.asleep * MIN)}`);
+  }
+
+  const p = s.outsideWork.prompts;
+  out.push('', 'Outside work (prompts by where they were typed)');
+  out.push(`  through Agent Wrangler ${p.aw}, in a terminal or editor ${p.outside} (${pct(p.outside, p.aw + p.outside)} outside)`);
+  out.push(`  sessions marked reviewed by work done outside: ${s.outsideWork.reviewsOutside}`);
+
+  out.push('', 'Why done (the rule that filed a finished turn as Done)');
+  out.push(`  ${counts(s.heuristic.doneReasons as Record<string, number>)}`);
+
+  out.push('', 'By hour of day (local)');
+  if (s.byHour.length === 0) out.push('  no data');
+  for (const h of s.byHour) {
+    const look = h.firstLooks > 0 ? `first look median ${formatDuration(h.firstLookMedian)} (n=${h.firstLooks})` : 'no first looks';
+    out.push(`  ${String(h.hour).padStart(2, '0')}:00  backlog median ${h.backlogMedian} (${h.minutesSampled} min)  ${look}`);
+  }
+  return out;
+}
+
+/** The v1 summary's own fields, as #201 shipped them: what the golden test pins and `--compare` reads first. */
+export const V1_SUMMARY_KEYS = [
+  'window',
+  'timeToFirstLook',
+  'backlog',
+  'decisions',
+  'lifecycle',
+  'load',
+  'switching',
+  'notifications',
+  'heuristic',
+  'leftSitting',
+  'projects',
+  'features',
+] as const;
+
+/** The v1 text, exactly as #201 printed it. */
+export function formatAttentionV1(s: AttentionSummary): string {
   const span = s.window.until - s.window.since;
   const days = Math.round((span / (24 * HOUR)) * 10) / 10;
   const out: string[] = [];

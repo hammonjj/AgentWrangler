@@ -1,0 +1,52 @@
+Attention, last 3 days: 291 records, 5 sessions in 3 projects
+
+Time to first look (needs you → conversation opened)
+  all       median 20 min, p75 1 h 5 min, p90 2 h 40 min (n=12)
+  waiting   median 35 min, p75 1 h 5 min, p90 1 h 5 min (n=3)
+  done      median 20 min, p75 2 h 40 min, p90 2 h 40 min (n=9)
+  asking    no data
+  via auto-ask     median 20 min, p75 20 min, p90 20 min (n=3)
+  via keyboard     median 35 min, p75 1 h 5 min, p90 1 h 5 min (n=2)
+  via notification median 6 min, p75 6 min, p90 6 min (n=3)
+  via row          median 2 h 40 min, p75 2 h 40 min, p90 2 h 40 min (n=4)
+  seen live 3; back to work with no look 10; closed with no look 1
+
+Unread backlog (needs you, not looked at since)
+  peak 4, median 2, 361 min at 3 or more (of 1890 min sampled)
+
+Decision latency
+  permission median 41 s, p75 42 s, p90 42 s (n=3); answered by loopback 3
+  question   median 5 min, p75 5 min, p90 5 min (n=3); answered by outside 3
+
+Ticket lifecycle (5 sessions; 1 closed, 1 archived)
+  first busy → first done      median 36 min, p75 1 h 25 min, p90 2 h 4 min (n=4)
+  first done → closed/archived median 70 h 20 min, p75 70 h 50 min, p90 70 h 50 min (n=2)
+  first busy → last activity   median 48 h 58 min, p75 49 h 25 min, p90 71 h 14 min (n=5)
+  done → reply → done round trips before close: median 2, p75 5, p90 5, max 5
+
+Parallel load (time-weighted over 1500 min)
+  live      median 5, p75 5, p90 5, max 5
+  busy      median 0, p75 0, p90 1, max 5
+  needs you median 1, p75 1, p90 1, max 1
+
+Switching
+  15 conversations opened over 16 active hours (0.9 an hour)
+  quick looks (< 10 s) 6, reads 9 (40% quick)
+
+Notifications
+  sent 15 (tab 6, push 6, discord 3), tapped 3
+  first looks via a notification: 3 of 12 (25%)
+  notices with no look within 30 min: 2 of 9
+
+Waiting/Done heuristic check
+  done, then picked up again within 5 min (probably misfiled): 0 of 15
+  waiting, then closed with no reply: 0 of 6
+  why waiting: question 2, empty 2, phrase 1, failed 1
+
+Sessions left sitting (needs you > 60 min, no look): 10
+  alpha 6, gamma 3, beta 1
+
+Feature usage (route changes in the workbench, aw subcommands)
+  cli.status          3  last 19 h ago
+  route.sessions      2  last 23 h 57 min ago
+  route.missions      1  last 47 h 57 min ago
