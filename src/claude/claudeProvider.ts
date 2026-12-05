@@ -27,6 +27,8 @@ import { finishedTurn } from '../core/needsReply';
 import type { IdleReason } from '../shared/attention';
 import { TranscriptIndex, type IndexedTranscript } from './transcriptIndex';
 import type { TranscriptSummary } from './transcriptTail';
+import { claudeTurnDigest } from './turnFacts';
+import { TurnDigestMemo } from '../shared/turnDigest';
 
 const subagentModels = new Map<string, string>();
 
@@ -115,6 +117,8 @@ export class ClaudeProvider implements AgentProvider {
 
   private registry: RegistryEntry[] = [];
   private index = new TranscriptIndex();
+  /** One turn digest per finished turn (#206), however often `scan` runs. */
+  private digests = new TurnDigestMemo();
   private hooks: HookLog;
   /** Last read of the hook block in settings.json; undefined until the first check. */
   private installState?: InstallState;
@@ -268,10 +272,14 @@ export class ClaudeProvider implements AgentProvider {
       const heldFor = held !== status ? countTasks(background) : undefined;
       status = held;
 
+      const session = this.buildSession(r, idx, status, now, hook);
+      const idle = status === 'waiting' || status === 'done';
+      const turnDigest = idle ? claudeTurnDigest(this.digests, session.key, s?.turn, session.cwd) : undefined;
       sessions.push({
-        ...this.buildSession(r, idx, status, now, hook),
+        ...session,
         backgroundTasks: heldFor,
-        ...(status === 'waiting' || status === 'done' ? { idleReason: idleReason ?? 'unknown' } : {}),
+        ...(idle ? { idleReason: idleReason ?? 'unknown' } : {}),
+        ...(turnDigest ? { turnDigest } : {}),
       });
     }
 
@@ -281,7 +289,12 @@ export class ClaudeProvider implements AgentProvider {
       .filter((t) => !liveIds.has(t.sessionId) && t.summary.mtimeMs >= endedCutoff)
       .sort((a, b) => b.summary.mtimeMs - a.summary.mtimeMs)
       .slice(0, cfg.maxEndedSessions);
-    for (const t of ended) sessions.push(this.buildEnded(t));
+    for (const t of ended) {
+      const session = this.buildEnded(t);
+      const turnDigest = claudeTurnDigest(this.digests, session.key, t.summary.turn, session.cwd);
+      sessions.push(turnDigest ? { ...session, turnDigest } : session);
+    }
+    this.digests.retain(new Set(sessions.map((s) => s.key)));
 
     return sessions;
   }

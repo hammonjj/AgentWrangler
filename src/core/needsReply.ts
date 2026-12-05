@@ -13,6 +13,7 @@
  */
 
 import type { IdleReason } from '../shared/attention';
+import { sentences, stripMarkdown } from '../shared/turnDigest';
 
 /**
  * Phrases that ask for a decision without a question mark. Matched against the
@@ -69,6 +70,35 @@ export function needsReplyReason(text: string | undefined): 'empty' | 'question'
   if (ASK_PHRASES.test(tail)) return 'phrase';
   if (REQUEST_LINE.test(tail)) return 'request';
   return undefined;
+}
+
+/**
+ * The sentence that makes the message need a reply (#206: the turn digest's
+ * `ask`), markdown stripped and at most 300 characters. Undefined when nothing
+ * asks, including an empty message: there is no question to show.
+ */
+export function askOf(text: string | undefined): string | undefined {
+  const reason = needsReplyReason(text);
+  if (reason === undefined || reason === 'empty' || text === undefined) return undefined;
+  const paragraphs = stripNoise(text)
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  const lines = paragraphs.slice(-2).join('\n').split('\n');
+  const rule = reason === 'question' ? QUESTION_LINE : reason === 'phrase' ? ASK_PHRASES : REQUEST_LINE;
+  // The last line the rule matches, then the sentence in it that does.
+  let hit: string | undefined;
+  for (const line of lines) if (rule === REQUEST_LINE ? rule.test(`\n${line}`) : rule.test(line)) hit = line;
+  if (hit === undefined) return undefined;
+  const plain = stripMarkdown(hit);
+  const parts = sentences(plain);
+  const pick =
+    reason === 'question'
+      ? [...parts].reverse().find((s) => /\?["'”’)\]]*$/.test(s))
+      : [...parts].reverse().find((s) => (rule === REQUEST_LINE ? rule.test(`\n${s}`) : rule.test(s)));
+  const sentence = (pick ?? plain).trim();
+  if (!sentence) return undefined;
+  return sentence.length > 300 ? `${sentence.slice(0, 299).trimEnd()}…` : sentence;
 }
 
 /** Provider-neutral result of an idle turn: failures need review; completed reports may simply be done. */
