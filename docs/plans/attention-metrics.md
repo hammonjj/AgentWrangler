@@ -42,8 +42,6 @@ Kinds are namespaced and stable. A reader ignores kinds it does not know, so lat
 | `notify.sent` | `notify: waiting \| done \| ask`, `channel: tab \| mac \| discord \| push` | `daemon/clients.ts` for tabs, the host's own banner and Web Push (only `attention:` notices, and only when one was actually delivered); `createApp`'s done notice for Discord |
 | `load.sample` | `live`, `busy`, `permission`, `question`, `plan`, `waiting`, `done`, `stuck`, `paused`, `attention` (`attentionV1`: blocked + waiting, its meaning since #201), `attentionV2` (`attentionTotal`, #204: asks + unread waiting/done, the badge's count; absent on older samples) | The recorder, every 60 s while any session is live; skipped when nothing changed since the last one, but written at least every 10 min |
 | `session.read` | `read: unread \| reviewed \| snoozed`, `by: button \| key \| swipe \| reply \| outside \| close \| archive \| snooze-expired \| migration \| auto`, `snoozeMs` on a snooze; `client` when a person's request caused it | `src/core/readStateService.ts` (#203, triage inbox S1): exactly one per transition, none for a no-op |
-| `inbox.action` | `action: allow \| deny \| always \| reply \| review \| snooze \| close \| park`, `where: row \| handoff \| menu \| swipe \| key \| notification` | Browser report. `where: handoff` from the handoff card's buttons (#208, S6): review, snooze, close. Other `where`s come with S4, S7, S10 |
-| `handoff.shown` | `read: unread \| reviewed \| snoozed`, `evidence`: flags `tests`, `files`, or `none` | Browser report (#208, S6): once per finished turn per tab, when the card is first drawn for it |
 
 "Added to a section" from the brief has no source today: sections follow status, and there is
 no user action that files a session into one. The kind is reserved for when there is.
@@ -67,6 +65,10 @@ anything oversized are dropped), admits it through `authorize()` as `attention.r
 | `tab.visibility` | `state: visible \| hidden \| focus \| blur`, `route: sessions \| agents \| jobs \| missions \| analytics \| preferences \| conversation`; repeats dropped, at most one a second |
 | `notify.clicked` | `nid`: the `notify.sent` record it answers, when the daemon still has it |
 | `feature.used` | `route` (same values as `tab.visibility`), recorded as `feature: route.<route>`, `via: route`. Once per entry into a different route, and once when the tab connects (#214) |
+| `inbox.filter` | `filter: all \| project` (#205). Never the project name |
+| `inbox.action` | `action: allow \| deny \| always \| reply \| review \| snooze \| close \| park`, `where: row \| handoff \| menu \| swipe \| key \| notification`, on a session (#207 sends `where: row`; the handoff card, #208, sends `where: handoff` for `review`, `snooze` and `close`). The answer itself is still `ask.answered` |
+| `handoff.shown` | `read: unread \| reviewed \| snoozed`, `evidence`: flags `tests`, `files`, or `['none']` (#208). Once per finished turn per tab, when the card is first drawn for it. Never its text |
+| `row.peek` | `how: hover \| tooltip \| expand`, `ms` (#207). A mouse resting on an Inbox row ≥ 600 ms (`tooltip` from 1.5 s) that leaves without opening it; `ms` capped at 60 s. `expand` is reserved for the phone layout |
 
 `via` is known from what caused the conversation to change: the table's row click or a
 keyboard Enter on a row (a DOM event from the table to the shim), the shell's route

@@ -85,7 +85,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
       deps.note('This action needs the session table, which is not on this page.');
       return false;
     }
-    if (record) noteInboxAction({ session: s.key, action: record, where: 'handoff' });
+    if (record) noteInboxAction(s.key, record, 'handoff');
     if (optimistic) pending = { turn: handoffTurnId(s), read: optimistic, at: Date.now() };
     menuOpen = false;
     render();

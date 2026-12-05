@@ -34,7 +34,8 @@ import { analyticsClickRef, analyticsDecision, analyticsFilterChange, analyticsH
 import { agentsHtml, blankForm, formFor, formInput, newAgentsUiState, readForm, readMemoryForm } from './agents';
 import { createJobsController } from './jobs';
 import { inboxClick, inboxHtml, inboxSignature, newInboxUiState, saveInboxFilter } from './inbox';
-import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from '../../shared/inbox';
+import { DEFAULT_INBOX_SETTINGS, type InboxGroup, type InboxSettings } from '../../shared/inbox';
+import { RowPeekTracker, etaPct, type InboxAskButton } from '../../shared/inboxRow';
 import { modelOptionsHtml } from './modelSelect';
 import type { JobView } from '../../shared/scheduledJobs';
 import { assignableAgents, type DurableAgentView } from '../../shared/durableAgents';
@@ -50,7 +51,7 @@ import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
 import { onLongPress, trackTouch } from '../common/phone';
-import { noteInboxFilter, noteOpenCause } from '../common/attentionCause';
+import { noteInboxAction, noteInboxFilter, noteOpenCause, noteRowPeek } from '../common/attentionCause';
 import {
   askLine,
   capitalize,
@@ -245,6 +246,63 @@ const inboxUi = newInboxUiState();
 let inboxSettings: InboxSettings = DEFAULT_INBOX_SETTINGS;
 /** Which keys were in which Inbox group at the last draw: time alone (a snooze ending, parking) can move a row. */
 let inboxDrawn = '';
+/** Question rows whose inline reply (the table's question stepper) is open (#207). */
+const inboxReplyOpen = new Set<string>();
+/** Rows whose inline answer was just sent: their buttons stay disabled until the next snapshot redraws them. */
+const inboxAnswering = new Set<string>();
+/**
+ * `row.peek` (#207): a pointer resting on an Inbox row for `PEEK_MIN_MS` (600 ms) or more, and
+ * leaving without opening it. Passing over the list on the way elsewhere does not count.
+ */
+const rowPeeks = new RowPeekTracker(
+  () => Date.now(),
+  (key, how, ms) => noteRowPeek(key, how, ms),
+);
+
+/** What the Inbox adds under a question row whose Reply is open: the table's own stepper (#207). */
+function inboxRowExtra(s: SessionDTO, group: InboxGroup): string {
+  if (group !== 'decision' || !s.pendingQuestion || !inboxReplyOpen.has(s.key)) return '';
+  return `<div class="irow-reply" data-key="${esc(s.key)}" data-request="${esc(s.pendingQuestion.requestId)}">${questionStepper(s.key, s.pendingQuestion.requestId, s.pendingQuestion.questions)}</div>`;
+}
+
+/** An inline ask button on an Inbox row (#207). Answers take the table card's path, so `approvals.ts` decides. */
+function runInboxAsk(key: string, button: InboxAskButton, requestId: string | undefined): void {
+  const s = sessions.find((x) => x.key === key);
+  if (!s) return;
+  rowPeeks.opened();
+  switch (button) {
+    case 'allow':
+    case 'deny':
+    case 'always':
+      inboxAnswering.add(key);
+      noteInboxAction(key, button, 'row');
+      post({ type: 'action', key, action: button, requestId });
+      render();
+      return;
+    case 'snooze':
+      inboxAnswering.add(key);
+      noteInboxAction(key, 'snooze', 'row');
+      post({ type: 'action', key, action: 'snooze', by: 'button' });
+      render();
+      return;
+    case 'reply':
+      noteInboxAction(key, 'reply', 'row');
+      // A question a runner holds is answered right here; a plan (or a question only the
+      // conversation can show) opens the conversation, whose card answers it the same way.
+      if (s.pendingQuestion && s.pendingQuestion.questions.length > 0) {
+        if (inboxReplyOpen.has(key)) inboxReplyOpen.delete(key);
+        else inboxReplyOpen.add(key);
+        render();
+        if (inboxReplyOpen.has(key)) app.querySelector<HTMLElement>(`.irow-reply[data-key="${CSS.escape(key)}"] input, .irow-reply[data-key="${CSS.escape(key)}"] textarea`)?.focus();
+        return;
+      }
+      openRow(key);
+      return;
+    case 'open':
+      openRow(key);
+      return;
+  }
+}
 
 /** Tell the shell whether the Inbox is the home route (#205). Its badge is the attention count. */
 function announceInboxState(): void {
@@ -1733,7 +1791,7 @@ function render(): void {
     const now = Date.now();
     inboxDrawn = inboxSignature(sessions, inboxSettings, inboxUi, now);
     // Its own route (the shell's Inbox link), so no session tabs above it.
-    paint(`${bannerHtml()}${rowMenuHtml()}${inboxHtml(sessions, inboxSettings, { now, ui: inboxUi })}`);
+    paint(`${bannerHtml()}${rowMenuHtml()}${inboxHtml(sessions, inboxSettings, { now, ui: inboxUi, extra: inboxRowExtra, answering: inboxAnswering })}`);
     return;
   }
   if (tableView === 'agents') {
@@ -1921,6 +1979,9 @@ vscodeApi.onMessage((body) => {
     hostSessions = m.sessions;
     dismissals.settle(hostSessions);
     sessions = dismissals.apply(hostSessions);
+    // A sent answer is settled by now, one way or the other: redraw the rows from what happened.
+    inboxAnswering.clear();
+    for (const key of inboxReplyOpen) if (!sessions.some((s) => s.key === key && s.pendingQuestion)) inboxReplyOpen.delete(key);
     missionsSnap = m.missions;
     announceAttention(attentionTotal(sessions, missionsSnap?.attention ?? 0));
     if (m.inbox) inboxSettings = m.inbox;
@@ -2142,6 +2203,19 @@ trackTouch(app);
 new ResizeObserver(measure).observe(app);
 window.addEventListener('resize', measure);
 
+// `row.peek` (#207): a mouse or pen resting on an Inbox row. Touch has no hover, so it never peeks.
+// Tracked by key: the redraw on each snapshot replaces the element under a resting pointer.
+app.addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'touch' || tableView !== 'inbox') return;
+  const key = (e.target as HTMLElement).closest<HTMLElement>('li.irow')?.dataset.key;
+  if (key) rowPeeks.over(key);
+  else rowPeeks.out();
+});
+app.addEventListener('pointerleave', () => rowPeeks.out());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) rowPeeks.out();
+});
+
 // A focused row or section header answers Enter and Space as it answers a
 // click (#133): opening a conversation must not need a pointer. Only when the
 // row itself has focus — a button inside it handles its own keys.
@@ -2190,7 +2264,13 @@ app.addEventListener('click', (e) => {
     const intent = inboxClick(target);
     if (intent?.type === 'open') {
       // The table's own row-click path, and its `pane.opened` `via: row`.
+      rowPeeks.opened();
       openRow(intent.key);
+      return;
+    }
+    if (intent?.type === 'ask') {
+      runInboxAsk(intent.key, intent.button, intent.requestId);
+      e.stopPropagation();
       return;
     }
     if (intent?.type === 'fold') {
@@ -2363,7 +2443,8 @@ app.addEventListener('click', (e) => {
   const ptoggle = target.closest('button.ptoggle') as HTMLElement | null;
   const pbtn = target.closest('button.pbtn') as HTMLButtonElement | null;
   const qnav = target.closest<HTMLButtonElement>('button[data-qnav]');
-  const permRow = target.closest('tr.permrow') as HTMLElement | null;
+  // An Inbox question row's inline reply (#207) is the same stepper, so it takes the same path.
+  const permRow = target.closest('tr.permrow, .irow-reply') as HTMLElement | null;
   const subrow = target.closest('tr.subrow') as HTMLElement | null;
   const pr = target.closest('.pr') as HTMLElement | null;
   const row = target.closest('tr.row') as HTMLElement | null;
@@ -2521,6 +2602,13 @@ setInterval(() => {
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-eta]'))) {
     const [startedAtMs, blockedMs, p50Ms, p90Ms] = el.dataset.eta!.split(',').map(Number);
     el.textContent = etaText(workingElapsedMs({ startedAtMs, blockedMs, toolCalls: 0 }, now), p50Ms, p90Ms);
+  }
+  // The Inbox's running rows (#207): the bar moves with the ETA it sits beside.
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-eta-bar]'))) {
+    const [startedAtMs, blockedMs, p50Ms, p90Ms] = el.dataset.etaBar!.split(',').map(Number);
+    const elapsed = workingElapsedMs({ startedAtMs, blockedMs, toolCalls: 0 }, now);
+    el.style.width = `${etaPct(elapsed, p50Ms, p90Ms)}%`;
+    el.parentElement?.classList.toggle('late', elapsed >= p90Ms);
   }
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-resets-at]'))) {
     const resetsAtMs = Number(el.dataset.resetsAt);

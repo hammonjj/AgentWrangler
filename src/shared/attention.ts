@@ -53,19 +53,24 @@ export type PromptWhere = 'aw' | 'outside';
 export type PresenceState = 'active' | 'idle' | 'asleep' | 'away';
 /** The Inbox's project filter (#205): everything, or one project. Never which project. */
 export type InboxFilterKind = 'all' | 'project';
+/** What the person did to an Inbox item (§8.2 `inbox.action`). Never the reply text or the command. */
+export type InboxActionKind = 'allow' | 'deny' | 'always' | 'reply' | 'review' | 'snooze' | 'close' | 'park';
+/** Where they did it: the row (#207), the handoff card, the row menu, a swipe, a key, a notice. */
+export type InboxActionWhere = 'row' | 'handoff' | 'menu' | 'swipe' | 'key' | 'notification';
+/** How a row was peeked at without opening it (#207, `rowPeekOf` in `inboxRow.ts`). */
+export type RowPeekHow = 'hover' | 'tooltip' | 'expand';
 
 export const PANE_VIAS: readonly PaneVia[] = ['row', 'notification', 'keyboard', 'deeplink', 'auto-ask', 'new-tab', 'back', 'other'];
 export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation', 'inbox'];
 const TAB_STATES: readonly TabState[] = ['visible', 'hidden', 'focus', 'blur'];
 export const INBOX_FILTER_KINDS: readonly InboxFilterKind[] = ['all', 'project'];
-/** What the person did from the Inbox or the handoff card (§8.2 `inbox.action`). */
-export type InboxActionKind = 'allow' | 'deny' | 'always' | 'reply' | 'review' | 'snooze' | 'close' | 'park';
-/** Where they did it. */
-export type InboxActionWhere = 'row' | 'handoff' | 'menu' | 'swipe' | 'key' | 'notification';
-/** What a handoff card could show as evidence (#208): tests that ran, files changed, or neither. */
-export type HandoffEvidence = 'tests' | 'files' | 'none';
 export const INBOX_ACTION_KINDS: readonly InboxActionKind[] = ['allow', 'deny', 'always', 'reply', 'review', 'snooze', 'close', 'park'];
 export const INBOX_ACTION_WHERES: readonly InboxActionWhere[] = ['row', 'handoff', 'menu', 'swipe', 'key', 'notification'];
+export const ROW_PEEK_HOWS: readonly RowPeekHow[] = ['hover', 'tooltip', 'expand'];
+/** The longest `row.peek.ms` accepted off the wire (a minute, `PEEK_MAX_MS`). */
+const MAX_PEEK_MS = 60_000;
+/** What a handoff card could show as evidence (#208): tests that ran, files changed, or neither. */
+export type HandoffEvidence = 'tests' | 'files' | 'none';
 export const HANDOFF_EVIDENCE: readonly HandoffEvidence[] = ['tests', 'files', 'none'];
 const READ_VALUES: readonly ReadState[] = ['unread', 'reviewed', 'snoozed'];
 
@@ -122,8 +127,10 @@ export type AttentionRecord = Base &
     | { kind: 'feature.used'; feature: string; via: FeatureVia }
     /** The Inbox's project filter was changed (#205, §8.2). No project name. */
     | { kind: 'inbox.filter'; filter: InboxFilterKind }
-    /** An action taken from the Inbox or the handoff card (§8.2): what, and where. Ids and enums only. */
+    /** An Inbox action (#207, §8.2): what and where. The answer itself is `ask.answered`. */
     | { kind: 'inbox.action'; action: InboxActionKind; where: InboxActionWhere }
+    /** A row looked at without opening it (#207): hovered at least 600 ms. `ms` capped at a minute. */
+    | { kind: 'row.peek'; how: RowPeekHow; ms: number }
     /** A handoff card was shown for a finished turn (#208): once per turn per tab. `evidence`: flags, `['none']` for neither. */
     | { kind: 'handoff.shown'; read: ReadState; evidence: HandoffEvidence[] }
   );
@@ -142,8 +149,10 @@ export type AttentionReport = { id: string; session?: string } & (
   | { kind: 'feature.used'; route: TabRoute }
   /** The Inbox's project filter changed (#205). */
   | { kind: 'inbox.filter'; filter: InboxFilterKind }
-  /** An Inbox or handoff action (#208; rows: S4). */
+  /** An Inbox action (#207; the handoff card's, #208). */
   | { kind: 'inbox.action'; action: InboxActionKind; where: InboxActionWhere }
+  /** A row peek (#207). */
+  | { kind: 'row.peek'; how: RowPeekHow; ms: number }
   /** A handoff card was shown for a finished turn (#208). */
   | { kind: 'handoff.shown'; read: ReadState; evidence: HandoffEvidence[] }
 );
@@ -206,6 +215,12 @@ export function parseAttentionReport(body: unknown): AttentionReport | undefined
     case 'inbox.action':
       if (!base.session || !INBOX_ACTION_KINDS.includes(m.action as InboxActionKind) || !INBOX_ACTION_WHERES.includes(m.where as InboxActionWhere)) return undefined;
       return { ...base, kind: 'inbox.action', action: m.action as InboxActionKind, where: m.where as InboxActionWhere };
+    case 'row.peek': {
+      const ms = m.ms;
+      if (!base.session || !ROW_PEEK_HOWS.includes(m.how as RowPeekHow)) return undefined;
+      if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0 || ms > MAX_PEEK_MS) return undefined;
+      return { ...base, kind: 'row.peek', how: m.how as RowPeekHow, ms: Math.round(ms) };
+    }
     case 'handoff.shown': {
       if (!base.session || !READ_VALUES.includes(m.read as ReadState) || !Array.isArray(m.evidence)) return undefined;
       const flags = m.evidence as unknown[];

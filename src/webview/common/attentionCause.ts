@@ -11,11 +11,13 @@ import {
   INBOX_FILTER_KINDS,
   isSessionKey,
   PANE_VIAS,
+  ROW_PEEK_HOWS,
   type HandoffEvidence,
   type InboxActionKind,
   type InboxActionWhere,
   type InboxFilterKind,
   type PaneVia,
+  type RowPeekHow,
 } from '../../shared/attention';
 import type { ReadState } from '../../shared/readState';
 
@@ -39,32 +41,51 @@ export function onInboxFilter(listener: (filter: InboxFilterKind) => void): void
   });
 }
 
-export function onOpenCause(listener: (via: PaneVia) => void): void {
-  window.addEventListener(OPEN_CAUSE_EVENT, (e) => {
-    const via = (e as CustomEvent<unknown>).detail;
-    if (PANE_VIAS.includes(via as PaneVia)) listener(via as PaneVia);
-  });
-}
-
 export const INBOX_ACTION_EVENT = 'aw:inbox-action';
+export const ROW_PEEK_EVENT = 'aw:row-peek';
 
-/** An action from the Inbox or the handoff card (#208, §8.2 `inbox.action`): which, where, and on which session. */
-export interface InboxActionNote {
+interface InboxActionDetail {
   session: string;
   action: InboxActionKind;
   where: InboxActionWhere;
 }
-
-export function noteInboxAction(note: InboxActionNote): void {
-  window.dispatchEvent(new CustomEvent(INBOX_ACTION_EVENT, { detail: note }));
+interface RowPeekDetail {
+  session: string;
+  how: RowPeekHow;
+  ms: number;
 }
 
-export function onInboxAction(listener: (note: InboxActionNote) => void): void {
+/** An Inbox action (#207), told to the shim for its `inbox.action` record. */
+export function noteInboxAction(session: string, action: InboxActionKind, where: InboxActionWhere): void {
+  window.dispatchEvent(new CustomEvent<InboxActionDetail>(INBOX_ACTION_EVENT, { detail: { session, action, where } }));
+}
+
+export function onInboxAction(listener: (d: InboxActionDetail) => void): void {
   window.addEventListener(INBOX_ACTION_EVENT, (e) => {
-    const n = (e as CustomEvent<Partial<InboxActionNote> | null>).detail;
-    if (!n || !isSessionKey(n.session)) return;
-    if (!INBOX_ACTION_KINDS.includes(n.action as InboxActionKind) || !INBOX_ACTION_WHERES.includes(n.where as InboxActionWhere)) return;
-    listener({ session: n.session, action: n.action as InboxActionKind, where: n.where as InboxActionWhere });
+    const d = (e as CustomEvent<Partial<InboxActionDetail> | undefined>).detail;
+    if (!d || typeof d.session !== 'string') return;
+    if (!INBOX_ACTION_KINDS.includes(d.action as InboxActionKind) || !INBOX_ACTION_WHERES.includes(d.where as InboxActionWhere)) return;
+    listener(d as InboxActionDetail);
+  });
+}
+
+/** A row peek (#207), told to the shim for its `row.peek` record. */
+export function noteRowPeek(session: string, how: RowPeekHow, ms: number): void {
+  window.dispatchEvent(new CustomEvent<RowPeekDetail>(ROW_PEEK_EVENT, { detail: { session, how, ms } }));
+}
+
+export function onRowPeek(listener: (d: RowPeekDetail) => void): void {
+  window.addEventListener(ROW_PEEK_EVENT, (e) => {
+    const d = (e as CustomEvent<Partial<RowPeekDetail> | undefined>).detail;
+    if (!d || typeof d.session !== 'string' || typeof d.ms !== 'number' || !ROW_PEEK_HOWS.includes(d.how as RowPeekHow)) return;
+    listener(d as RowPeekDetail);
+  });
+}
+
+export function onOpenCause(listener: (via: PaneVia) => void): void {
+  window.addEventListener(OPEN_CAUSE_EVENT, (e) => {
+    const via = (e as CustomEvent<unknown>).detail;
+    if (PANE_VIAS.includes(via as PaneVia)) listener(via as PaneVia);
   });
 }
 

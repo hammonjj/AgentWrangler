@@ -19,6 +19,7 @@ import {
   type InboxActionWhere,
   type InboxFilterKind,
   type PaneVia,
+  type RowPeekHow,
   type TabRoute,
   type TabState,
 } from '../../shared/attention';
@@ -176,9 +177,14 @@ export class AttentionTrace {
     this.send({ kind: 'inbox.filter', filter });
   }
 
-  /** An action from the Inbox or the handoff card (#208): what and where, never any text. */
+  /** An Inbox or handoff action (#207, #208): what and where, on which session. Never the reply or the command. */
   inboxAction(session: string, action: InboxActionKind, where: InboxActionWhere): void {
     this.send({ kind: 'inbox.action', session, action, where });
+  }
+
+  /** A row looked at without being opened (#207); `rowPeekOf` has already decided it counts. */
+  rowPeek(session: string, how: RowPeekHow, ms: number): void {
+    this.send({ kind: 'row.peek', session, how, ms });
   }
 
   /** A handoff card was shown for a finished turn (#208). The pane sends it once per turn. */
