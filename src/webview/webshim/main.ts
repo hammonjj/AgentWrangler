@@ -50,7 +50,7 @@ import {
 } from '../../shared/webCapabilities';
 import { formatRoute, parseRoute, tableShownForClasses } from '../../shared/appRoutes';
 import type { AttentionReport } from '../../shared/attention';
-import { noticeParamOf, onNoticeTap } from '../common/noticeTap';
+import { holdStartupTap, noteNoticeTap, noticeParamOf, onNoticeTap } from '../common/noticeTap';
 import { MAX_1009_CLOSES, MAX_ASSEMBLED_CHARS, envelopeLabel, mb, oversizedResends, splitLine } from '../../shared/wireParts';
 import { REAUTH_STORAGE_KEY, REAUTH_TOKEN_PATH } from '../../shared/webReauth';
 import { ClickTrace } from '../common/clickTrace';
@@ -379,7 +379,10 @@ onNoticeTap((tap) => attentionTrace.notificationClicked(tap.tag, tap.key));
   if (param) {
     history.replaceState(history.state, '', `${location.pathname}${param.rest}${location.hash}`);
     const route = parseRoute(location.hash);
-    attentionTrace.notificationClicked(param.tag, route.kind === 'conversation' ? route.key : undefined);
+    const key = route.kind === 'conversation' ? route.key : undefined;
+    attentionTrace.notificationClicked(param.tag, key);
+    // For the app shell, which starts after this: it lands on the Inbox at the row (#212).
+    holdStartupTap({ tag: param.tag, ...(key ? { key } : {}) });
   }
 }
 document.addEventListener('visibilitychange', () => attentionTrace.visibility(document.hidden ? 'hidden' : 'visible'));
@@ -473,6 +476,12 @@ function showNotice(raw: HostToShell): void {
     n.onclick = () => {
       window.focus();
       n.close();
+      // With the app shell running, the tap is told on the page like a Web Push tap is: this
+      // shim's own listener logs it, and the shell lands on the Inbox at its row (#212).
+      if (document.body.classList.contains('aw-app')) {
+        noteNoticeTap({ tag: notice.tag, ...(notice.sessionKey ? { key: notice.sessionKey } : {}) });
+        return;
+      }
       attentionTrace.notificationClicked(notice.tag, notice.sessionKey);
       // The same flow as a click in the table: the host points this tab's conversation at it.
       if (notice.sessionKey) sendShell({ type: 'show', key: notice.sessionKey });

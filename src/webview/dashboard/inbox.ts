@@ -33,6 +33,7 @@ import {
   type InboxView,
 } from '../../shared/inbox';
 import { sweepable } from '../../shared/parking';
+import { swipeActionsOf } from '../../shared/inboxSwipe';
 import { caughtUpText } from '../../shared/inboxNext';
 import {
   etaProgressPct,
@@ -61,6 +62,9 @@ export interface InboxUiState {
   footMenuOpen?: boolean;
   /** The conversation the pane is showing: its row is marked as the open one. */
   selectedKey?: string;
+  /** A row a tapped notice landed on (#212): marked until `revealUntil`. */
+  revealKey?: string;
+  revealUntil?: number;
 }
 
 export function newInboxUiState(): InboxUiState {
@@ -91,6 +95,8 @@ export interface InboxRenderContext {
   extra?: InboxRowExtra;
   /** Rows whose answer is on its way: their ask buttons are disabled until the next snapshot. */
   answering?: ReadonlySet<string>;
+  /** Say under *Your turn* that rows swipe (#212): shown on touch only, until the first swipe. */
+  swipeHint?: boolean;
 }
 
 /** The project chip: one of six hues by a stable hash of the name. */
@@ -175,6 +181,8 @@ function askActionsHtml(s: SessionDTO, busy: boolean): string {
 export function inboxRowHtml(s: SessionDTO, group: InboxGroup, ctx: InboxRenderContext): string {
   const unread = group === 'turn' && isUnread(s, ctx.now);
   const selected = ctx.ui.selectedKey === s.key;
+  const revealed = ctx.ui.revealKey === s.key && (ctx.ui.revealUntil ?? 0) > ctx.now;
+  const swipe = swipeActionsOf(s, group, ctx.now);
   const classes = [
     'irow',
     `g-${group}`,
@@ -183,6 +191,10 @@ export function inboxRowHtml(s: SessionDTO, group: InboxGroup, ctx: InboxRenderC
     INBOX_FOLD_GROUPS.includes(group as (typeof INBOX_FOLD_GROUPS)[number]) ? 'folded' : '',
     unread ? 'unread' : '',
     selected ? 'selected' : '',
+    revealed ? 'revealed' : '',
+    // Touch-only in effect (dashboard.css): sideways movement on these rows is a swipe (#212).
+    swipe.right ? 'swipe-r' : '',
+    swipe.left ? 'swipe-l' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -209,8 +221,10 @@ function groupHtml(view: InboxView<SessionDTO>, group: InboxGroup, ctx: InboxRen
   const tone = group === 'decision' ? 'ask' : group === 'turn' ? 'turn' : 'running';
   const id = `inboxGroup-${group}`;
   const count = group === 'running' || INBOX_FOLD_GROUPS.includes(group as (typeof INBOX_FOLD_GROUPS)[number]) ? ` (${rows.length})` : '';
+  // Touch only (dashboard.css hides it elsewhere), and only until this browser has swiped once (#212).
+  const hint = group === 'turn' && ctx.swipeHint ? '<p class="irow-swipe-hint">Swipe right: reviewed · left: snooze. Or hold a row for its menu.</p>' : '';
   return `<section class="inbox-group g-${group}" aria-labelledby="${id}">
-<h3 class="inbox-group-head ${tone}" id="${id}">${esc(INBOX_GROUP_LABEL[group])}${count}</h3>
+<h3 class="inbox-group-head ${tone}" id="${id}">${esc(INBOX_GROUP_LABEL[group])}${count}</h3>${hint}
 <ul class="inbox-list">${rows.map((s) => inboxRowHtml(s, group, ctx)).join('')}</ul>
 </section>`;
 }

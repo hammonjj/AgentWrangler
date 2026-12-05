@@ -51,6 +51,18 @@ import {
   type PageKind,
 } from '../common/shellBus';
 import { rememberHome, rememberedHome } from '../common/homeRoute';
+import { onNoticeTap, takeStartupTap } from '../common/noticeTap';
+import { requestInboxReveal } from '../common/shellBus';
+import {
+  PHONE_TABS,
+  currentPhoneTab,
+  escGoesBack,
+  inboxTabLabel,
+  isNoticeEcho,
+  noticeLanding,
+  phoneTabsShown,
+  type PhoneTab,
+} from '../../shared/phoneShell';
 import { trackViewport } from '../common/phone';
 import { mountConnectPage } from './connectPage';
 import { createModalHost } from './modalHost';
@@ -224,7 +236,23 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   inboxBadge.className = 'aw-nav-badge';
   inboxBadge.hidden = true;
   links.inbox.appendChild(inboxBadge);
-  bar.append(back, heading, nav, actionsMenu(dashboard));
+  // On a phone the launcher is folded away behind this (#212), so the Inbox is the first thing
+  // on screen; the stylesheet shows the button only there (`@media` in workbench.css).
+  const newToggle = document.createElement('button');
+  newToggle.type = 'button';
+  newToggle.id = 'awNewToggle';
+  newToggle.className = 'aw-bar-new';
+  newToggle.textContent = '+';
+  newToggle.title = 'Start a conversation';
+  newToggle.setAttribute('aria-label', 'Start a conversation: show the launcher');
+  newToggle.setAttribute('aria-controls', 'bar');
+  newToggle.setAttribute('aria-expanded', 'false');
+  newToggle.addEventListener('click', () => {
+    const open = document.body.classList.toggle('aw-launcher-open');
+    newToggle.setAttribute('aria-expanded', String(open));
+    if (open) document.querySelector<HTMLElement>('#bar #proj')?.focus();
+  });
+  bar.append(back, heading, nav, newToggle, actionsMenu(dashboard));
   // First in the document, above the table's launcher: the first tab stop and
   // the first thing a screen reader meets.
   document.body.prepend(bar);
@@ -243,6 +271,70 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   pageBody.id = 'awPageBody';
   page.append(pageTitle, pageBody);
   wb.after(page);
+
+  // ---- the phone's bottom bar (#212, §6.1): Inbox · N, All, Agents, More ----
+  // Built always; the stylesheet shows it only one pane at a time under a finger, where it
+  // takes the place of the route links in the top bar.
+  const tabs = document.createElement('nav');
+  tabs.id = 'awTabs';
+  tabs.className = 'aw-tabs';
+  tabs.setAttribute('aria-label', 'Sections');
+  const tabLinks = {} as Record<Exclude<PhoneTab, 'more'>, HTMLAnchorElement>;
+  const moreBtn = document.createElement('button');
+  const morePanel = document.createElement('div');
+  for (const tab of PHONE_TABS) {
+    if (tab === 'more') {
+      moreBtn.type = 'button';
+      moreBtn.className = 'aw-tab';
+      moreBtn.dataset.tab = 'more';
+      moreBtn.textContent = 'More';
+      moreBtn.setAttribute('aria-haspopup', 'menu');
+      moreBtn.setAttribute('aria-expanded', 'false');
+      moreBtn.setAttribute('aria-controls', 'awMore');
+      tabs.appendChild(moreBtn);
+      continue;
+    }
+    const a = document.createElement('a');
+    a.className = 'aw-tab';
+    a.dataset.tab = tab;
+    a.href = formatRoute({ kind: tab });
+    a.textContent = tab === 'inbox' ? inboxTabLabel(0) : tab === 'sessions' ? 'All' : 'Agents';
+    if (tab === 'sessions') a.setAttribute('aria-label', 'All sessions');
+    tabLinks[tab] = a;
+    tabs.appendChild(a);
+  }
+  // *More*: the routes the bar has no tab for, in a menu above it.
+  morePanel.id = 'awMore';
+  morePanel.className = 'aw-more';
+  morePanel.setAttribute('role', 'menu');
+  morePanel.hidden = true;
+  const moreLinks: Partial<Record<'jobs' | 'analytics' | 'preferences', HTMLAnchorElement>> = {};
+  for (const kind of ['jobs', 'analytics', 'preferences'] as const) {
+    const a = document.createElement('a');
+    a.className = 'aw-more-item';
+    a.setAttribute('role', 'menuitem');
+    a.href = formatRoute({ kind });
+    a.textContent = routeTitle({ kind });
+    a.addEventListener('click', () => setMore(false));
+    moreLinks[kind] = a;
+    morePanel.appendChild(a);
+  }
+  tabs.appendChild(morePanel);
+  const setMore = (open: boolean) => {
+    morePanel.hidden = !open;
+    moreBtn.setAttribute('aria-expanded', String(open));
+  };
+  moreBtn.addEventListener('click', () => setMore(morePanel.hidden));
+  document.addEventListener('click', (e) => {
+    if (!morePanel.hidden && !tabs.contains(e.target as Node)) setMore(false);
+  });
+  tabs.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || morePanel.hidden) return;
+    e.preventDefault();
+    setMore(false);
+    moreBtn.focus();
+  });
+  page.after(tabs);
 
   // The conversation's title is its heading: what focus lands on when a
   // conversation is opened. The pane fills in its text; the shell gives it the role.
@@ -328,6 +420,21 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       else a.removeAttribute('aria-current');
     }
 
+    // The phone's bottom bar (#212): on the table screens, not under a conversation's composer.
+    tabs.hidden = !phoneTabsShown(surface);
+    if (tabs.hidden) setMore(false);
+    const tab = currentPhoneTab(route, state.tableView);
+    for (const [kind, a] of Object.entries(tabLinks)) {
+      if (kind === tab) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
+    moreBtn.classList.toggle('current', tab === 'more');
+    if (moreLinks.analytics) moreLinks.analytics.hidden = settled && !hasMissions;
+    for (const [kind, a] of Object.entries(moreLinks)) {
+      if (kind === current) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
+
     if (route.kind === 'preferences' || route.kind === 'connect' || route.kind === 'pair') showPage(route.kind);
     else pageShown = undefined; // drawn afresh next time it is opened
   }
@@ -383,6 +490,25 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     else feed({ type: 'go', route: target, replace: true });
   });
 
+  // ---- a tapped notification (#212, W4) ----
+  /** The last tap landed on, so the relay loader's own `#/c/<key>` after it is not followed too. */
+  let pendingNotice: { key?: string; at: number } | undefined;
+  const currentLayout = (): 'split' | 'single' => (wide.matches ? 'split' : 'single');
+
+  /** Land a tap: the Inbox at its row (one pane at a time), or its conversation beside the Inbox. */
+  function landNotice(key: string | undefined): void {
+    pendingNotice = { ...(key ? { key } : {}), at: Date.now() };
+    const layout = currentLayout();
+    const landing = noticeLanding(key, layout, home);
+    if (landing.inbox) requestTableView('inbox');
+    openVia = 'notification';
+    feed({ type: 'go', route: landing.route });
+    openVia = 'other';
+    if (landing.reveal) requestInboxReveal({ key: landing.reveal, layout });
+  }
+  // The relay loader's Web Push tap on an open page, and the tab's own notice (the web shim).
+  onNoticeTap((tap) => landNotice(tap.key));
+
   // ---- what moves the route ----
   window.addEventListener('hashchange', () => {
     // A link or a typed hash makes an entry with no mark: it is one deeper.
@@ -395,16 +521,45 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     } else {
       depth = marked;
     }
-    feed({ type: 'hash', route: parseRoute(location.hash, home) });
+    const route = parseRoute(location.hash, home);
+    if (marked === undefined && isNoticeEcho(route, pendingNotice, Date.now())) {
+      // The tap already landed (#212): the address says where, not the notice's own link.
+      pendingNotice = undefined;
+      history.replaceState({ awDepth: depth } satisfies HistoryMark, '', formatRoute(state.route));
+      openVia = 'other';
+      return;
+    }
+    feed({ type: 'hash', route });
     openVia = 'other';
   });
   wide.addEventListener('change', () => paint());
 
   if (depthOf(history.state) === undefined) history.replaceState({ awDepth: depth } satisfies HistoryMark, '');
-  const startRoute = parseRoute(location.hash, home);
-  openVia = startRoute.kind === 'conversation' ? 'deeplink' : 'other';
+  let startRoute = parseRoute(location.hash, home);
+  // A window a tapped push opened (`?awNotice=`, read by the shim): start where the tap lands.
+  const startTap = takeStartupTap();
+  const startLanding = startTap ? noticeLanding(startTap.key, currentLayout(), home) : undefined;
+  if (startLanding) {
+    startRoute = startLanding.route;
+    history.replaceState({ awDepth: depth } satisfies HistoryMark, '', formatRoute(startRoute));
+    if (startLanding.inbox) requestTableView('inbox');
+  }
+  openVia = startTap ? 'notification' : startRoute.kind === 'conversation' ? 'deeplink' : 'other';
   feed({ type: 'start', route: startRoute, savedKey: conversationState.getState()?.key });
   openVia = 'other';
+  if (startLanding?.reveal) requestInboxReveal({ key: startLanding.reveal, layout: currentLayout() });
+
+  // Esc on a phone with a keyboard: *Back to the list* (§6.2, #212).
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const surface = surfaceFor(state.route, layout(), state.tableView);
+    const active = document.activeElement;
+    const typing = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement || (active instanceof HTMLElement && active.isContentEditable);
+    const dialog = document.querySelector('dialog[open], .aw-modal-layer:not([hidden]), [role="dialog"], #findbar.open, [aria-haspopup][aria-expanded="true"], details[open]') !== null;
+    if (!escGoesBack(surface, typing, dialog) || back.hidden) return;
+    e.preventDefault();
+    back.click();
+  });
 
   // After the start, so what the panes already announced (replayed on
   // subscribing) is read against the URL's route, not the default one.
@@ -421,6 +576,9 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     inboxBadge.textContent = text;
     inboxBadge.hidden = text === '';
     links.inbox.setAttribute('aria-label', text ? `Inbox, ${count} need${count === 1 ? 's' : ''} you` : 'Inbox');
+    // The phone's bottom bar says the same number (D1, #212).
+    tabLinks.inbox.textContent = inboxTabLabel(count);
+    tabLinks.inbox.setAttribute('aria-label', links.inbox.getAttribute('aria-label') ?? 'Inbox');
     paint();
   });
   onInbox((a) => {

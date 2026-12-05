@@ -192,6 +192,32 @@ export function requestInboxShortcut(id: InboxShortcutRequest): boolean {
   return true;
 }
 
+// ---- a tapped notification's row (#212) ----
+
+/**
+ * Bring an Inbox row into view and mark it: a tapped notice landed on it. `layout` says what
+ * the table does next (`shared/phoneShell.ts` `revealPlan`): side by side only show it; one
+ * pane at a time, a decision stays on the list and anything else opens.
+ */
+export interface InboxRevealRequest {
+  key: string;
+  layout: 'split' | 'single';
+}
+
+let inboxRevealHandler: ((r: InboxRevealRequest) => void) | undefined;
+
+/** The table: reveal rows when asked. One handler. */
+export function handleInboxReveal(handler: (r: InboxRevealRequest) => void): void {
+  inboxRevealHandler = handler;
+}
+
+/** The shell: reveal this row. False when no table is there to do it. */
+export function requestInboxReveal(r: InboxRevealRequest): boolean {
+  if (!inboxRevealHandler) return false;
+  inboxRevealHandler(r);
+  return true;
+}
+
 // ---- routes, for code outside the shell ----
 
 const routeWanted = topic<AppRoute>();

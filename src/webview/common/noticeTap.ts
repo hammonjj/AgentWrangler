@@ -20,6 +20,24 @@ export function noteNoticeTap(tap: NoticeTap): void {
   window.dispatchEvent(new CustomEvent(NOTICE_TAP_EVENT, { detail: tap }));
 }
 
+/**
+ * A tap that opened this window (`?awNotice=`), read by the shim before the shell has started:
+ * kept on the window for the shell to land on (#212). Both bundles share the window, not modules.
+ */
+const STARTUP_TAP = '__awStartupNoticeTap';
+
+export function holdStartupTap(tap: NoticeTap): void {
+  (window as unknown as Record<string, unknown>)[STARTUP_TAP] = { ...tap };
+}
+
+/** The tap that opened this window, once; undefined after the first call or when there was none. */
+export function takeStartupTap(): NoticeTap | undefined {
+  const w = window as unknown as Record<string, unknown>;
+  const tap = w[STARTUP_TAP] as NoticeTap | undefined;
+  delete w[STARTUP_TAP];
+  return tap && typeof tap === 'object' ? tap : undefined;
+}
+
 export function onNoticeTap(listener: (tap: NoticeTap) => void): void {
   window.addEventListener(NOTICE_TAP_EVENT, (e) => {
     const d = (e as CustomEvent<unknown>).detail as Record<string, unknown> | null;

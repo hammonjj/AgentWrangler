@@ -34,9 +34,13 @@ import { analyticsClickRef, analyticsDecision, analyticsFilterChange, analyticsH
 import { agentsHtml, blankForm, formFor, formInput, newAgentsUiState, readForm, readMemoryForm } from './agents';
 import { createJobsController } from './jobs';
 import { inboxClick, inboxHtml, inboxSignature, newInboxUiState, saveInboxFilter } from './inbox';
-import { DEFAULT_INBOX_SETTINGS, buildInbox, type InboxGroup, type InboxSettings } from '../../shared/inbox';
+import { DEFAULT_INBOX_SETTINGS, buildInbox, inboxGroupOfSession, type InboxGroup, type InboxSettings } from '../../shared/inbox';
 import { ThrottledAnnouncer } from '../../shared/inboxNext';
 import { createInboxKeys } from './inboxKeys';
+import { createInboxSwipe } from './inboxSwipe';
+import { swipeActionsOf, swipeMessage, swipeToastText, undoMessage, UNDO_TOAST_MS } from '../../shared/inboxSwipe';
+import { REVEAL_MS, REVEAL_WAIT_MS, revealPlan } from '../../shared/phoneShell';
+import { showUndoToast } from '../common/undoToast';
 import { RowPeekTracker, etaPct, type InboxAskButton } from '../../shared/inboxRow';
 import { modelOptionsHtml } from './modelSelect';
 import type { JobView } from '../../shared/scheduledJobs';
@@ -48,9 +52,18 @@ import { orderProjects } from '../../shared/projectOrder';
 import { paneApi } from '../common/paneApi';
 import { requestComposerFocus } from '../common/composerFocus';
 import { announceSwitch } from '../common/conversationSwitch';
-import { announceAttention, announceInbox, announceTableView, handleSessionActions, onConversationShown, onTableViewRequest } from '../common/shellBus';
+import {
+  announceAttention,
+  announceInbox,
+  announceTableView,
+  handleInboxReveal,
+  handleSessionActions,
+  onConversationShown,
+  onTableViewRequest,
+  type InboxRevealRequest,
+} from '../common/shellBus';
 import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
-import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
+import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, ROW_MENU_WIDTH_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
 import { onLongPress, trackTouch } from '../common/phone';
 import { noteInboxAction, noteInboxFilter, noteOpenCause, noteRowPeek } from '../common/attentionCause';
@@ -343,6 +356,107 @@ function announceInboxState(): void {
   announceInbox({ enabled: inboxSettings.enabled });
 }
 
+/** Whether this browser has swiped a row yet: until it has, *Your turn* says it can (#212). */
+const SWIPED_KEY = 'aw.inbox.swiped';
+let swipedBefore = (() => {
+  try {
+    return localStorage.getItem(SWIPED_KEY) === '1';
+  } catch {
+    return false;
+  }
+})();
+
+/**
+ * Swiping Inbox rows on a phone (#212): right marks reviewed, left snoozes for an hour, each
+ * through the row menu's own `action` message (`by: swipe`), with an undo toast. Every swipe
+ * action is also in the long-press menu or on the row (`shared/inboxSwipe.ts`).
+ */
+const inboxSwipe = createInboxSwipe({
+  app,
+  actionsFor: (key) => {
+    if (tableView !== 'inbox') return undefined;
+    const s = sessions.find((x) => x.key === key);
+    if (!s) return undefined;
+    const now = Date.now();
+    const group = inboxGroupOfSession(s, now, inboxSettings);
+    return group ? swipeActionsOf(s, group, now) : undefined;
+  },
+  blocked: () => rowMenu !== undefined || menuPosition !== undefined || menuOpen,
+  commit: (key, action) => {
+    const s = sessions.find((x) => x.key === key);
+    if (!s) return;
+    const before = s.read;
+    rowPeeks.opened();
+    post(swipeMessage(key, action));
+    noteInboxAction(key, action, 'swipe');
+    if (!swipedBefore) {
+      swipedBefore = true;
+      try {
+        localStorage.setItem(SWIPED_KEY, '1');
+      } catch {
+        // Not remembered: the hint shows again next load.
+      }
+    }
+    showUndoToast(swipeToastText(action, displayTitle(s)), () => post(undoMessage(key, before)), UNDO_TOAST_MS);
+  },
+  onSettled: () => {
+    if (renderDeferred && !dragging) {
+      renderDeferred = false;
+      render();
+    }
+  },
+});
+
+/** A tapped notice's row (#212): shown and marked, or opened, once its session has arrived. */
+let pendingReveal: (InboxRevealRequest & { at: number }) | undefined;
+
+function tryReveal(): void {
+  const r = pendingReveal;
+  if (!r) return;
+  const now = Date.now();
+  if (now - r.at > REVEAL_WAIT_MS) {
+    pendingReveal = undefined;
+    return;
+  }
+  const s = sessions.find((x) => x.key === r.key);
+  if (!s) {
+    // The first snapshot has it if it exists; after that, it ended before the tap.
+    if (snapshotSeen) pendingReveal = undefined;
+    return;
+  }
+  pendingReveal = undefined;
+  const group = inboxGroupOfSession(s, now, inboxSettings);
+  if (revealPlan(group, r.layout) === 'open') {
+    rowPeeks.opened();
+    openRow(r.key);
+    return;
+  }
+  // A project filter that hides it gives way: the tap asked for this row.
+  if (inboxUi.filter.project !== undefined && inboxUi.filter.project !== projectGroupOf(s)) {
+    inboxUi.filter = {};
+    saveInboxFilter(inboxUi);
+  }
+  if (group && group !== 'decision' && group !== 'turn' && group !== 'running') inboxUi.foldOpen = true;
+  inboxUi.revealKey = r.key;
+  inboxUi.revealUntil = now + REVEAL_MS;
+  setTimeout(() => {
+    if (inboxUi.revealKey !== r.key) return;
+    inboxUi.revealKey = undefined;
+    if (tableView === 'inbox') render();
+  }, REVEAL_MS);
+  if (tableView !== 'inbox') {
+    tableView = 'inbox';
+    saveState();
+  }
+  render();
+  app.querySelector<HTMLElement>(`li.irow[data-key="${CSS.escape(r.key)}"]`)?.scrollIntoView({ block: 'center' });
+}
+
+handleInboxReveal((r) => {
+  pendingReveal = { ...r, at: Date.now() };
+  tryReveal();
+});
+
 // The open conversation's row is marked in the Inbox.
 onConversationShown((a) => {
   if (inboxUi.selectedKey === a.key) return;
@@ -515,13 +629,18 @@ function rowMenuHtml(): string {
       .slice(0, 5)
       .map((a) => `<button class="rmrow" role="menuitem" data-row-assign="${esc(a.id)}" title="${esc(`Make this ${a.name}'s current conversation. Its current one moves to its history.`)}">${esc(`Assign to ${a.name}`)}</button>`),
   ];
+  const touch = app.classList.contains('touch');
   const menuSize = rowMenuSize(
     [...items, ...agentRows.map((): RowMenuItem => ({ action: 'copyId', label: '' }))],
-    app.classList.contains('touch') ? ITEM_H_TOUCH : undefined,
+    touch ? ITEM_H_TOUCH : undefined,
+    touch ? ROW_MENU_WIDTH_TOUCH : undefined,
   );
+  // A phone's bottom bar (#212) covers the foot of the screen: the menu stays above it.
+  const tabsTop = document.getElementById('awTabs')?.getBoundingClientRect();
+  const viewH = document.documentElement.clientHeight;
   const { left, top } = clampMenuPosition(rowMenu, menuSize, {
     width: document.documentElement.clientWidth,
-    height: document.documentElement.clientHeight,
+    height: tabsTop && tabsTop.height > 0 ? Math.min(viewH, tabsTop.top) : viewH,
   });
   const row = (i: RowMenuItem) =>
     `<button class="rmrow${i.danger ? ' danger' : ''}" role="menuitem" data-row-action="${i.action}"${i.title ? ` title="${esc(i.title)}"` : ''}>${esc(i.label)}</button>`;
@@ -1851,8 +1970,8 @@ function showMission(missionId: string | undefined): void {
 
 function render(): void {
   // A drag owns the widths until the pointer is released; re-rendering under it
-  // would replace the <th> being dragged.
-  if (dragging) {
+  // would replace the <th> being dragged. A swipe on an Inbox row (#212) owns its row the same way.
+  if (dragging || inboxSwipe.active()) {
     renderDeferred = true;
     return;
   }
@@ -1873,7 +1992,9 @@ function render(): void {
     const now = Date.now();
     inboxDrawn = inboxSignature(sessions, inboxSettings, inboxUi, now);
     // Its own route (the shell's Inbox link), so no session tabs above it.
-    paint(`${bannerHtml()}${rowMenuHtml()}${inboxHtml(sessions, inboxSettings, { now, ui: inboxUi, extra: inboxRowExtra, answering: inboxAnswering })}`);
+    paint(
+      `${bannerHtml()}${rowMenuHtml()}${inboxHtml(sessions, inboxSettings, { now, ui: inboxUi, extra: inboxRowExtra, answering: inboxAnswering, swipeHint: !swipedBefore })}`,
+    );
     return;
   }
   if (tableView === 'agents') {
@@ -2107,6 +2228,7 @@ vscodeApi.onMessage((body) => {
     renderMute();
     render();
     refreshOpenSubagentRows();
+    tryReveal();
   }
 });
 
@@ -2339,6 +2461,9 @@ app.addEventListener('click', (e) => {
       post({ type: 'action', key, action: item.dataset.rowAction as DashboardAction });
       // Parking from the row menu is an Inbox action (#210, §8.2 `inbox.action`).
       if (item.dataset.rowAction === 'park') noteInboxAction(key, 'park', 'menu');
+      // So are review and snooze from an Inbox row's menu, the long-press twin of a swipe (#212).
+      else if (tableView === 'inbox' && item.dataset.rowAction === 'markReviewed') noteInboxAction(key, 'review', 'menu');
+      else if (tableView === 'inbox' && item.dataset.rowAction === 'snooze') noteInboxAction(key, 'snooze', 'menu');
     }
     else if (assign) post({ type: 'assignSession', key, ...(assign.dataset.rowAssign ? { agentId: assign.dataset.rowAssign } : {}), requestId: agentRequestId() });
     e.stopPropagation();
