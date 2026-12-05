@@ -44,7 +44,7 @@ import { paneApi } from '../common/paneApi';
 import { requestComposerFocus } from '../common/composerFocus';
 import { announceSwitch } from '../common/conversationSwitch';
 import { announceAttention, announceTableView, onTableViewRequest } from '../common/shellBus';
-import { attentionTotal } from '../../shared/tabAttention';
+import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
 import { onLongPress, trackTouch } from '../common/phone';
@@ -1647,8 +1647,9 @@ function tabsHtml(): string {
     `<button role="tab" aria-selected="${tableView === view}" data-table-view="${view}" data-fk="tab:${view}"${extra}>${label}</button>`;
   // The host's count (status contract A3: each ask once, open proposals
   // included); the mission phases are the fallback for an older host.
-  // Agents that need you: the rows the Waiting section holds.
-  const needYou = attentionTotal(sessions);
+  // The rows the Waiting section holds (the v1 count): this tab describes that section, while
+  // the title, favicon and `aw status` show D1's count (#204).
+  const needYou = attentionV1(sessions);
   const status = tab('status', `Status${needYou > 0 ? ` <span class="tabcount">${needYou}</span>` : ''}`, needYou > 0 ? ` title="${needYou} agent${needYou === 1 ? '' : 's'} waiting for you"` : '');
   return `<div class="tabletabs" role="tablist" aria-label="Table view">${status}${tab('project', 'Project')}</div>`;
 }

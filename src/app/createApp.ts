@@ -125,6 +125,7 @@ import { fetchUsage } from '../claude/usageFetch';
 import { ArchiveService } from '../core/archive';
 import { ReadStateService } from '../core/readStateService';
 import { clientReadBy, validSnoozeUntil } from '../shared/readState';
+import { attentionParts, type AttentionParts } from '../shared/tabAttention';
 import { attentionNotice } from '../core/menuBar';
 import { DecoratedSessions } from '../core/sessionView';
 import { ColumnPrefsService } from '../core/columnPrefs';
@@ -306,6 +307,11 @@ export interface AgentWranglerApp {
    * background server are in neither: they keep running on their own terms.
    */
   sessionCounts(): { hosted: number; local: number };
+  /**
+   * What needs you (#204, D1), as the browser tab counts it: over the decorated sessions (a
+   * hosted permission makes a row blocked) plus the missions' attention. For `aw status`.
+   */
+  attentionNow(): AttentionParts;
   /** Who runs this session: AW somewhere that survives a quit, AW in its own process (Codex `--stdio`), or not AW. */
   runBy(sessionId: string): RunBy;
   /**
@@ -3487,6 +3493,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
         : codexRunners.list().filter((h) => h.lifecycle !== 'ended' && h.lifecycle !== 'error').length;
       return { hosted: runners.liveCount(), local: codex };
     },
+    attentionNow: () => attentionParts(remoteSessions.sessions, missionSource?.snapshot().attention ?? 0),
     runBy: (sessionId) => {
       // Every Claude runner is in a session host (#122).
       if (runners.get(sessionId)) return 'hosted';

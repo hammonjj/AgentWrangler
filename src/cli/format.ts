@@ -24,6 +24,7 @@ import type {
   RunBy,
 } from '../core/control/protocol';
 import { STATUS_LABEL } from '../shared/model';
+import { attentionLine } from '../shared/tabAttention';
 import type { ControlStatus } from '../core/control/protocol';
 
 /** "just now", "5m ago", "3h ago", "2d ago". */
@@ -106,6 +107,8 @@ export function formatStatus(st: ControlStatusResult, now: number): string {
   return [
     `Agent Wrangler is running (pid ${st.appPid}, build ${st.build}, up ${ago(st.startedAt, now).replace(' ago', '')}).`,
     total === 0 ? 'No sessions in the table.' : `${total} session${total === 1 ? '' : 's'}: ${parts.join(', ')}.`,
+    // The browser tab's number (#204), when the daemon is new enough to say it.
+    ...(st.attention ? [attentionLine(st.attention)] : []),
     `Run by Agent Wrangler: ${st.running.hosted} that survive a quit, ${st.running.app} that end with it.`,
     ...(st.remote ? [`Remote control: ${st.remote.lines.map(safe).join(' ')}`] : []),
   ].join('\n');

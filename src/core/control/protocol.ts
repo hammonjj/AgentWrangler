@@ -127,6 +127,11 @@ export interface ControlStatusResult {
   startedAt: number;
   /** Sessions shown in the table (archived ones excluded), by status. */
   byStatus: Partial<Record<ControlStatus, number>>;
+  /**
+   * What needs you (#204, triage inbox D1): the number the browser tab's title and favicon show.
+   * Asks, unread finished turns and mission attention; `total` is their sum. Absent from an older daemon.
+   */
+  attention?: { total: number; asks: number; turns: number; missions: number };
   /** Sessions AW runs: in hosts (survive a quit; every Claude one) and as children of the app (do not; Codex `--stdio`). */
   running: { hosted: number; app: number };
   /** Remote control over the relay (#173), as Preferences says it. Absent: no web workbench here. */

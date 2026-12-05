@@ -104,6 +104,12 @@ export interface AttentionSummary {
   outsideWork: { prompts: Record<PromptWhere, number>; reviewsOutside: number };
   /** Each local hour of the day with any data: the backlog median and the first-look median of waits that began in it. */
   byHour: { hour: number; backlogMedian: number; minutesSampled: number; firstLooks: number; firstLookMedian?: number }[];
+  /**
+   * Attention (v2) backlog (#204, triage inbox §8.3): D1's count (asks + unread finished work)
+   * from `load.sample.attentionV2`, time-weighted. Samples written before S2 have no v2 figure
+   * and are left out, so `minutesSampled` says how much of the window it covers.
+   */
+  attentionV2: { peak: number; median: number; minutesAtLeast3: number; minutesSampled: number };
 }
 
 export interface SummarizeOptions {
@@ -457,6 +463,15 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     );
   const sampledMs = samples.reduce((t, s, i) => t + Math.max(0, Math.min(samples[i + 1]?.at ?? window.until, s.at + SAMPLE_SPAN_MS, window.until) - s.at), 0);
 
+  // Attention (v2): the same weighting, over the samples that carry a v2 figure.
+  const v2Points = samples.flatMap((s, i) =>
+    s.attentionV2 === undefined
+      ? []
+      : [{ value: s.attentionV2, weight: Math.max(0, Math.min(samples[i + 1]?.at ?? window.until, s.at + SAMPLE_SPAN_MS, window.until) - s.at) }],
+  );
+  const v2Dist = weightedDist(v2Points);
+  const v2Minutes = (pred: (v: number) => boolean) => Math.round(v2Points.filter((p) => pred(p.value)).reduce((t, p) => t + p.weight, 0) / MIN);
+
   // Notices: one per session per minute; did anyone look within 30 min?
   let notices = 0;
   let unlooked = 0;
@@ -575,6 +590,12 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     },
     outsideWork: { prompts, reviewsOutside },
     byHour,
+    attentionV2: {
+      peak: v2Points.length > 0 ? Math.max(...v2Points.map((p) => p.value)) : 0,
+      median: v2Dist.median ?? 0,
+      minutesAtLeast3: v2Minutes((v) => v >= 3),
+      minutesSampled: v2Minutes(() => true),
+    },
   };
 }
 
@@ -632,6 +653,15 @@ function formatAttentionV2(s: AttentionSummary): string[] {
     const look = h.firstLooks > 0 ? `first look median ${formatDuration(h.firstLookMedian)} (n=${h.firstLooks})` : 'no first looks';
     out.push(`  ${String(h.hour).padStart(2, '0')}:00  backlog median ${h.backlogMedian} (${h.minutesSampled} min)  ${look}`);
   }
+
+  // #204: D1's count over time, next to the v1 needs-you figure.
+  const a2 = s.attentionV2;
+  out.push('', 'Attention (v2) backlog (asks + unread finished work, the badge since #204)');
+  if (a2.minutesSampled === 0) out.push('  no samples with a v2 figure yet');
+  else
+    out.push(
+      `  peak ${a2.peak}, median ${a2.median}, ${a2.minutesAtLeast3} min at 3 or more (of ${a2.minutesSampled} min sampled); v1 needs you median ${s.load.needsYou.median ?? '–'}`,
+    );
   return out;
 }
 
