@@ -153,6 +153,26 @@ export interface AttentionSummary {
     byAction: Record<string, number>;
     asksAnswered: { total: number; inbox: number; outside: number; discordOrCli: number; conversation: number };
   };
+  // ---- Added by #213 (§8.3 "Time to review", "Parking" and "Glances"). ----
+  /**
+   * Time to review: a turn ending (`status.changed` to `waiting`/`done` from `busy`, `stuck` or
+   * `blocked`, the read-state rule) → the next `session.read: reviewed` for that session, overall
+   * and by the review's `by`. `unreviewed`: turns that ended with no review before the next turn
+   * ended or the window closed.
+   */
+  timeToReview: { overall: Dist; byBy: Record<string, Dist>; unreviewed: number };
+  /**
+   * Parking: `session.parked` / `session.unparked` by `by` (`woke` = a parked session that started
+   * work again by itself), and the parked count at each load sample, time-weighted like the load,
+   * next to what the Inbox shows (live − parked). Sessions parked before the window starts are not
+   * known, so the parked count can read low at its start.
+   */
+  parking: { parks: Record<string, number>; unparks: Record<string, number>; woke: number; parked: Dist; visible: Dist; minutesSampled: number };
+  /**
+   * Glances: opens under 10 s (the v1 quick looks, from `pane.left`) next to `row.peek`, a row
+   * looked at without opening it. Does the row summary replace opens?
+   */
+  glances: { opens: number; quickOpens: number; quickShare?: number; peeks: number; peeksByHow: Record<string, number>; peekMs: Dist };
 }
 
 export interface SummarizeOptions {
@@ -307,6 +327,16 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
   let asksAnswered = 0;
   let asksOutside = 0;
   let asksDiscordOrCli = 0;
+  // #213: time to review, parking, glances.
+  const turnEndedAt = new Map<string, number>();
+  const reviewMs: { ms: number; by: string }[] = [];
+  let unreviewed = 0;
+  const parkedNow = new Set<string>();
+  const parks: Record<string, number> = {};
+  const unparks: Record<string, number> = {};
+  const parkedAtSample: number[] = [];
+  const peekMs: number[] = [];
+  const peeksByHow: Record<string, number> = {};
   let seenLive = 0;
   let resolvedWithoutLook = 0;
   let closedWithoutLook = 0;
@@ -396,6 +426,20 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
       else if (r.kind === 'session.read' && r.read === 'reviewed') {
         if (r.by === 'outside') reviewsOutside++;
         if (r.by === 'button' || r.by === 'key' || r.by === 'swipe') explicitReviews++;
+        const ended = r.session !== undefined ? turnEndedAt.get(r.session) : undefined;
+        if (ended !== undefined) {
+          reviewMs.push({ ms: r.at - ended, by: r.by });
+          turnEndedAt.delete(r.session!);
+        }
+      } else if (r.kind === 'session.parked') {
+        parks[r.by] = (parks[r.by] ?? 0) + 1;
+        if (r.session) parkedNow.add(r.session);
+      } else if (r.kind === 'session.unparked') {
+        unparks[r.by] = (unparks[r.by] ?? 0) + 1;
+        if (r.session) parkedNow.delete(r.session);
+      } else if (r.kind === 'row.peek') {
+        peeksByHow[r.how] = (peeksByHow[r.how] ?? 0) + 1;
+        peekMs.push(r.ms);
       } else if (r.kind === 'inbox.next') {
         nexts++;
         nextByVia[r.via] = (nextByVia[r.via] ?? 0) + 1;
@@ -422,6 +466,12 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
         const prev = s.status;
         s.status = r.to;
         s.lastActivity = r.at;
+        // #213 only: a turn ended (the read-state rule), for Time to review.
+        if ((r.to === 'waiting' || r.to === 'done') && (r.from === 'busy' || r.from === 'stuck' || r.from === 'blocked') && r.session) {
+          if (turnEndedAt.has(r.session)) unreviewed++;
+          turnEndedAt.set(r.session, r.at);
+        }
+        if (r.to === 'ended' && r.session) parkedNow.delete(r.session);
         if (r.to === 'waiting' || r.to === 'done' || r.to === 'blocked') {
           const kind: NeedKind = r.to === 'blocked' ? 'asking' : r.to;
           if (r.to === 'done') {
@@ -466,6 +516,8 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
         if (!s) break;
         if (r.action === 'closed' || r.action === 'archived' || r.action === 'ended') {
           close(s, r.at);
+          // #213: no unpark record is written when a parked session ends or is put away.
+          if (r.session) parkedNow.delete(r.session);
           if (r.action !== 'ended' && s.closedAt === undefined) {
             s.closedAt = r.at;
             if (r.action === 'closed') closed++;
@@ -531,6 +583,7 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
         break;
       case 'load.sample':
         samples.push(r);
+        parkedAtSample.push(parkedNow.size);
         break;
       default:
         break;
@@ -574,6 +627,14 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
       : [{ value: s.attentionV2, weight: Math.max(0, Math.min(samples[i + 1]?.at ?? window.until, s.at + SAMPLE_SPAN_MS, window.until) - s.at) }],
   );
   const v2Dist = weightedDist(v2Points);
+
+  // Parking (#213): the parked count at each sample, and live − parked, weighted the same way.
+  const sampleWeight = (i: number) => Math.max(0, Math.min(samples[i + 1]?.at ?? window.until, samples[i]!.at + SAMPLE_SPAN_MS, window.until) - samples[i]!.at);
+  const parkedDist = weightedDist(samples.map((_, i) => ({ value: parkedAtSample[i]!, weight: sampleWeight(i) })));
+  const visibleDist = weightedDist(samples.map((s, i) => ({ value: Math.max(0, s.live - parkedAtSample[i]!), weight: sampleWeight(i) })));
+  unreviewed += turnEndedAt.size;
+  const reviewBy: Record<string, Dist> = {};
+  for (const by of [...new Set(reviewMs.map((x) => x.by))].sort()) reviewBy[by] = dist(reviewMs.filter((x) => x.by === by).map((x) => x.ms));
   const v2Minutes = (pred: (v: number) => boolean) => Math.round(v2Points.filter((p) => pred(p.value)).reduce((t, p) => t + p.weight, 0) / MIN);
 
   // Notices: one per session per minute; did anyone look within 30 min?
@@ -732,6 +793,23 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
         conversation: Math.max(0, asksAnswered - asksOutside - asksDiscordOrCli - inboxAnswers),
       },
     },
+    timeToReview: { overall: dist(reviewMs.map((x) => x.ms)), byBy: reviewBy, unreviewed },
+    parking: {
+      parks,
+      unparks,
+      woke: unparks.woke ?? 0,
+      parked: parkedDist,
+      visible: visibleDist,
+      minutesSampled: Math.round(sampledMs / MIN),
+    },
+    glances: {
+      opens: quickLooks + reads,
+      quickOpens: quickLooks,
+      ...(quickLooks + reads > 0 ? { quickShare: Math.round((quickLooks / (quickLooks + reads)) * 1000) / 1000 } : {}),
+      peeks: peekMs.length,
+      peeksByHow,
+      peekMs: dist(peekMs),
+    },
   };
 }
 
@@ -823,6 +901,27 @@ function formatAttentionV2(s: AttentionSummary): string[] {
   out.push(
     `  asks answered ${a3.total}: from an Inbox row or key ${a3.inbox}, in the conversation or table ${a3.conversation}, Discord or aw ${a3.discordOrCli}, outside Agent Wrangler ${a3.outside}`,
   );
+
+  // #213: the last three §8.3 sections.
+  const r = s.timeToReview;
+  out.push('', 'Time to review (turn ended → marked reviewed)');
+  if (r.overall.n === 0) out.push('  no reviews after a turn ended yet');
+  else {
+    out.push(`  all       ${timeDist(r.overall)}`);
+    for (const [by, d] of Object.entries(r.byBy)) out.push(`  by ${by.padEnd(14)} ${timeDist(d)}`);
+  }
+  out.push(`  turns not reviewed before the next turn or the end of the window: ${r.unreviewed}`);
+
+  const pk = s.parking;
+  out.push('', 'Parking (parked sessions over time; parks and wakes)');
+  out.push(`  parked    ${countDist(pk.parked)}`);
+  out.push(`  visible in the Inbox (live − parked) ${countDist(pk.visible)}; live ${countDist(s.load.live)}`);
+  out.push(`  parked by: ${counts(pk.parks)}; unparked by: ${counts(pk.unparks)}; parked sessions that woke: ${pk.woke}`);
+
+  const g = s.glances;
+  out.push('', 'Glances (opens under 10 s next to row peeks)');
+  out.push(`  opens under 10 s (v1): ${g.quickOpens} of ${g.opens} (${pct(g.quickOpens, g.opens)})`);
+  out.push(`  row peeks (looked at without opening): ${g.peeks}${g.peeks > 0 ? ` (${counts(g.peeksByHow)}), ${timeDist(g.peekMs)}` : ''}`);
   return out;
 }
 

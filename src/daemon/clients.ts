@@ -78,7 +78,7 @@ export function startDaemonClients(opts: DaemonClientsOptions): DaemonClients {
     notify: (notice) => app.notices.other(notice),
   });
   app.attachSurface(registry.surface);
-  // Assigned once; the notifier above reads it only when a notice arrives, after this.
+  // Assigned once; the push channel above reads it only when a notice arrives, after this.
   const web: WebWorkbench | undefined = opts.webviewDir
     ? startWebWorkbench({
         app,

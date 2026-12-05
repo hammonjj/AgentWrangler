@@ -26,13 +26,9 @@ import type { RequestContext } from './access';
 import type { Disposable } from './events';
 import { currentRequest } from './requestScope';
 import type { SessionHandle } from './session/sessionHandle';
-import type { HostDialogs, HostServices, HostShell, InputOptions, PickItem, WorkbenchSurface } from '../host/hostServices';
+import type { HostDialogs, HostShell, InputOptions, PickItem, WorkbenchSurface } from '../host/hostServices';
 import type { AnalyticsDetail } from '../shared/orchestration/analyticsView';
 import type { ShellPrompt, ShellPromptValue } from '../shared/shellProtocol';
-import { NoticeDeduper } from '../shared/webCapabilities';
-
-/** The same tag inside this is one ask. */
-const NOTICE_DEDUPE_MS = 5_000;
 
 /** Where a client's conversation pane should go. */
 export type NavigateTarget =
@@ -208,38 +204,6 @@ export class ClientRegistry {
       }
     }
     return sent;
-  }
-
-  /**
-   * `host.notify`, routed (#141, decision D3). A notice goes to every browser
-   * tab that can show it; the host's own (`native`, none in the daemon since
-   * #161) fires only when no such tab is connected. A visible tab suppresses its own copy, and the host's stays
-   * quiet too: somebody is looking. Discord is separate and unchanged.
-   *
-   * The same `tag` inside `NOTICE_DEDUPE_MS` is one ask, delivered once.
-   */
-  notifier(
-    native: HostServices['notify'],
-    now: () => number = Date.now,
-  ): (notice: Parameters<NonNullable<HostServices['notify']>>[0]) => 'tab' | 'mac' | undefined {
-    const dedupe = new NoticeDeduper(NOTICE_DEDUPE_MS);
-    // Where it went, for #201's attention records: browser tabs, the host's own banner, or nowhere.
-    return (notice) => {
-      if (notice.tag !== undefined && !dedupe.first(notice.tag, now())) return undefined;
-      const sent =
-        notice.tag !== undefined
-          ? this.notify({
-              title: notice.title,
-              body: notice.body,
-              tag: notice.tag,
-              ...(notice.sessionKey !== undefined ? { sessionKey: notice.sessionKey } : {}),
-            })
-          : 0;
-      if (sent > 0) return 'tab';
-      if (!native) return undefined;
-      native(notice);
-      return 'mac';
-    };
   }
 
   private entryFor(ctx: RequestContext | undefined): Entry | undefined {

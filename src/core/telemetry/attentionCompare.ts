@@ -25,10 +25,10 @@ export interface CompareRow {
 
 /** Leaves not worth comparing: the window's own times, per-project maps, the hour table. */
 const SKIP = [/^window\.(since|until)$/, /^projects\./, /^leftSitting\.byProject\./, /^byHour\b/, /^presence\.records$/, /^features\.[^.]+\.lastUsed$/];
-const DURATION_PARENTS = /^(timeToFirstLook|activeFirstLook|decisions\.[^.]+$|lifecycle\.(firstBusyToFirstDone|firstDoneToClosed|firstBusyToLastActivity))/;
+const DURATION_PARENTS = /^(timeToFirstLook|activeFirstLook|timeToReview|glances\.peekMs$|decisions\.[^.]+$|lifecycle\.(firstBusyToFirstDone|firstDoneToClosed|firstBusyToLastActivity))/;
 
 function unitOf(path: string): CompareUnit {
-  if (path === 'notifications.shareViaNotification') return 'share';
+  if (path === 'notifications.shareViaNotification' || path === 'glances.quickShare') return 'share';
   const cut = path.lastIndexOf('.');
   const leaf = path.slice(cut + 1);
   const parent = path.slice(0, cut);
