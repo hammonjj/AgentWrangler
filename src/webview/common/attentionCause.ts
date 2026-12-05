@@ -9,6 +9,8 @@ import {
   INBOX_ACTION_KINDS,
   INBOX_ACTION_WHERES,
   INBOX_FILTER_KINDS,
+  INBOX_NEXT_TARGETS,
+  INBOX_NEXT_VIAS,
   isSessionKey,
   PANE_VIAS,
   ROW_PEEK_HOWS,
@@ -16,6 +18,8 @@ import {
   type InboxActionKind,
   type InboxActionWhere,
   type InboxFilterKind,
+  type InboxNextTarget,
+  type InboxNextVia,
   type PaneVia,
   type RowPeekHow,
 } from '../../shared/attention';
@@ -79,6 +83,28 @@ export function onRowPeek(listener: (d: RowPeekDetail) => void): void {
     const d = (e as CustomEvent<Partial<RowPeekDetail> | undefined>).detail;
     if (!d || typeof d.session !== 'string' || typeof d.ms !== 'number' || !ROW_PEEK_HOWS.includes(d.how as RowPeekHow)) return;
     listener(d as RowPeekDetail);
+  });
+}
+
+export const INBOX_NEXT_EVENT = 'aw:inbox-next';
+
+interface InboxNextDetail {
+  via: InboxNextVia;
+  target: InboxNextTarget;
+  session?: string;
+}
+
+/** The next Inbox item was asked for (#209), told to the shim for its `inbox.next` record. */
+export function noteInboxNext(via: InboxNextVia, target: InboxNextTarget, session?: string): void {
+  window.dispatchEvent(new CustomEvent<InboxNextDetail>(INBOX_NEXT_EVENT, { detail: { via, target, ...(session !== undefined ? { session } : {}) } }));
+}
+
+export function onInboxNext(listener: (d: InboxNextDetail) => void): void {
+  window.addEventListener(INBOX_NEXT_EVENT, (e) => {
+    const d = (e as CustomEvent<Partial<InboxNextDetail> | undefined>).detail;
+    if (!d || !INBOX_NEXT_VIAS.includes(d.via as InboxNextVia) || !INBOX_NEXT_TARGETS.includes(d.target as InboxNextTarget)) return;
+    if (d.session !== undefined && !isSessionKey(d.session)) return;
+    listener(d as InboxNextDetail);
   });
 }
 

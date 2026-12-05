@@ -2695,3 +2695,108 @@ body,
 #convApp.touch .handoff-file {
   min-height: 32px;
 }
+
+/* ---- the up-next bar and the shortcut strip (#209, §5.3, §6.2) ---- */
+#convApp .upnext {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--aw-unread-bg);
+  border: 1px solid var(--aw-unread-border);
+  min-width: 0;
+}
+#convApp .upnext[hidden] {
+  display: none;
+}
+#convApp .upnext .upnext-text,
+#convApp .upnext .upnext-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#convApp .upnext .grow {
+  flex: 1 1 auto;
+}
+#convApp .upnext .asks {
+  color: var(--aw-ask);
+  font-weight: 700;
+}
+#convApp .upnext .turns {
+  color: var(--aw-unread);
+  font-weight: 700;
+}
+#convApp .upnext.caughtup {
+  background: transparent;
+  border-color: var(--vscode-panel-border, var(--aw-rule));
+}
+#convApp .upnext.caughtup .upnext-text::before {
+  content: '✓ ';
+  color: var(--aw-reviewed);
+  font-weight: 700;
+}
+#convApp .upnext .upnext-hint {
+  color: var(--vscode-descriptionForeground);
+}
+#convApp .keys {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 6px 12px 8px;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+  border-top: 1px solid var(--vscode-panel-border, var(--aw-rule));
+}
+#convApp .keys[hidden],
+#convApp.narrow .keys,
+#convApp.touch .keys {
+  display: none;
+}
+@media (hover: none) {
+  #convApp .keys {
+    display: none;
+  }
+}
+#convApp .keys-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+#convApp .keys-btn {
+  font: inherit;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+}
+#convApp .keys-btn kbd {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 11px;
+  color: var(--vscode-foreground);
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-widget-border, var(--aw-rule));
+}
+#convApp .keys-btn:hover kbd,
+#convApp .keys-btn:focus-visible kbd {
+  background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+}
+#convApp .keys-label {
+  margin-left: 3px;
+}
+#convApp .ibtn kbd {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 11px;
+  opacity: 0.8;
+  margin-left: 6px;
+}
+#convApp.touch .ibtn kbd,
+#convApp.narrow .ibtn kbd {
+  display: none;
+}

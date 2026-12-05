@@ -3464,6 +3464,40 @@ body:has(#app.touch) .projmenu .pmbrowse {
 
 #app .inbox-empty { padding: 24px 16px; color: var(--vscode-descriptionForeground); }
 
+/* #209: All caught up (§5.3), above Running, with the soonest ETA and Park everything reviewed */
+#app .inbox-caughtup {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 4px 12px 8px; padding: 10px 12px;
+  border-radius: 8px; border: 1px solid var(--aw-reviewed-border, var(--vscode-panel-border));
+  color: var(--vscode-foreground);
+}
+#app .inbox-caughtup > span::before { content: '✓ '; color: var(--aw-reviewed); font-weight: 700; }
+#app .inbox-caughtup .ibtn { min-height: 28px; padding: 3px 10px; }
+#app.touch .inbox-caughtup .ibtn { min-height: 44px; }
+/* J/K move the keyboard focus between rows: make it plain */
+#app li.irow:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
+
+/* #209: the polite live region (outside #app, which is redrawn) and the shortcut dialogs */
+.aw-live-region { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+dialog.aw-shortcuts {
+  max-width: min(420px, calc(100vw - 32px)); padding: 16px 18px; border-radius: 10px;
+  border: 1px solid var(--vscode-widget-border); background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: 13px;
+}
+dialog.aw-shortcuts::backdrop { background: rgba(0, 0, 0, 0.35); }
+dialog.aw-shortcuts h2 { margin: 0 0 6px; font-size: 15px; }
+dialog.aw-shortcuts .aw-shortcuts-note { margin: 0 0 10px; color: var(--vscode-descriptionForeground); }
+dialog.aw-shortcuts table { border-collapse: collapse; margin-bottom: 12px; width: 100%; }
+dialog.aw-shortcuts td { padding: 3px 8px 3px 0; vertical-align: top; }
+dialog.aw-shortcuts kbd {
+  font-family: var(--vscode-editor-font-family); font-size: 12px; padding: 1px 6px; border-radius: 4px;
+  border: 1px solid var(--vscode-widget-border); white-space: nowrap;
+}
+dialog.aw-shortcuts .aw-shortcuts-choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+dialog.aw-shortcuts .ibtn { font: inherit; min-height: 32px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--vscode-button-border, transparent); cursor: pointer; }
+dialog.aw-shortcuts .ibtn.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); font-weight: 600; }
+dialog.aw-shortcuts .ibtn.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border-color: var(--vscode-widget-border); }
+dialog.aw-shortcuts .ibtn.quiet { background: transparent; color: var(--vscode-descriptionForeground); }
+
 /* narrow pane (< 720px measured on the pane) */
 #app.narrow .inbox-filters { flex-wrap: nowrap; overflow-x: auto; }
 #app.narrow .irow { margin-left: 8px; margin-right: 8px; }

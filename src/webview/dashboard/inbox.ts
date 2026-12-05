@@ -33,6 +33,7 @@ import {
   type InboxView,
 } from '../../shared/inbox';
 import { sweepable } from '../../shared/parking';
+import { caughtUpText } from '../../shared/inboxNext';
 import {
   etaProgressPct,
   filesText,
@@ -258,11 +259,23 @@ export function sweepableCount(sessions: readonly SessionDTO[], settings: Pick<I
 export function inboxHtml(sessions: readonly SessionDTO[], settings: Pick<InboxSettings, 'parkAfterMinutes'>, ctx: InboxRenderContext): string {
   const view = buildInbox(sessions, ctx.now, settings, ctx.ui.filter);
   const working = INBOX_MAIN_GROUPS.some((g) => view.groups[g].length > 0);
+  const sweepN = sweepableCount(sessions, settings, ctx.now);
   const head = `<div class="inbox-head"><h2>Inbox</h2><span class="inbox-counts">${esc(inboxCountsText(view))}</span></div>`;
+  // §5.3: nothing waiting on you (no decision, no unread turn) is *All caught up*, with the
+  // soonest running ETA and, when anything reviewed is still out, *Park everything reviewed*.
+  const nothingWaiting = view.groups.decision.length === 0 && view.unread === 0;
+  const parkAll =
+    sweepN > 0
+      ? ` <button type="button" class="ibtn quiet inbox-caughtup-park" data-inbox-parkall data-fk="iparkall-empty" title="Put every reviewed session in Your turn away in Parked. Nothing stops.">Park everything reviewed (${sweepN})</button>`
+      : '';
+  const caughtUp =
+    nothingWaiting && ctx.ui.filter.project === undefined ? `<div class="inbox-caughtup" role="note"><span>${esc(caughtUpText(view, ctx.now))}</span>${parkAll}</div>` : '';
   const main = working
-    ? INBOX_MAIN_GROUPS.map((g) => groupHtml(view, g, ctx)).join('')
-    : `<div class="inbox-empty">${ctx.ui.filter.project !== undefined ? 'Nothing here for this project.' : 'All caught up.'}</div>`;
-  return `<div class="inbox">${head}${filtersHtml(view, ctx.ui)}${main}${foldHtml(view, ctx, sweepableCount(sessions, settings, ctx.now))}</div>`;
+    ? caughtUp + INBOX_MAIN_GROUPS.map((g) => groupHtml(view, g, ctx)).join('')
+    : ctx.ui.filter.project !== undefined
+      ? '<div class="inbox-empty">Nothing here for this project.</div>'
+      : caughtUp || '<div class="inbox-empty">All caught up.</div>';
+  return `<div class="inbox">${head}${filtersHtml(view, ctx.ui)}${main}${foldHtml(view, ctx, sweepN)}</div>`;
 }
 
 /** Which keys are in which group: when it changes between ticks, the view is redrawn. */

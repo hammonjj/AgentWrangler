@@ -150,6 +150,48 @@ export function requestInboxNext(r: InboxNextRequest): boolean {
   return true;
 }
 
+// ---- the up-next bar and the shortcut strip (#209) ----
+
+/**
+ * What the conversation pane shows above and below its composer while the table is on the
+ * Inbox: the up-next bar (*Up next: N decisions · M reviews* with *Go*), *All caught up* after a
+ * next found nothing, and the shortcut strip. The table works it out; the pane only draws it.
+ */
+export interface UpNextAnnouncement {
+  /** The table is on the Inbox: the bar and the strip apply. */
+  active: boolean;
+  decisions: number;
+  reviews: number;
+  /** `Up next: …`, or empty when both counts are zero. */
+  text: string;
+  /** Set after a next found nothing, until something is waiting again: the *All caught up* line. */
+  caughtUp?: string;
+  /** A short note for a key that did not apply here ("A and D answer a focused permission row"). */
+  hint?: string;
+}
+
+const upNextShown = topic<UpNextAnnouncement>();
+
+export const announceUpNext = (a: UpNextAnnouncement): void => upNextShown.emit(a);
+export const onUpNext = (l: Listener<UpNextAnnouncement>): (() => void) => upNextShown.on(l);
+
+/** The shortcut strip's buttons (#209): the same actions as the keys, carried out by the table. */
+export type InboxShortcutRequest = 'next' | 'down' | 'up' | 'open' | 'review' | 'snooze' | 'snoozePick' | 'allow' | 'deny' | 'close' | 'park' | 'help' | 'escape';
+
+let shortcutHandler: ((id: InboxShortcutRequest) => void) | undefined;
+
+/** The table: carry out a shortcut asked for by a button outside it. One handler. */
+export function handleInboxShortcut(handler: (id: InboxShortcutRequest) => void): void {
+  shortcutHandler = handler;
+}
+
+/** A strip button: run this shortcut. False when no table is there to run it. */
+export function requestInboxShortcut(id: InboxShortcutRequest): boolean {
+  if (!shortcutHandler) return false;
+  shortcutHandler(id);
+  return true;
+}
+
 // ---- routes, for code outside the shell ----
 
 const routeWanted = topic<AppRoute>();
