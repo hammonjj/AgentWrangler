@@ -219,11 +219,13 @@ const SEPARATOR_H = 4;
 
 /** A row of the menu under a finger (#134): the 44px touch target, which the stylesheet matches. */
 export const ITEM_H_TOUCH = 44;
+/** The menu's width under a finger (`#app.touch .rowmenu`): clamped with this, it stays on a phone's screen (#212). */
+export const ROW_MENU_WIDTH_TOUCH = 220;
 
-export function rowMenuSize(items: RowMenuItem[], itemHeight: number = ITEM_H): { width: number; height: number } {
+export function rowMenuSize(items: RowMenuItem[], itemHeight: number = ITEM_H, width: number = ROW_MENU_WIDTH): { width: number; height: number } {
   const separators = items.some((i) => i.danger) ? 1 : 0;
   return {
-    width: ROW_MENU_WIDTH,
+    width,
     height: items.length * itemHeight + V_PAD + separators * SEPARATOR_H,
   };
 }

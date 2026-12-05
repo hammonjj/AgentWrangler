@@ -3517,9 +3517,38 @@ dialog.aw-shortcuts .ibtn.quiet { background: transparent; color: var(--vscode-d
 
 /* touch */
 #app.touch .irow { min-height: 44px; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
-#app.touch .inbox-filter { min-height: 36px; }
+#app.touch .inbox-filter { min-height: 44px; } /* #212: every touch target 44px */
 /* W4: ask buttons at 44px, splitting the row (Open stays small at the end) */
 #app.touch .irow-actions .ibtn { min-height: 44px; flex: 1 1 0; font-size: 14px; }
 #app.touch .irow-actions .ibtn.quiet { flex: 0 0 auto; }
 #app.touch .irow-reply { user-select: text; -webkit-user-select: text; }
 #app.touch .irow.running { align-items: center; }
+
+/* #212, the Inbox on a phone (§6.1). Ask buttons split the row 50/50: tapping the row opens it,
+   so Open goes when there is anything else to press (a permission with no live prompt keeps it).
+   *Always allow* takes its own line rather than squeezing three into a phone's width. */
+#app.touch .irow-actions .ibtn { flex: 1 1 calc(50% - 3px); }
+#app.touch .irow-actions .ibtn[data-inbox-ask='open']:not(:only-child) { display: none; }
+#app.touch .irow-actions .ibtn[data-inbox-ask='open']:only-child { flex: 1 1 100%; }
+/* A phone shows the evidence line (the reference draws it), one line, without the cost; the summary keeps one line. */
+#app.touch.narrow .irow-evidence { display: flex; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+#app.touch.narrow .irow-evidence .ev-cost { display: none; }
+#app.touch.narrow .irow-summary { -webkit-line-clamp: 1; line-clamp: 1; }
+/* Swiping (inboxSwipe.ts): vertical scrolling stays the browser's, sideways movement is the row's. */
+#app.touch .irow.swipe-r,
+#app.touch .irow.swipe-l { touch-action: pan-y; }
+#app .irow-swipe-hint { display: none; }
+#app.touch .irow-swipe-hint { display: block; margin: -2px 16px 6px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+#app .irow.swiping { position: relative; overflow: hidden; }
+#app .irow.swiping > * { transform: translateX(var(--aw-swipe-x, 0px)); }
+/* What letting go will do, under the row as it moves: green for reviewed, blue for snooze. */
+#app .irow.swiping::before {
+  content: attr(data-swipe-hint); position: absolute; top: 0; bottom: 0; display: flex; align-items: center;
+  padding: 0 16px; font-weight: 700; font-size: 13px;
+}
+#app .irow.swiping.swipe-right::before { left: 0; color: var(--aw-reviewed); }
+#app .irow.swiping.swipe-left::before { right: 0; color: var(--aw-unread); }
+#app .irow.swiping.swipe-armed.swipe-right { background: color-mix(in srgb, var(--aw-reviewed) 16%, transparent); }
+#app .irow.swiping.swipe-armed.swipe-left { background: var(--aw-unread-bg); }
+/* A tapped notice landed here (#212): marked for a few seconds, never by colour alone (the ring). */
+#app .irow.revealed { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }

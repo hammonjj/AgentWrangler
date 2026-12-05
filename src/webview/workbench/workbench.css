@@ -31,6 +31,8 @@ body {
   display: flex;
   height: 100vh;
   width: 100%;
+  /* The page's theme gives it a 1px border: inside the 100%, or a phone scrolls 2px sideways (#212). */
+  box-sizing: border-box;
   overflow: hidden;
 }
 
@@ -972,14 +974,15 @@ body.aw-surface-analytics #usage {
     padding-left: 16px;
     padding-right: 16px;
   }
+  /* 44px, like every touch target (#212). */
   #awBanner .aw-banner-enable {
-    min-height: 40px;
+    min-height: 44px;
     padding-left: 12px;
     padding-right: 12px;
   }
   #awBanner .aw-banner-close {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 0;
   }
   .aw-fb-row {
@@ -995,5 +998,203 @@ body.aw-surface-analytics #usage {
   .aw-fb-toggle input {
     width: 22px;
     height: 22px;
+  }
+}
+
+/*
+ * ---- the Inbox on a phone (#212, triage-inbox.md §6.1) ----
+ *
+ * One pane at a time under a finger: a bottom bar (Inbox · N, All, Agents, More) instead of the
+ * route links at the top, the launcher folded behind a + button, and an undo toast for swipes.
+ * Off a phone the bar, the + and the fold do not exist (display: none), and nothing else moves.
+ */
+#awTabs,
+#awBar .aw-bar-new {
+  display: none;
+}
+
+/* The undo toast (common/undoToast.ts): a swipe's one-tap way back. Everywhere, not only phones. */
+#awDock > .aw-undo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  align-self: stretch;
+  max-width: 460px;
+  margin-left: auto;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--vscode-widget-border);
+  border-radius: 8px;
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-foreground);
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+  pointer-events: auto;
+}
+#awDock > .aw-undo .aw-undo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#awDock > .aw-undo .aw-undo-btn {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 4px 14px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 6px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+#awDock > .aw-undo .aw-undo-btn:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  #awDock > .aw-undo .aw-undo-btn {
+    min-height: 44px;
+    min-width: 72px;
+  }
+}
+
+@media (max-width: 799px) and (pointer: coarse) {
+  /* The bottom bar: the last thing in the page's column, held at the bottom of what is visible
+     while the table screen scrolls (the body is the scroller there). */
+  /* The page's bottom inset (home indicator, notification banner) moves into the bar, so the bar
+     sits on the screen's edge and nothing scrolls through a gap beneath it. */
+  body.aw-web.aw-surface-table:not(.aw-kbd),
+  body.aw-web.aw-surface-analytics:not(.aw-kbd),
+  body.aw-web.aw-surface-page:not(.aw-kbd) {
+    padding-bottom: 0;
+  }
+  #awTabs:not([hidden]) {
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    display: flex;
+    flex: 0 0 auto;
+    margin: 0 calc(-1 * max(8px, env(safe-area-inset-right))) 0 calc(-1 * max(8px, env(safe-area-inset-left)));
+    padding: 0 max(8px, env(safe-area-inset-right)) calc(max(4px, env(safe-area-inset-bottom)) + var(--aw-dock-h, 0px)) max(8px, env(safe-area-inset-left));
+    border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border));
+    background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  }
+  /* No room for it above the on-screen keyboard. */
+  body.aw-web.aw-kbd #awTabs {
+    display: none;
+  }
+  #awTabs .aw-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 52px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+    font: inherit;
+    font-size: 14px;
+    text-decoration: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  #awTabs .aw-tab[aria-current='page'],
+  #awTabs .aw-tab.current {
+    color: var(--vscode-foreground);
+    font-weight: 700;
+  }
+  #awTabs .aw-tab:focus-visible {
+    outline: 2px solid var(--vscode-focusBorder);
+    outline-offset: -2px;
+  }
+  /* More's menu opens above the bar, at its right edge. */
+  #awTabs .aw-more {
+    position: absolute;
+    right: max(8px, env(safe-area-inset-right));
+    bottom: calc(100% + 6px);
+    display: flex;
+    flex-direction: column;
+    min-width: 200px;
+    padding: 4px;
+    border: 1px solid var(--vscode-widget-border);
+    border-radius: 8px;
+    background: var(--vscode-editorWidget-background);
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+  }
+  #awTabs .aw-more[hidden],
+  #awTabs .aw-more-item[hidden] {
+    display: none;
+  }
+  #awTabs .aw-more-item {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 4px;
+    color: var(--vscode-foreground);
+    text-decoration: none;
+  }
+  #awTabs .aw-more-item[aria-current='page'] {
+    font-weight: 700;
+  }
+  #awTabs .aw-more-item:hover,
+  #awTabs .aw-more-item:focus-visible {
+    background: var(--vscode-list-hoverBackground);
+    outline: none;
+  }
+  /* The bar replaces the route links at the top. */
+  #awBar .aw-nav {
+    display: none;
+  }
+  /* The launcher folds behind +, on the table screens: the list comes first. */
+  body.aw-web.aw-surface-table #awBar .aw-bar-new {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    order: 2;
+    margin-left: auto;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    font: inherit;
+    font-size: 24px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  body.aw-web.aw-surface-table #awBar .aw-bar-new:focus-visible {
+    outline: 2px solid var(--vscode-focusBorder);
+    outline-offset: 2px;
+  }
+  body.aw-web.aw-surface-table.aw-launcher-open #awBar .aw-bar-new {
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+  }
+  body.aw-web.aw-surface-table #awBar .aw-actions {
+    order: 3;
+    margin-left: 0;
+  }
+  body.aw-web.aw-surface-table:not(.aw-launcher-open) #bar {
+    display: none;
+  }
+  /* The shell's heading already says Inbox; the pane's own repeats it. */
+  #app .inbox-head h2 {
+    display: none;
+  }
+  /* The long-press menu opens over the bar, never under it. */
+  #app .rowmenu {
+    z-index: 40;
+  }
+  /* The undo toast sits above the bottom bar, not on it. */
+  body.aw-surface-table #awDock > .aw-undo {
+    margin-bottom: 56px;
   }
 }

@@ -2450,6 +2450,12 @@ body,
   width: 16px;
   height: 16px;
 }
+/* The icon stays small in the reply's gutter; what a finger can hit is 44px (#212). */
+#convApp.touch .blockcopy::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
 #convApp.touch.narrow .blk.assistant {
   padding-right: 36px;
 }
@@ -2692,8 +2698,9 @@ body,
 #convApp.touch .handoff-fold {
   min-height: 44px;
 }
+/* #212: every touch target 44px on a phone, the handoff card's file names too. */
 #convApp.touch .handoff-file {
-  min-height: 32px;
+  min-height: 44px;
 }
 
 /* ---- the up-next bar and the shortcut strip (#209, §5.3, §6.2) ---- */
