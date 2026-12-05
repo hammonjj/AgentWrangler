@@ -46,7 +46,7 @@ import { orderProjects } from '../../shared/projectOrder';
 import { paneApi } from '../common/paneApi';
 import { requestComposerFocus } from '../common/composerFocus';
 import { announceSwitch } from '../common/conversationSwitch';
-import { announceAttention, announceInbox, announceTableView, onConversationShown, onTableViewRequest } from '../common/shellBus';
+import { announceAttention, announceInbox, announceTableView, handleSessionActions, onConversationShown, onTableViewRequest } from '../common/shellBus';
 import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
@@ -125,6 +125,29 @@ function applyDismissals(): void {
   sessions = dismissals.apply(hostSessions);
   render();
 }
+
+/**
+ * The row's ×, and the handoff card's *Ticket done* (#208): one path, so both close the same
+ * way under the same confirm rule (`dismiss` asks only while a turn is in flight).
+ */
+function dismissRow(key: string, action: DashboardAction): void {
+  post({ type: 'action', key, action });
+  // Move the row now rather than when the process is gone (`pendingDismissals.ts`).
+  const s = sessions.find((x) => x.key === key);
+  if ((action === 'dismiss' || action === 'dismissHide') && s && canDismissAhead(s)) {
+    dismissals.begin(key, action);
+    applyDismissals();
+    // A quiet machine may send no snapshot for a while; expiry must not wait for one.
+    setTimeout(applyDismissals, MAX_AGE_MS + 1000);
+  }
+}
+
+// The conversation pane's handoff card acts through the table (#208): the same messages the
+// row menu and × send, so authorisation, confirms and the pending row move are all shared.
+handleSessionActions((r) => {
+  if (r.action === 'dismiss' || r.action === 'archive') dismissRow(r.key, r.action);
+  else post({ type: 'action', key: r.key, action: r.action, ...(r.until !== undefined ? { until: r.until } : {}), ...(r.by ? { by: r.by } : {}) });
+});
 let hooks: HookHealth | undefined;
 let usage: UsageState | undefined;
 let codexUsage: UsageState | undefined;
@@ -2552,17 +2575,7 @@ app.addEventListener('click', (e) => {
   }
   const dismissBtn = target.closest('button.dismiss') as HTMLElement | null;
   if (dismissBtn && row) {
-    const key = row.dataset.key!;
-    const action = dismissBtn.dataset.rowAction as DashboardAction;
-    post({ type: 'action', key, action });
-    // Move the row now rather than when the process is gone (`pendingDismissals.ts`).
-    const s = sessions.find((x) => x.key === key);
-    if ((action === 'dismiss' || action === 'dismissHide') && s && canDismissAhead(s)) {
-      dismissals.begin(key, action);
-      applyDismissals();
-      // A quiet machine may send no snapshot for a while; expiry must not wait for one.
-      setTimeout(applyDismissals, MAX_AGE_MS + 1000);
-    }
+    dismissRow(row.dataset.key!, dismissBtn.dataset.rowAction as DashboardAction);
     e.stopPropagation();
     return;
   }

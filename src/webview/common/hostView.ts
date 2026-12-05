@@ -23,7 +23,13 @@ import { fileViewUrl, type FileView, type HostToShell, type ShellToHost } from '
 import { isRelayHost, notOverRelay } from './relayHost';
 import { renderSideBySide } from './sideBySide';
 
-export type HostViewMessage = Extract<HostToShell, { type: 'showFile' | 'showCommand' }>;
+/**
+ * `showPatch` never crosses the wire: a pane that already holds a patch (the handoff card's
+ * *Open diff*, #208) shows it in the same viewer, with nothing fetched from the host.
+ */
+export type HostViewMessage =
+  | Extract<HostToShell, { type: 'showFile' | 'showCommand' }>
+  | { type: 'showPatch'; title: string; patch: string; note?: string };
 
 export const HOST_VIEW_EVENT = 'aw:host-view';
 
@@ -46,7 +52,12 @@ export function showHostView(msg: HostViewMessage, deps: HostViewDeps): void {
 }
 
 export function hostViewTitle(msg: HostViewMessage): string {
-  return msg.type === 'showCommand' ? msg.title : msg.name;
+  return msg.type === 'showFile' ? msg.name : msg.title;
+}
+
+/** Show a patch the page already holds in the file viewer's diff view (#208). */
+export function showPatchView(title: string, patch: string, note?: string): void {
+  showHostView({ type: 'showPatch', title, patch, ...(note ? { note } : {}) }, { sendShell: () => undefined, toast: () => undefined });
 }
 
 /**
@@ -56,7 +67,12 @@ export function hostViewTitle(msg: HostViewMessage): string {
  */
 export function drawHostView(modal: HostViewModal, msg: HostViewMessage, deps: HostViewDeps): void {
   if (msg.type === 'showCommand') drawCommand(modal, msg, deps);
-  else drawFile(modal, msg, deps);
+  else if (msg.type === 'showPatch') {
+    if (msg.note) modal.body.appendChild(el('p', 'aw-hv-note', msg.note));
+    const content = el('div', 'aw-hv-content');
+    modal.body.appendChild(content);
+    drawDiff(content, msg.patch);
+  } else drawFile(modal, msg, deps);
 }
 
 // ---- the plain modal ----

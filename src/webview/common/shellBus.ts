@@ -93,6 +93,62 @@ const conversationShown = topic<ConversationAnnouncement>();
 export const announceConversation = (a: ConversationAnnouncement): void => conversationShown.emit(a);
 export const onConversationShown = (l: Listener<ConversationAnnouncement>): (() => void) => conversationShown.on(l);
 
+// ---- session actions from the conversation pane (#208) ----
+
+/**
+ * What the handoff card asks of a session. The table carries it out exactly as its own row
+ * menu and × do (the same `action` message, the same confirm rule and the same pending-row
+ * move), so a card button is never a second path to the daemon.
+ */
+export interface SessionActionRequest {
+  key: string;
+  action: 'markReviewed' | 'markUnread' | 'snooze' | 'dismiss' | 'archive';
+  /** `snooze`: when it ends (ms epoch). */
+  until?: number;
+  by?: 'button' | 'key' | 'swipe';
+}
+
+let sessionActionHandler: ((r: SessionActionRequest) => void) | undefined;
+
+/** The table: carry out session actions asked for by the conversation pane. One handler. */
+export function handleSessionActions(handler: (r: SessionActionRequest) => void): void {
+  sessionActionHandler = handler;
+}
+
+/** The conversation pane: do this to a session. False when no table is there to do it. */
+export function requestSessionAction(r: SessionActionRequest): boolean {
+  if (!sessionActionHandler) return false;
+  sessionActionHandler(r);
+  return true;
+}
+
+// ---- the next Inbox item (#208 → S7) ----
+
+/**
+ * Open the next Inbox item, as *Mark reviewed → next* asks after marking `from` reviewed.
+ * S7 (`nextItem`) registers the handler; until it does, a request does nothing and returns
+ * false, so the card only marks reviewed.
+ */
+export interface InboxNextRequest {
+  via: 'after-review' | 'button' | 'key' | 'upnext';
+  /** The session just dealt with: it is not the next item even if the snapshot still says unread. */
+  from?: string;
+}
+
+let inboxNextHandler: ((r: InboxNextRequest) => void) | undefined;
+
+/** S7: open the next item when asked. One handler; a later call replaces it. */
+export function handleInboxNext(handler: (r: InboxNextRequest) => void): void {
+  inboxNextHandler = handler;
+}
+
+/** Ask for the next Inbox item. False when nothing handles it yet. */
+export function requestInboxNext(r: InboxNextRequest): boolean {
+  if (!inboxNextHandler) return false;
+  inboxNextHandler(r);
+  return true;
+}
+
 // ---- routes, for code outside the shell ----
 
 const routeWanted = topic<AppRoute>();

@@ -14,6 +14,7 @@
 import {
   newReportId,
   type AttentionReport,
+  type HandoffEvidence,
   type InboxActionKind,
   type InboxActionWhere,
   type InboxFilterKind,
@@ -22,6 +23,7 @@ import {
   type TabRoute,
   type TabState,
 } from '../../shared/attention';
+import type { ReadState } from '../../shared/readState';
 
 export interface AttentionTraceEnv {
   now(): number;
@@ -175,7 +177,7 @@ export class AttentionTrace {
     this.send({ kind: 'inbox.filter', filter });
   }
 
-  /** An Inbox action (#207): what and where, on which session. Never the reply or the command. */
+  /** An Inbox or handoff action (#207, #208): what and where, on which session. Never the reply or the command. */
   inboxAction(session: string, action: InboxActionKind, where: InboxActionWhere): void {
     this.send({ kind: 'inbox.action', session, action, where });
   }
@@ -183,6 +185,11 @@ export class AttentionTrace {
   /** A row looked at without being opened (#207); `rowPeekOf` has already decided it counts. */
   rowPeek(session: string, how: RowPeekHow, ms: number): void {
     this.send({ kind: 'row.peek', session, how, ms });
+  }
+
+  /** A handoff card was shown for a finished turn (#208). The pane sends it once per turn. */
+  handoffShown(session: string, read: ReadState, evidence: HandoffEvidence[]): void {
+    this.send({ kind: 'handoff.shown', session, read, evidence });
   }
 
   private featureRoute?: TabRoute;

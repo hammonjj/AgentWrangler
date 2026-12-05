@@ -69,6 +69,10 @@ export const INBOX_ACTION_WHERES: readonly InboxActionWhere[] = ['row', 'handoff
 export const ROW_PEEK_HOWS: readonly RowPeekHow[] = ['hover', 'tooltip', 'expand'];
 /** The longest `row.peek.ms` accepted off the wire (a minute, `PEEK_MAX_MS`). */
 const MAX_PEEK_MS = 60_000;
+/** What a handoff card could show as evidence (#208): tests that ran, files changed, or neither. */
+export type HandoffEvidence = 'tests' | 'files' | 'none';
+export const HANDOFF_EVIDENCE: readonly HandoffEvidence[] = ['tests', 'files', 'none'];
+const READ_VALUES: readonly ReadState[] = ['unread', 'reviewed', 'snoozed'];
 
 interface Base {
   v: number;
@@ -127,6 +131,8 @@ export type AttentionRecord = Base &
     | { kind: 'inbox.action'; action: InboxActionKind; where: InboxActionWhere }
     /** A row looked at without opening it (#207): hovered at least 600 ms. `ms` capped at a minute. */
     | { kind: 'row.peek'; how: RowPeekHow; ms: number }
+    /** A handoff card was shown for a finished turn (#208): once per turn per tab. `evidence`: flags, `['none']` for neither. */
+    | { kind: 'handoff.shown'; read: ReadState; evidence: HandoffEvidence[] }
   );
 
 export type AttentionKind = AttentionRecord['kind'];
@@ -143,10 +149,12 @@ export type AttentionReport = { id: string; session?: string } & (
   | { kind: 'feature.used'; route: TabRoute }
   /** The Inbox's project filter changed (#205). */
   | { kind: 'inbox.filter'; filter: InboxFilterKind }
-  /** An Inbox action (#207). */
+  /** An Inbox action (#207; the handoff card's, #208). */
   | { kind: 'inbox.action'; action: InboxActionKind; where: InboxActionWhere }
   /** A row peek (#207). */
   | { kind: 'row.peek'; how: RowPeekHow; ms: number }
+  /** A handoff card was shown for a finished turn (#208). */
+  | { kind: 'handoff.shown'; read: ReadState; evidence: HandoffEvidence[] }
 );
 
 /** A report id: short, URL-safe, random; not a secret. */
@@ -212,6 +220,14 @@ export function parseAttentionReport(body: unknown): AttentionReport | undefined
       if (!base.session || !ROW_PEEK_HOWS.includes(m.how as RowPeekHow)) return undefined;
       if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0 || ms > MAX_PEEK_MS) return undefined;
       return { ...base, kind: 'row.peek', how: m.how as RowPeekHow, ms: Math.round(ms) };
+    }
+    case 'handoff.shown': {
+      if (!base.session || !READ_VALUES.includes(m.read as ReadState) || !Array.isArray(m.evidence)) return undefined;
+      const flags = m.evidence as unknown[];
+      if (flags.length === 0 || flags.length > HANDOFF_EVIDENCE.length || !flags.every((f) => HANDOFF_EVIDENCE.includes(f as HandoffEvidence))) return undefined;
+      const evidence = HANDOFF_EVIDENCE.filter((f) => flags.includes(f));
+      if (evidence.includes('none') && evidence.length > 1) return undefined;
+      return { ...base, kind: 'handoff.shown', read: m.read as ReadState, evidence };
     }
     default:
       return undefined;
