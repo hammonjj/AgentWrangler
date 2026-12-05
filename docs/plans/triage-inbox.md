@@ -125,7 +125,7 @@ Inbox group, as a pure function in `src/shared/inbox.ts`
 | Condition, first match wins | Group |
 |---|---|
 | archived | none (All sessions only) |
-| `blocked`, or an open question or plan | `decision` |
+| `blocked`, or an open question or plan (except a question or plan snoozed from its row, #207: W8) | `decision` |
 | `ended` | `ended` (folded footer) |
 | `snoozed` and `snoozeUntil > now` | `snoozed` (folded footer) |
 | `busy` or `stuck` | `running` |

@@ -11,7 +11,17 @@
  *
  * The clock, the DOM reads and the timer are injected so this is tested without a browser.
  */
-import { newReportId, type AttentionReport, type InboxFilterKind, type PaneVia, type TabRoute, type TabState } from '../../shared/attention';
+import {
+  newReportId,
+  type AttentionReport,
+  type InboxActionKind,
+  type InboxActionWhere,
+  type InboxFilterKind,
+  type PaneVia,
+  type RowPeekHow,
+  type TabRoute,
+  type TabState,
+} from '../../shared/attention';
 
 export interface AttentionTraceEnv {
   now(): number;
@@ -163,6 +173,16 @@ export class AttentionTrace {
   /** The Inbox's project filter changed (#205): which kind, never which project. */
   inboxFilter(filter: InboxFilterKind): void {
     this.send({ kind: 'inbox.filter', filter });
+  }
+
+  /** An Inbox action (#207): what and where, on which session. Never the reply or the command. */
+  inboxAction(session: string, action: InboxActionKind, where: InboxActionWhere): void {
+    this.send({ kind: 'inbox.action', session, action, where });
+  }
+
+  /** A row looked at without being opened (#207); `rowPeekOf` has already decided it counts. */
+  rowPeek(session: string, how: RowPeekHow, ms: number): void {
+    this.send({ kind: 'row.peek', session, how, ms });
   }
 
   private featureRoute?: TabRoute;

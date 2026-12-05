@@ -13,6 +13,9 @@ export interface AttentionRow {
   archived?: boolean;
   read?: ReadState;
   snoozeUntil?: number;
+  /** A runner-held question or plan (only whether there is one is read). */
+  pendingQuestion?: unknown;
+  pendingPlan?: unknown;
 }
 
 /** D1's count, split: asks (a permission, question or plan) and unread finished turns. */
@@ -45,16 +48,26 @@ export function isUnreadTurn(s: AttentionRow, now: number): boolean {
 }
 
 /**
+ * A question or plan snoozed from its Inbox row (#207, W8): it leaves the count until the snooze
+ * ends. A permission prompt is never snoozed.
+ */
+function isSnoozedAsk(s: AttentionRow, now: number): boolean {
+  return s.read === 'snoozed' && s.snoozeUntil !== undefined && s.snoozeUntil > now && (s.pendingQuestion !== undefined || s.pendingPlan !== undefined);
+}
+
+/**
  * D1 in parts. Asks are blocked sessions (a pending permission, question or plan is always
- * `blocked`), whatever their read state. Archived sessions never count.
+ * `blocked`), whatever their read state, except a question or plan the person snoozed (W8).
+ * Archived sessions never count.
  */
 export function attentionParts(sessions: readonly AttentionRow[], missionAttention = 0, now = Date.now()): AttentionParts {
   let asks = 0;
   let turns = 0;
   for (const s of sessions) {
     if (s.archived) continue;
-    if (s.status === 'blocked') asks++;
-    else if (isUnreadTurn(s, now)) turns++;
+    if (s.status === 'blocked') {
+      if (!isSnoozedAsk(s, now)) asks++;
+    } else if (isUnreadTurn(s, now)) turns++;
   }
   return { asks, turns, missions: missionAttention, total: asks + turns + missionAttention };
 }

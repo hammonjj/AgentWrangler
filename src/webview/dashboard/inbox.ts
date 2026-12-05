@@ -7,9 +7,10 @@
  * *Needs a decision*, *Your turn* and *Running*, and the folded footer
  * *Parked · Snoozed · Ended* that opens in place.
  *
- * Rows are drawn by one function, `inboxRowHtml`, which later stories extend: S4 adds the
- * summary and evidence lines and the inline ask buttons (the `extra` hook), S7 keyboard
- * focus and the next item, S10 the phone layout.
+ * Rows are drawn by one function, `inboxRowHtml`, which later stories extend: S4 (#207) added
+ * the summary and evidence lines and the inline ask buttons (`shared/inboxRow.ts`; the `extra`
+ * hook carries a question's inline reply), S7 keyboard focus and the next item, S10 the phone
+ * layout.
  *
  * Rules it follows: the pane may be 300 px wide, so the title ellipsises first and the chip,
  * age and dot always show; narrow styles hang off `#app.narrow`; no inline styles (CSP);
@@ -30,6 +31,16 @@ import {
   type InboxSettings,
   type InboxView,
 } from '../../shared/inbox';
+import {
+  etaProgressPct,
+  filesText,
+  inboxAskButtons,
+  inboxEvidence,
+  inboxRowTooltip,
+  inboxSummary,
+  testsText,
+  type InboxAskButton,
+} from '../../shared/inboxRow';
 import { displayTitle, etaText, formatAge, projectGroupOf, workingElapsedMs, type SessionDTO } from '../../shared/model';
 
 function esc(s: string): string {
@@ -73,6 +84,8 @@ export interface InboxRenderContext {
   now: number;
   ui: InboxUiState;
   extra?: InboxRowExtra;
+  /** Rows whose answer is on its way: their ask buttons are disabled until the next snapshot. */
+  answering?: ReadonlySet<string>;
 }
 
 /** The project chip: one of six hues by a stable hash of the name. */
@@ -102,15 +115,57 @@ function ageHtml(s: SessionDTO, group: InboxGroup, now: number): string {
   return `<span class="irow-age">${prefix}<span data-age-ts="${since}">${esc(formatAge(now, since))}</span></span>`;
 }
 
-function askLabel(s: SessionDTO): string {
-  if (s.pendingPlan) return 'Plan to approve';
-  if (s.pendingQuestion || s.status === 'waiting') return 'Question';
-  return s.blockedReason ? `Permission · ${s.blockedReason}` : 'Permission';
+/** The running row's progress bar against the ETA. Its width rides in `data-w` (CSP), and the ticker moves it. */
+function etaBarHtml(s: SessionDTO, now: number): string {
+  const pct = etaProgressPct(s, now);
+  const p = s.progress;
+  if (pct === undefined || !p?.pace) return '';
+  const late = workingElapsedMs(p, now) >= p.pace.p90Ms;
+  return `<span class="irow-bar${late ? ' late' : ''}" aria-hidden="true"><span class="irow-bar-fill" data-w="${pct}%" data-eta-bar="${p.startedAtMs},${p.blockedMs},${p.pace.p50Ms},${p.pace.p90Ms}"></span></span>`;
+}
+
+/** The evidence line (§5.1): tests, files and lines, cost. Hidden on a narrow pane (it is in the tooltip). */
+function evidenceHtml(s: SessionDTO): string {
+  const e = inboxEvidence(s);
+  if (!e) return '';
+  const tests = `<span class="ev-tests ${e.tests}">${esc(testsText(e.tests))}</span>`;
+  const files = e.files ? `<span class="ev-files">${esc(filesText(e.files))}</span>` : '';
+  const cost = e.cost ? `<span class="ev-cost">${esc(e.cost)}</span>` : '';
+  return `<div class="irow-evidence">${tests}${files}${cost}</div>`;
+}
+
+const ASK_BUTTON: Record<InboxAskButton, { label: string; tone: string; tip: string }> = {
+  allow: { label: 'Allow', tone: 'primary', tip: 'Allow this once, as if you had clicked Allow in Claude Code' },
+  deny: { label: 'Deny', tone: 'secondary', tip: 'Deny, as if you had clicked Deny in Claude Code' },
+  always: { label: 'Always allow', tone: 'secondary', tip: 'Allow this and stop asking, as Claude Code’s own “don’t ask again” would' },
+  reply: { label: 'Reply', tone: 'primary', tip: 'Answer it here' },
+  snooze: { label: 'Snooze', tone: 'secondary', tip: 'Snooze for an hour: it leaves the count and comes back unread' },
+  open: { label: 'Open', tone: 'quiet', tip: 'Open the conversation' },
+};
+
+/** The ask row's inline buttons (§5.1). Answers go through the daemon's approval path, like the table's card. */
+function askActionsHtml(s: SessionDTO, busy: boolean): string {
+  const buttons = inboxAskButtons(s);
+  if (buttons.length === 0) return '';
+  const html = buttons
+    .map((b) => {
+      const def = ASK_BUTTON[b];
+      const title = b === 'always' && s.alwaysAllow ? `Allow this and stop asking: adds ${s.alwaysAllow.rules.join(', ')} to ${s.alwaysAllow.destination}` : def.tip;
+      const disabled = busy && b !== 'open' ? ' disabled' : '';
+      return `<button type="button" class="ibtn ${def.tone}" data-inbox-ask="${b}" data-fk="iask:${esc(s.key)}:${b}" title="${esc(title)}"${disabled}>${esc(def.label)}</button>`;
+    })
+    .join('');
+  return `<div class="irow-actions" data-request="${esc(s.permissionRequestId ?? s.pendingQuestion?.requestId ?? s.pendingPlan?.requestId ?? '')}">${html}</div>`;
 }
 
 /**
  * One Inbox row. The one place a row is drawn, whatever its group: extend it here (or through
  * `extra`) rather than adding a second row renderer.
+ *
+ * Line 1: dot, project chip, title, age. Line 2: the summary (the ask, or the first sentence of
+ * the last reply). Line 3: the evidence (finished turns) or the ask buttons (decisions). A
+ * running row is one compact line with the current tool, a progress bar and the ETA. The
+ * tooltip has the full summary and the evidence, so a narrow pane loses nothing.
  */
 export function inboxRowHtml(s: SessionDTO, group: InboxGroup, ctx: InboxRenderContext): string {
   const unread = group === 'turn' && isUnread(s, ctx.now);
@@ -130,11 +185,16 @@ export function inboxRowHtml(s: SessionDTO, group: InboxGroup, ctx: InboxRenderC
   // Unread is said in words as well as by the dot and the weight (§6.3).
   const dot = `<span class="irow-dot${unread ? ' unread' : ''}" aria-hidden="true"></span>${unread ? '<span class="aw-sr">Unread: </span>' : ''}`;
   const paused = s.paused ? '<span class="irow-chip">Paused</span>' : '';
-  const tool = group === 'running' && s.activeTool ? `<span class="irow-tool">${esc(s.activeTool.name)}</span>` : '';
-  const ask = group === 'decision' ? `<div class="irow-ask">${esc(askLabel(s))}</div>` : '';
+  const running = group === 'running';
+  const tool = running && s.activeTool ? `<span class="irow-tool">${esc(s.activeTool.name)}</span>` : '';
+  const bar = running ? etaBarHtml(s, ctx.now) : '';
+  const summary = inboxSummary(s, group);
+  const summaryHtml = summary ? `<div class="irow-summary${group === 'decision' ? ' ask' : ''}">${esc(summary)}</div>` : '';
+  const below = group === 'decision' ? askActionsHtml(s, ctx.answering?.has(s.key) ?? false) : running ? '' : evidenceHtml(s);
   const extra = ctx.extra?.(s, group) ?? '';
-  return `<li class="${classes}" data-key="${esc(s.key)}" data-fk="irow:${esc(s.key)}" tabindex="0"${selected ? ' aria-current="true"' : ''} title="${esc(title)}">
-  ${dot}<div class="irow-main"><div class="irow-line">${projectChip(s)}<span class="irow-title">${esc(title)}</span>${paused}${tool}${ageHtml(s, group, ctx.now)}</div>${ask}${extra}</div>
+  const tip = inboxRowTooltip(title, s, group);
+  return `<li class="${classes}" data-key="${esc(s.key)}" data-fk="irow:${esc(s.key)}" tabindex="0"${selected ? ' aria-current="true"' : ''} title="${esc(tip)}">
+  ${dot}<div class="irow-main"><div class="irow-line">${projectChip(s)}<span class="irow-title">${esc(title)}</span>${paused}${tool}${bar}${ageHtml(s, group, ctx.now)}</div>${summaryHtml}${below}${extra}</div>
 </li>`;
 }
 
@@ -188,10 +248,27 @@ export function inboxSignature(sessions: readonly SessionDTO[], settings: Pick<I
 }
 
 /** What a click inside the Inbox means. */
-export type InboxIntent = { type: 'filter'; project?: string } | { type: 'fold' } | { type: 'open'; key: string };
+export type InboxIntent =
+  | { type: 'filter'; project?: string }
+  | { type: 'fold' }
+  | { type: 'open'; key: string }
+  /** An inline ask button (#207). `requestId`: the ask the row was drawn from. */
+  | { type: 'ask'; key: string; button: InboxAskButton; requestId?: string };
+
+const ASK_BUTTONS: readonly InboxAskButton[] = ['allow', 'deny', 'always', 'reply', 'snooze', 'open'];
 
 export function inboxClick(target: HTMLElement): InboxIntent | undefined {
   if (!target.closest('.inbox')) return undefined;
+  const askBtn = target.closest<HTMLButtonElement>('button[data-inbox-ask]');
+  if (askBtn) {
+    const key = askBtn.closest<HTMLElement>('li.irow')?.dataset.key;
+    const button = askBtn.dataset.inboxAsk as InboxAskButton;
+    if (!key || askBtn.disabled || !ASK_BUTTONS.includes(button)) return undefined;
+    const requestId = askBtn.closest<HTMLElement>('.irow-actions')?.dataset.request || undefined;
+    return { type: 'ask', key, button, ...(requestId ? { requestId } : {}) };
+  }
+  // The inline reply (a question's stepper) handles its own clicks; it never opens the row.
+  if (target.closest('.irow-reply, .irow-actions')) return undefined;
   const filter = target.closest<HTMLElement>('[data-inbox-filter]');
   if (filter) {
     const project = filter.dataset.inboxFilter;
