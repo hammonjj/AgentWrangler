@@ -8,6 +8,8 @@
  */
 import type { DashboardAction } from './messages';
 import type { SessionDTO } from './model';
+import { inboxGroupOfSession } from './inbox';
+import { canPark } from './parking';
 
 export interface RowMenuItem {
   action: DashboardAction;
@@ -98,7 +100,7 @@ export function canPauseSession(s: SessionDTO): boolean {
  * Section assignment is rendered by the dashboard because its choices are
  * dynamic; this helper supplies the state-dependent action rows below it.
  */
-export function rowMenuItems(s: SessionDTO): RowMenuItem[] {
+export function rowMenuItems(s: SessionDTO, park?: ParkMenuContext): RowMenuItem[] {
   const items: RowMenuItem[] = [];
 
   items.push({
@@ -114,7 +116,10 @@ export function rowMenuItems(s: SessionDTO): RowMenuItem[] {
       title: 'Open this conversation in a tab that row clicks never swap away',
     });
   }
-  items.push(...readMenuItems(s));
+  const parkItems = parkMenuItems(s, park);
+  // A parked row's Unpark is its Mark unread (#210): one item, not two that do the same.
+  const parked = parkItems.some((i) => i.action === 'unpark');
+  items.push(...readMenuItems(s).filter((i) => !(parked && i.action === 'markUnread')), ...parkItems);
   if (s.interrupted) {
     items.push({
       action: 'resumeHere',
@@ -177,6 +182,31 @@ export function readMenuItems(s: SessionDTO): RowMenuItem[] {
     items.push({ action: 'snooze', label: 'Snooze 1 hour', title: 'Put it off: it comes back unread in an hour' });
   }
   return items;
+}
+
+/** What the park items need to tell a parked row from one in *Your turn* (#210). */
+export interface ParkMenuContext {
+  now: number;
+  parkAfterMinutes: number;
+}
+
+/** Parked, by hand or by the idle rule: what the Inbox's Parked group shows. */
+export function isParkedRow(s: SessionDTO, park?: ParkMenuContext): boolean {
+  if (!park) return s.parked === true;
+  return inboxGroupOfSession(s, park.now, { parkAfterMinutes: park.parkAfterMinutes }) === 'parked';
+}
+
+/**
+ * The park items (#210): *Park* for a finished turn that is not parked (working, asking or
+ * paused sessions are not offered it, they would come straight back), *Unpark* for one that is.
+ */
+export function parkMenuItems(s: SessionDTO, park?: ParkMenuContext): RowMenuItem[] {
+  if (!s.read || s.status === 'ended' || s.archived) return [];
+  if (isParkedRow(s, park)) {
+    return [{ action: 'unpark', label: 'Unpark', title: 'Bring it back to Your turn, marked unread' }];
+  }
+  if (!canPark(s)) return [];
+  return [{ action: 'park', label: 'Park', title: 'Put it away in Parked. Nothing stops; it comes back by itself when it works, asks or finishes a new turn.' }];
 }
 
 // Box metrics, kept in step with `.rowmenu` in dashboard.css. They only feed

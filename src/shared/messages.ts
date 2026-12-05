@@ -180,7 +180,10 @@ export type DashboardAction =
   | 'markReviewed'
   | 'markUnread'
   /** Snooze until the message's `until` (ms epoch), or for an hour when it has none. */
-  | 'snooze';
+  | 'snooze'
+  /** Parking (#210): put a finished session away, or bring it back unread. No process stops. */
+  | 'park'
+  | 'unpark';
 
 export type DashboardToHost =
   | { type: 'ready' }
@@ -243,6 +246,8 @@ export type DashboardToHost =
    * protected is the account's, not this window's.
    */
   | { type: 'pauseAll'; pause: boolean }
+  /** The Inbox footer's *Park everything reviewed* (#210, W7): every reviewed session in *Your turn*. */
+  | { type: 'parkReviewed' }
   /** The Analytics view is showing, or its filters changed: send the view for this selection (#49). */
   | { type: 'analyticsQuery'; selection: AnalyticsSelection }
   /** A metric, the split or a calibration row was clicked: show its detail in the conversation pane. */

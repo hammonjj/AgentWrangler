@@ -501,6 +501,9 @@ export class DashboardHost {
           const until = m.until === undefined ? snoozeUntilFor('1h', Date.now()) : m.until;
           this.actions.snooze(m.key, until, clientReadBy(m.by));
         }
+        // Parking (#210): a view state in the daemon, so every client sees it.
+        else if (m.action === 'park') this.actions.park(m.key, clientReadBy(m.by));
+        else if (m.action === 'unpark') this.actions.unpark(m.key, clientReadBy(m.by));
         break;
       case 'answerQuestion':
         void this.answerQuestion(m.key, m.requestId, m.answers);
@@ -575,6 +578,9 @@ export class DashboardHost {
         break;
       case 'pauseAll':
         this.actions.pauseAll(m.pause);
+        break;
+      case 'parkReviewed':
+        this.actions.parkReviewed();
         break;
       case 'analyticsQuery':
         this.analyticsSelection = parseSelection(m.selection);
@@ -740,6 +746,8 @@ const ROW_ACTIONS: Record<DashboardAction, ActionName> = {
   markReviewed: 'session.markReviewed',
   markUnread: 'session.markUnread',
   snooze: 'session.snooze',
+  park: 'session.park',
+  unpark: 'session.unpark',
 };
 
 const setting = (id: string): ResourceRef => ({ kind: 'setting', id });
@@ -798,6 +806,8 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
       return { action: 'mission.act', resource: typeof m.missionId === 'string' ? { kind: 'mission', id: m.missionId } : undefined };
     case 'pauseAll':
       return { action: 'sessions.pauseAll' };
+    case 'parkReviewed':
+      return { action: 'sessions.parkReviewed' };
     case 'analyticsProposal':
       return { action: 'routing.decide', resource: typeof m.id === 'string' ? { kind: 'proposal', id: m.id } : undefined };
     // Opening an agent shows a conversation and starts nothing: the first

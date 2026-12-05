@@ -43,8 +43,10 @@ export const CLIENT_READ_BYS: readonly ReadBy[] = ['button', 'key', 'swipe'];
  * One session's persisted entry. `at` is when `read` last changed (ms epoch): the restart rule
  * compares it with the session's last activity.
  *
- * `parked` is reserved for parking by hand (S8, D4): persisted with the read state and carried
- * through every transition here, but nothing in S1 sets or clears it.
+ * `parked` is a park by hand (#210, D4: *Park* or *Park everything reviewed*), carried through
+ * every transition here; the daemon clears it when the session wakes or comes back unread.
+ * `parkedAt` is when the daemon logged the session as parked (any cause, the idle rule
+ * included), so a park is recorded once, across restarts, and its unpark too.
  */
 export interface ReadEntry {
   read: ReadState;
@@ -52,6 +54,8 @@ export interface ReadEntry {
   /** ms epoch; only with `read: 'snoozed'`. */
   snoozeUntil?: number;
   parked?: true;
+  /** ms epoch a `session.parked` record was written; cleared with the `session.unparked` one. */
+  parkedAt?: number;
 }
 
 /** What the session wire model carries (`AgentSession.read`, `.snoozeUntil`, `.parked`). */
@@ -151,6 +155,7 @@ export function withRead(e: ReadEntry | undefined, read: ReadState, at: number, 
     at,
     ...(read === 'snoozed' && snoozeUntil !== undefined ? { snoozeUntil } : {}),
     ...(e?.parked ? { parked: true as const } : {}),
+    ...(e?.parkedAt !== undefined ? { parkedAt: e.parkedAt } : {}),
   };
 }
 
@@ -174,5 +179,6 @@ export function parseReadEntry(value: unknown): ReadEntry | undefined {
     at: v.at,
     ...(v.read === 'snoozed' && until !== undefined ? { snoozeUntil: until } : {}),
     ...(v.parked === true ? { parked: true as const } : {}),
+    ...(typeof v.parkedAt === 'number' && Number.isFinite(v.parkedAt) ? { parkedAt: v.parkedAt } : {}),
   };
 }

@@ -93,7 +93,7 @@ export const DEFAULT_CONFIG: WranglerConfig = {
   // channel to hear about their agents wants to hear the one thing that is not
   // a question.
   remoteNotifyOnDone: true,
-  // The triage inbox (docs/plans/triage-inbox.md §7). Settings UI comes with parking (S8).
+  // The triage inbox (docs/plans/triage-inbox.md §7), in Preferences › Inbox (#210).
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxParkAfterMinutes: DEFAULT_INBOX_SETTINGS.parkAfterMinutes,
   // D5 (#211): asks right away, finished work only once it has waited half an hour unread.

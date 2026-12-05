@@ -12,6 +12,7 @@ import {
   type ControlProjectsResult,
   type ControlRenameResult,
   type ControlReadResult,
+  type ControlParkResult,
   type ControlSendResult,
   type ControlSessionClosed,
   type ControlSessionEvent,
@@ -257,6 +258,17 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
         ? `Snoozed until ${new Date(r.snoozeUntil).toLocaleString()}.`
         : r.read === 'reviewed' ? 'Marked reviewed.' : 'Marked unread.';
       print(r, () => (r.outcome === 'unchanged' ? `Already ${r.read}.` : what), cmd.json);
+      return 0;
+    }
+    case 'park': {
+      const r = await client.request<ControlParkResult>('park', { ref: cmd.ref, park: cmd.park });
+      if (r.outcome === 'gone' || r.outcome === 'refused') {
+        if (cmd.json) print(r, () => '', true);
+        else process.stderr.write(r.outcome === 'gone' ? 'Not changed: that session is not live.\n' : 'Not parked: it is working, asking or paused, so it would come straight back.\n');
+        return 1;
+      }
+      const done = cmd.park ? 'Parked. Nothing stopped; it comes back when it works, asks or finishes a turn.' : 'Unparked: back in Your turn, unread.';
+      print(r, () => (r.outcome === 'unchanged' ? (cmd.park ? 'Already parked.' : 'Not parked.') : done), cmd.json);
       return 0;
     }
     case 'attach':

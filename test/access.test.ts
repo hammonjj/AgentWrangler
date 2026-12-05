@@ -111,7 +111,7 @@ type Samples<U extends { type: string }> = { [T in U['type']]: Extract<U, { type
 const ROW_ACTIONS: Record<DashboardAction, true> = {
   openInTab: true, rename: true, resume: true, resumeHere: true, archive: true, copyId: true, close: true,
   dismiss: true, dismissHide: true, pause: true, unpause: true, allow: true, deny: true, always: true,
-  markReviewed: true, markUnread: true, snooze: true,
+  markReviewed: true, markUnread: true, snooze: true, park: true, unpark: true,
 };
 
 const DASHBOARD: Samples<DashboardToHost> = {
@@ -137,6 +137,7 @@ const DASHBOARD: Samples<DashboardToHost> = {
   setProjectFavourite: [{ type: 'setProjectFavourite', dir: '/Users/test/proj', favourite: true }],
   refreshProjects: [{ type: 'refreshProjects' }],
   pauseAll: [{ type: 'pauseAll', pause: true }],
+  parkReviewed: [{ type: 'parkReviewed' }],
   analyticsQuery: [{ type: 'analyticsQuery', selection: {} as never }],
   analyticsDetail: [{ type: 'analyticsDetail', selection: {} as never, ref: { kind: 'metric', id: 'x' } as never }],
   analyticsProposal: [{ type: 'analyticsProposal', id: 'p1', decision: 'accept' }],
@@ -410,6 +411,9 @@ describe('guardSessionActions: the menu, the tray and the remote link', () => {
     markReviewed: (a) => a.markReviewed(KEY),
     markUnread: (a) => a.markUnread(KEY),
     snooze: (a) => a.snooze(KEY, Date.now() + 60_000),
+    park: (a) => a.park(KEY),
+    unpark: (a) => a.unpark(KEY),
+    parkReviewed: (a) => a.parkReviewed(),
   };
 
   it.each(Object.entries(SAMPLES))('%s: refused → nothing ran', async (_name, call) => {
@@ -451,6 +455,9 @@ describe('control backend (aw): every method is authorised before it acts', () =
         set: () => calls.push('readState.set'),
         noteSent: () => calls.push('readState.noteSent'),
         view: () => ({ read: 'reviewed' }),
+        isParked: () => false,
+        park: () => (calls.push('readState.park'), 'applied'),
+        unpark: () => (calls.push('readState.unpark'), 'applied'),
       },
       sessions: { get: () => handle, onDidChange: () => ({ dispose() {} }), list: () => [] },
       sessionRegistry: { get: () => undefined },
@@ -532,6 +539,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
     stop: (b) => b.stop(KEY, false),
     rename: (b) => b.rename(KEY, 'Synthetic name'),
     setRead: (b) => b.setRead(KEY, 'reviewed'),
+    setParked: (b) => b.setParked(KEY, true),
     projects: (b) => b.projects(),
     proposeTask: (b) => b.proposeTask({ objective: 'synthetic', cwd: '/Users/test/proj' } as never),
     delegate: (b) => b.delegate({ objective: 'synthetic', cwd: '/Users/test/proj' } as never),
@@ -608,6 +616,17 @@ describe('control backend (aw): every method is authorised before it acts', () =
     r.backend.setRead(KEY, 'snoozed', Date.now() + 60_000);
     expect(r.calls).toEqual(['readState.set', 'readState.set', 'readState.set']);
     expect(r.auth.asked.map((a) => a.action)).toEqual(['session.markReviewed', 'session.markUnread', 'session.snooze']);
+  });
+
+  it('allowed, park / unpark are asked as their own actions (#210)', () => {
+    const r = rig('allow');
+    expect(r.backend.setParked(KEY, true)).toEqual({ outcome: 'applied' });
+    expect(r.backend.setParked(KEY, false)).toEqual({ outcome: 'applied' });
+    expect(r.calls).toEqual(['readState.park', 'readState.unpark']);
+    expect(r.auth.asked.map((a) => [a.action, a.resource])).toEqual([
+      ['session.park', KEY],
+      ['session.unpark', KEY],
+    ]);
   });
 
   it('allowed, rename sets the resolved session\'s nickname and reports what the table shows', () => {

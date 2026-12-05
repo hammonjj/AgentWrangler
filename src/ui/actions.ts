@@ -1,5 +1,6 @@
 import type { ImageAttachment } from '../shared/conversation';
 import type { ReadBy, ReadOutcome } from '../shared/readState';
+import type { ParkOutcome } from '../shared/parking';
 
 /**
  * What answering a permission prompt did.
@@ -135,4 +136,13 @@ export interface SessionActions {
   markUnread(key: string, by?: ReadBy): ReadOutcome;
   /** Put it off until `until` (ms epoch, in the future, at most 30 days away); then it comes back unread. */
   snooze(key: string, until: number, by?: ReadBy): ReadOutcome;
+  /**
+   * Parking (#210, `shared/parking.ts`): a view state, no process stops. `park` puts a finished
+   * turn away (an unread one is marked reviewed too); `refused` while it works, asks or is
+   * paused. `unpark` brings it back to *Your turn*, unread.
+   */
+  park(key: string, by?: ReadBy): ParkOutcome;
+  unpark(key: string, by?: ReadBy): ParkOutcome;
+  /** *Park everything reviewed* (W7): every reviewed session in *Your turn*. How many it parked. */
+  parkReviewed(): number;
 }

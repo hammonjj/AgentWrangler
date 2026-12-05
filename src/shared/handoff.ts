@@ -190,7 +190,7 @@ export function handoffTurnId(s: Pick<HandoffSession, 'key' | 'lastActivityAt' |
   return `${s.key}@${s.turnDigest?.endedAt ?? s.lastActivityAt}`;
 }
 
-/** An item of the card's overflow menu. S8 adds *Park* here. */
+/** An item of the card's overflow menu. */
 export interface HandoffMenuItem {
   id: 'snooze-3h' | 'snooze-tomorrow' | 'mark-unread' | 'mark-reviewed' | 'park';
   label: string;
@@ -199,14 +199,24 @@ export interface HandoffMenuItem {
   snooze?: SnoozeChoice;
 }
 
-/** The overflow menu: the other snooze lengths, and the read toggle the primary button is not showing. */
-export function handoffMenuItems(read: ReadState): HandoffMenuItem[] {
+/**
+ * The overflow menu: the other snooze lengths, the read toggle the primary button is not
+ * showing, and *Park* (#210) unless it is parked already.
+ */
+export function handoffMenuItems(read: ReadState, parked = false): HandoffMenuItem[] {
   const items: HandoffMenuItem[] = [
     { id: 'snooze-3h', label: 'Snooze 3 hours', snooze: '3h', title: 'It comes back unread in three hours' },
     { id: 'snooze-tomorrow', label: 'Snooze until tomorrow 9:00', snooze: 'tomorrow', title: 'It comes back unread tomorrow at 9:00' },
   ];
   if (read === 'reviewed') items.push({ id: 'mark-unread', label: 'Mark unread', title: 'Keep it on your list as unread' });
   else items.push({ id: 'mark-reviewed', label: 'Mark reviewed (stay here)', title: 'Mark it reviewed without moving on' });
+  if (!parked) {
+    items.push({
+      id: 'park',
+      label: 'Park',
+      title: 'Put it away in Parked (marked reviewed). Nothing stops; it comes back by itself when it works, asks or finishes a new turn.',
+    });
+  }
   return items;
 }
 

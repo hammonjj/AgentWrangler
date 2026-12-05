@@ -19,6 +19,27 @@
  * Asks and opening a conversation change nothing. Every change writes exactly one
  * `session.read` attention record; a no-op (reviewed → reviewed) writes none.
  *
+ * Parking (#210, D4; the rules are pure, in `shared/parking.ts`). Which group a session is in
+ * is `inboxGroupOf`'s call, so the idle rule (`inbox.parkAfterMinutes`) is a view state every
+ * client computes for itself. The daemon notices it here, to log it once:
+ *
+ * | Event | Entry | Record |
+ * |---|---|---|
+ * | *Park* (browser, `aw park`) | `parked`, `parkedAt`; an unread or snoozed one is marked reviewed too | `session.parked {by: manual}` |
+ * | *Park everything reviewed* | the same, for every reviewed row in *Your turn* | `session.parked {by: sweep}` each |
+ * | The idle rule starts holding (seen at each list, and by a timer armed for the soonest one) | `parkedAt` | `session.parked {by: auto}` |
+ * | The session turns busy or asks | `parked` cleared | `session.unparked {by: woke}` |
+ * | A new turn ends | `unread`, `parked` cleared | `session.unparked {by: woke}` |
+ * | *Unpark* (browser, `aw unpark`) | `unread`, `parked` cleared | `session.unparked {by: manual}` |
+ * | *Mark unread*, *Snooze* on a parked session | as asked, `parked` cleared | `session.unparked {by: manual}` |
+ * | The idle rule stops holding with no activity (the setting was raised or set to 0) | `parkedAt` cleared | `session.unparked {by: auto}` |
+ * | Archived, ended | `parkedAt` cleared | none (their own records cover it) |
+ *
+ * `parkedAt` is persisted, so a park is logged once even across restarts: a session that
+ * crossed the idle line while the daemon was down is logged at the first list after it starts.
+ * `idleMs` on both records is how long the session had been idle since its last turn ended,
+ * measured before whatever woke it. Parking stops no process.
+ *
  * Entries are kept for live sessions only: one that has been ended or gone for
  * `PRUNE_AFTER_MS` is forgotten (a session resumed within that time keeps its state). A live
  * session with no entry is `reviewed`.
@@ -43,6 +64,8 @@ import {
   type ReadState,
   type ReadView,
 } from '../shared/readState';
+import { inboxGroupOf, turnEndedAt } from '../shared/inbox';
+import { autoParkAt, canPark, idleMsOf, sweepable, unparkedBy, wakesPark, type ParkBy, type ParkOutcome } from '../shared/parking';
 
 export const READ_STATE_STORAGE_KEY = 'agentWrangler.readState';
 const DOC_VERSION = 1;
@@ -64,8 +87,10 @@ export interface ReadStateServiceOptions {
   storage: KeyValueStorage;
   /** One `session.read` record per transition (the attention recorder). */
   record?: (key: string, read: ReadState, by: ReadBy, extra: { client?: AttentionClient; snoozeMs?: number }) => void;
+  /** One `session.parked` / `session.unparked` record per park and unpark (#210). */
+  recordPark?: (key: string, kind: 'parked' | 'unparked', by: ParkBy, extra: { client?: AttentionClient; idleMs: number }) => void;
   now?: () => number;
-  /** `inbox.parkAfterMinutes` in ms, for the migration (S8 owns the setting). Default 120 minutes. */
+  /** `inbox.parkAfterMinutes` in ms: the migration and the idle rule (#210). `0`: never. Default 120 minutes. */
   parkAfterMs?: () => number;
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -89,6 +114,10 @@ export class ReadStateService implements Disposable {
   /** When each entry's session was first seen ended or gone, for pruning. */
   private goneSince = new Map<string, number>();
   private lastSentAt = new Map<string, number>();
+  /** The live sessions at the last list, for the park rules (#210) and the park timer. */
+  private live = new Map<string, AgentSession>();
+  /** When each live session's last turn ended, as of the last park check: an unpark's `idleMs` is measured from it. */
+  private idleFrom = new Map<string, number>();
   private emitter = new Emitter<void>();
   private timer: unknown;
   private timerAt?: number;
@@ -148,6 +177,14 @@ export class ReadStateService implements Disposable {
         }
         continue;
       }
+      // A park by hand ends when the session works or asks (#210, W9). A new turn ending
+      // clears it below, with the change to unread.
+      if (entry.parked && wakesPark(s)) {
+        const { parked: _p, ...rest } = entry;
+        this.entries.set(s.key, rest);
+        this.dirty = true;
+        this.changed = true;
+      }
       if (snoozeExpired(entry, at)) {
         this.change(s.key, 'unread', 'snooze-expired', { at });
         continue;
@@ -165,6 +202,8 @@ export class ReadStateService implements Disposable {
     }
     const listed = new Set(sessions.map((s) => s.key));
     for (const key of [...this.seen.keys()]) if (!listed.has(key)) this.seen.delete(key);
+    this.live = new Map(sessions.filter((s) => s.status !== 'ended').map((s) => [s.key, s]));
+    this.syncParks(at);
     if (!settling) {
       for (const key of [...this.entries.keys()]) {
         if (live.has(key)) continue;
@@ -184,6 +223,8 @@ export class ReadStateService implements Disposable {
       }
     }
     this.flush();
+    // The idle line moves with every list (a fresh turn, a changed setting): keep the timer on it.
+    this.armTimer();
   }
 
   /**
@@ -199,8 +240,77 @@ export class ReadStateService implements Disposable {
     const same = cur?.read === read && (read !== 'snoozed' || cur.snoozeUntil === opts.until);
     if (same || (!cur && read === 'reviewed')) return 'unchanged';
     this.change(key, read, by, { at, until: opts.until, client: opts.client });
+    // Mark unread or snooze on a parked session takes it out of Parked: the person's doing.
+    this.syncParks(at, { key, client: opts.client });
     this.flush();
     return 'applied';
+  }
+
+  /**
+   * Park by hand (#210): *Park* in the row menu, `aw park`. An unread or snoozed session is
+   * marked reviewed too (`by` says how), since putting it away is dealing with it. A session
+   * working, asking or paused is `refused`: it would come straight back.
+   */
+  park(key: string, by: ReadBy, opts: { client?: AttentionClient } = {}): ParkOutcome {
+    const s = this.live.get(key);
+    if (!s || this.seen.get(key)?.status === 'ended') return 'gone';
+    if (!canPark(s)) return 'refused';
+    const cur = this.entries.get(key);
+    if (cur?.parked && cur.read === 'reviewed') return 'unchanged';
+    const at = this.now();
+    // No entry reads as reviewed already: no read record for that.
+    if (cur && cur.read !== 'reviewed') this.change(key, 'reviewed', by, { at, client: opts.client });
+    this.markParked(key, s, at, 'manual', opts.client);
+    this.flush();
+    return 'applied';
+  }
+
+  /**
+   * *Park everything reviewed* (#210, W7): every reviewed session still in *Your turn*. Never
+   * an unread, working or asking one. How many it parked.
+   */
+  parkReviewed(opts: { client?: AttentionClient } = {}): number {
+    const at = this.now();
+    const minutes = this.parkAfterMinutes();
+    let n = 0;
+    for (const [key, s] of this.live) {
+      const e = this.entries.get(key);
+      if (!e || !sweepable(s, readViewOf(e), at, minutes)) continue;
+      this.markParked(key, s, at, 'sweep', opts.client);
+      n++;
+    }
+    this.flush();
+    return n;
+  }
+
+  /**
+   * Unpark (#210): back to *Your turn*, marked unread so the idle rule does not park it again
+   * at once. `unchanged` when it is not parked.
+   */
+  unpark(key: string, by: ReadBy, opts: { client?: AttentionClient } = {}): ParkOutcome {
+    const s = this.live.get(key);
+    if (!s || this.seen.get(key)?.status === 'ended') return 'gone';
+    const at = this.now();
+    const cur = this.entries.get(key);
+    if (!cur || inboxGroupOf(s, readViewOf(cur), at, { parkAfterMinutes: this.parkAfterMinutes() }) !== 'parked') return 'unchanged';
+    // Unread drops the hand-park flag (`change`), and the sync logs the unpark as the person's.
+    this.change(key, 'unread', by, { at, client: opts.client });
+    this.syncParks(at, { key, client: opts.client });
+    this.flush();
+    return 'applied';
+  }
+
+  /** In the Inbox's Parked group now, by hand or by the idle rule (`aw status`, #210). */
+  isParked(s: AgentSession): boolean {
+    if (s.status === 'ended') return false;
+    return inboxGroupOf(s, this.view(s.key), this.now(), { parkAfterMinutes: this.parkAfterMinutes() }) === 'parked';
+  }
+
+  /** `inbox.parkAfterMinutes` changed: park or let go of what the new line says, now. */
+  recheck(): void {
+    this.syncParks(this.now());
+    this.flush();
+    this.armTimer();
   }
 
   /** A message went to the session from Agent Wrangler (any client): replying is reviewing. */
@@ -245,9 +355,57 @@ export class ReadStateService implements Disposable {
     return this.opts.parkAfterMs?.() ?? 120 * 60_000;
   }
 
+  private parkAfterMinutes(): number {
+    return Math.max(0, this.parkAfterMs()) / 60_000;
+  }
+
+  /** Set the hand-park flag, and log the park unless the idle rule already had (its record stands). */
+  private markParked(key: string, s: AgentSession, at: number, by: 'manual' | 'sweep', client?: AttentionClient): void {
+    const e = this.entries.get(key) ?? withRead(undefined, 'reviewed', at);
+    const logged = e.parkedAt !== undefined;
+    this.entries.set(key, { ...e, parked: true, ...(logged ? {} : { parkedAt: at }) });
+    this.dirty = true;
+    this.changed = true;
+    if (!logged) this.opts.recordPark?.(key, 'parked', by, { ...(client ? { client } : {}), idleMs: idleMsOf(s, at) });
+  }
+
+  /**
+   * Log what moved into or out of Parked since the last check (#210). `inboxGroupOf` decides,
+   * so the daemon's record and every client's view agree. `manual`: the session a person just
+   * acted on, whose move out of Parked is theirs; any other move out is the session's own
+   * (`woke`), or the idle rule letting go (`auto`, see `unparkedBy`).
+   */
+  private syncParks(at: number, manual?: { key: string; client?: AttentionClient }): void {
+    const minutes = this.parkAfterMinutes();
+    for (const [key, s] of this.live) {
+      const hint = manual?.key === key ? 'manual' : 'woke';
+      const client = hint === 'manual' ? manual?.client : undefined;
+      const e = this.entries.get(key);
+      if (!e) continue;
+      const view = readViewOf(e);
+      const group = inboxGroupOf(s, view, at, { parkAfterMinutes: minutes });
+      if (group === 'parked' && e.parkedAt === undefined) {
+        this.entries.set(key, { ...e, parkedAt: at });
+        this.dirty = true;
+        this.opts.recordPark?.(key, 'parked', e.parked ? 'manual' : 'auto', { idleMs: idleMsOf(s, at) });
+      } else if (group !== 'parked' && e.parkedAt !== undefined) {
+        const { parkedAt: _at, ...rest } = e;
+        this.entries.set(key, rest);
+        this.dirty = true;
+        const by = unparkedBy(group, view, hint);
+        const from = this.idleFrom.get(key) ?? turnEndedAt(s);
+        if (by) this.opts.recordPark?.(key, 'unparked', by, { ...(client ? { client } : {}), idleMs: Math.max(0, Math.round(at - from)) });
+      }
+    }
+    this.idleFrom = new Map([...this.live].map(([key, s]) => [key, turnEndedAt(s)]));
+  }
+
   private change(key: string, read: ReadState, by: ReadBy, o: { at: number; until?: number; client?: AttentionClient }): void {
     const prev = this.entries.get(key);
-    this.entries.set(key, withRead(prev, read, o.at, o.until));
+    const next = withRead(prev, read, o.at, o.until);
+    // Unread or snoozed is back on the person's list: a park by hand does not outlive it (#210).
+    if (read !== 'reviewed') delete next.parked;
+    this.entries.set(key, next);
     this.dirty = true;
     this.changed = true;
     const snoozeMs = read === 'snoozed' && o.until !== undefined ? o.until - o.at : undefined;
@@ -273,9 +431,9 @@ export class ReadStateService implements Disposable {
   }
 
   /**
-   * One timer, for the soonest snooze still to end. One already past is left to `observe`
-   * (after a restart, before the first list, there is no session to wake yet), so the timer
-   * never spins on a time that has gone.
+   * One timer, for the soonest snooze still to end or the soonest session to cross the idle
+   * line (#210). One already past is left to `observe` (after a restart, before the first
+   * list, there is no session to wake yet), so the timer never spins on a time that has gone.
    */
   private armTimer(): void {
     const now = this.now();
@@ -283,6 +441,12 @@ export class ReadStateService implements Disposable {
     for (const e of this.entries.values()) {
       const u = e.snoozeUntil;
       if (e.read === 'snoozed' && u !== undefined && u > now && (soonest === undefined || u < soonest)) soonest = u;
+    }
+    const minutes = this.parkAfterMinutes();
+    for (const [key, s] of this.live) {
+      const e = this.entries.get(key);
+      const t = e && e.parkedAt === undefined ? autoParkAt(s, readViewOf(e), minutes) : undefined;
+      if (t !== undefined && t > now && (soonest === undefined || t < soonest)) soonest = t;
     }
     if (soonest === this.timerAt && this.timer !== undefined) return;
     this.stopTimer();
@@ -311,6 +475,8 @@ export class ReadStateService implements Disposable {
       if (!s || s.status === 'ended') continue;
       this.change(key, 'unread', 'snooze-expired', { at });
     }
+    // Time alone parks a session that has sat reviewed past the idle line (#210).
+    this.syncParks(at);
     this.flush();
     this.armTimer();
   }

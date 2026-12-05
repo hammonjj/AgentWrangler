@@ -3434,6 +3434,34 @@ body:has(#app.touch) .projmenu .pmbrowse {
 #app .inbox-fold-body .inbox-group-head { color: var(--vscode-descriptionForeground); }
 #app .inbox-fold-body .inbox-group-head::before { display: none; }
 
+/* the footer row: the fold, then its ⋯ menu (Park everything reviewed, #210) */
+#app .inbox-foot { display: flex; align-items: center; gap: 6px; margin-right: 12px; min-width: 0; }
+#app .inbox-foot .inbox-fold { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#app .inbox-fold-spacer { flex: 1 1 auto; }
+#app .inbox-footmenu-btn {
+  flex: 0 0 auto; min-width: 44px; min-height: 44px; margin-top: 8px; font: inherit; font-size: 16px; cursor: pointer;
+  background: transparent; color: var(--vscode-descriptionForeground);
+  border: 1px solid var(--vscode-widget-border); border-radius: 8px;
+}
+#app .inbox-footmenu-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
+#app .inbox-footmenu-btn:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+#app .inbox-footmenu {
+  margin: 4px 12px 6px auto; width: max-content; max-width: calc(100% - 24px); padding: 4px; border-radius: 5px;
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background, #252526));
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+}
+#app .inbox-footmenu .rmrow {
+  display: block; width: 100%; padding: 6px 10px; text-align: left; background: transparent; border: none; border-radius: 3px;
+  color: inherit; font: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#app .inbox-footmenu .rmrow:hover, #app .inbox-footmenu .rmrow:focus-visible {
+  background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-menu-selectionForeground, var(--vscode-foreground));
+}
+#app.touch .inbox-footmenu .rmrow { min-height: 44px; }
+
 #app .inbox-empty { padding: 24px 16px; color: var(--vscode-descriptionForeground); }
 
 /* narrow pane (< 720px measured on the pane) */

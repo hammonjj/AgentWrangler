@@ -34,6 +34,7 @@ import type { ConvBlock } from '../../shared/conversation';
 import type { MissionInspection } from '../../shared/orchestration/missionGrant';
 import type { MissionFinish } from '../../shared/orchestration/types';
 import type { ReadOutcome, ReadState } from '../../shared/readState';
+import type { ParkOutcome } from '../../shared/parking';
 
 export const CONTROL_PROTOCOL_VERSION = 1;
 /** Beside the host sockets, or in the fallback run directory when that path is too long. */
@@ -54,10 +55,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read', 'park'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read', 'park'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -119,6 +120,11 @@ export interface ControlSession extends ControlSessionRef {
   read?: ReadState;
   /** ms epoch a snooze ends. */
   snoozeUntil?: number;
+  /**
+   * In the Inbox's Parked group (#210), by hand or by the idle rule. Still live: parking stops
+   * no process.
+   */
+  parked?: true;
 }
 
 export interface ControlStatusResult {
@@ -232,6 +238,16 @@ export interface ControlReadResult {
   outcome: ReadOutcome;
   read: ReadState;
   snoozeUntil?: number;
+}
+
+/** `park` (#210): park a session (`park: true`, `aw park`) or unpark it (`aw unpark`), as the row menu does. */
+export interface ControlParkParams extends ControlSessionParams {
+  park: boolean;
+}
+
+export interface ControlParkResult {
+  /** `gone`: not live; `unchanged`: it already was; `refused`: working, asking or paused. */
+  outcome: ParkOutcome;
 }
 
 /**
