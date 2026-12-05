@@ -298,6 +298,10 @@ export class AttentionRecorder implements Disposable {
           return { client, kind: r.kind, feature: routeFeature(r.route), via: 'route' };
         case 'inbox.filter':
           return { client, kind: r.kind, filter: r.filter };
+        case 'inbox.action':
+          return { ...who, client, kind: r.kind, action: r.action, where: r.where };
+        case 'handoff.shown':
+          return { ...who, client, kind: r.kind, read: r.read, evidence: [...r.evidence] };
         case 'notify.clicked': {
           const nid = r.tag ? this.notices.get(r.tag) : undefined;
           return { ...who, client, kind: r.kind, ...(nid ? { nid } : {}) };

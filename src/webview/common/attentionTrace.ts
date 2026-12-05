@@ -11,7 +11,18 @@
  *
  * The clock, the DOM reads and the timer are injected so this is tested without a browser.
  */
-import { newReportId, type AttentionReport, type InboxFilterKind, type PaneVia, type TabRoute, type TabState } from '../../shared/attention';
+import {
+  newReportId,
+  type AttentionReport,
+  type HandoffEvidence,
+  type InboxActionKind,
+  type InboxActionWhere,
+  type InboxFilterKind,
+  type PaneVia,
+  type TabRoute,
+  type TabState,
+} from '../../shared/attention';
+import type { ReadState } from '../../shared/readState';
 
 export interface AttentionTraceEnv {
   now(): number;
@@ -163,6 +174,16 @@ export class AttentionTrace {
   /** The Inbox's project filter changed (#205): which kind, never which project. */
   inboxFilter(filter: InboxFilterKind): void {
     this.send({ kind: 'inbox.filter', filter });
+  }
+
+  /** An action from the Inbox or the handoff card (#208): what and where, never any text. */
+  inboxAction(session: string, action: InboxActionKind, where: InboxActionWhere): void {
+    this.send({ kind: 'inbox.action', session, action, where });
+  }
+
+  /** A handoff card was shown for a finished turn (#208). The pane sends it once per turn. */
+  handoffShown(session: string, read: ReadState, evidence: HandoffEvidence[]): void {
+    this.send({ kind: 'handoff.shown', session, read, evidence });
   }
 
   private featureRoute?: TabRoute;
