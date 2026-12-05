@@ -12,7 +12,7 @@ import { archivePage, subagentPath } from '../claude/conversationArchive';
 import { subagentSteps } from '../claude/subagentSteps';
 import { transcriptPathFor } from '../claude/transcriptHistory';
 import { sessionRef, type AccessRequest, type ActionName, type BoundAccess, type ResourceRef } from '../core/access';
-import { runInRequest } from '../core/requestScope';
+import { currentRequest, runInRequest } from '../core/requestScope';
 import type { TaskBadge } from '../shared/orchestration/taskView';
 import type { MissionOp, MissionsSnapshot } from '../shared/orchestration/missionView';
 import { parseDecision, type RoutingProposalDecision } from '../shared/orchestration/proposalsView';
@@ -23,6 +23,9 @@ import { occupantsOf, occupiesCheckout, sharedCheckouts, type CheckoutEntry } fr
 import type { QuestionView } from '../shared/conversation';
 import { clientReadBy, snoozeUntilFor } from '../shared/readState';
 import type { UsageState } from '../shared/usage';
+import type { AttentionClient } from '../shared/attention';
+import { validMuteMs } from '../shared/notifyPolicy';
+import { clientOf } from '../core/telemetry/attentionRecorder';
 import type { SessionActions } from './actions';
 import type { AgentDirectory } from './agentDirectory';
 import type { JobDirectory } from './jobDirectory';
@@ -33,6 +36,18 @@ import { openTargetFor } from './openTarget';
  * Where the banner's facts come from — the Claude provider, in practice. Kept
  * as an interface so the dashboard never imports provider internals.
  */
+function muteView(until: number | undefined): { until?: number } {
+  return until !== undefined ? { until } : {};
+}
+
+/** The notification policy's mute (#211), as the toolbar needs it. */
+export interface NotifyMuteSource {
+  mutedUntil(): number | undefined;
+  /** `ms` 0 unmutes. `client` is who did it, for the `notify.muted` record. */
+  mute(ms: number, client?: AttentionClient): void;
+  onDidChange(listener: () => void): Disposable;
+}
+
 export interface HookHealthSource {
   readonly hookHealth: HookHealth | undefined;
   onDidChangeHookHealth(listener: () => void): Disposable;
@@ -177,7 +192,10 @@ export class DashboardHost {
     private agents?: AgentDirectory,
     /** Scheduled jobs (#166). */
     private jobs?: JobDirectory,
+    /** The notification policy's mute (#211): the toolbar's bell. */
+    private notices?: NotifyMuteSource,
   ) {
+    if (notices) this.subs.push(notices.onDidChange(() => void this.pushSnapshot()));
     this.subs.push(
       webview.onDidReceiveMessage((m: DashboardToHost) => this.onMessage(m)),
       this.store.onDidUpdate(() => this.pushSnapshot()),
@@ -350,6 +368,7 @@ export class DashboardHost {
         configured: this.settings.get('remote.enabled', false),
         on: this.settings.get('remote.notificationsEnabled', true),
       },
+      ...(this.notices ? { notifyMute: muteView(this.notices.mutedUntil()) } : {}),
       launcher: {
         tasks: this.launcher.taskMenu !== undefined,
         models: this.models.value,
@@ -505,6 +524,12 @@ export class DashboardHost {
           });
         }
         break;
+      case 'muteNotifications': {
+        // The toolbar's bell, or a push notice's *Mute 1h* tapped on a phone (#211).
+        const ms = validMuteMs(m.ms);
+        if (ms !== undefined) this.notices?.mute(ms, clientOf(currentRequest()));
+        break;
+      }
       case 'setRunnerModel':
         if (typeof m.model === 'string') {
           void this.writeSetting('runner.provider', m.provider);
@@ -752,6 +777,8 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
       return { action: 'hooks.install' };
     case 'setDiscordNotifications':
       return { action: 'settings.write', resource: setting('remote.notificationsEnabled') };
+    case 'muteNotifications':
+      return { action: 'notify.mute', resource: setting('notify.mute') };
     case 'setRunnerModel':
       return { action: 'settings.write', resource: setting(m.provider === 'openai' ? 'codexRunner.model' : 'runner.model') };
     case 'setRunnerEffort':

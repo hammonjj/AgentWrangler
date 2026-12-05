@@ -31,6 +31,31 @@ export function onNoticeTap(listener: (tap: NoticeTap) => void): void {
 }
 
 /**
+ * *Mute 1h* pressed on a Web Push notice (#211). The service worker cannot reach the Mac, so
+ * it tells an open page (the relay loader turns that into this event), or opens one with
+ * `?awMute=1` in the address. The dashboard pane sends the mute, as its own bell does.
+ */
+export const NOTICE_MUTE_EVENT = 'aw:notice-mute';
+export const MUTE_PARAM = 'awMute';
+
+export function noteNoticeMute(): void {
+  window.dispatchEvent(new CustomEvent(NOTICE_MUTE_EVENT));
+}
+
+export function onNoticeMute(listener: () => void): void {
+  window.addEventListener(NOTICE_MUTE_EVENT, () => listener());
+}
+
+/** Whether the address asks for a mute, and the address without it (for `replaceState`). */
+export function muteParamOf(search: string): { rest: string } | undefined {
+  const params = new URLSearchParams(search);
+  if (!params.has(MUTE_PARAM)) return undefined;
+  params.delete(MUTE_PARAM);
+  const rest = params.toString();
+  return { rest: rest ? `?${rest}` : '' };
+}
+
+/**
  * The tag a service worker put in the address of a window it opened, or undefined; and the
  * address without it, for `history.replaceState`, so a reload is not a second tap.
  */

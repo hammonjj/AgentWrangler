@@ -303,7 +303,7 @@ including streaming replies, interruption, and approval decisions.
 - **The Project is the repository, not the folder.** A session in a linked worktree (`MyApp-feature`) or a subfolder (`MyApp/packages/web`) shows and groups as `MyApp`, the main checkout's name; the Worktree column says which tree. Outside git it is the folder's own name. A repository at your home folder itself (a dotfiles repo) is ignored, so it does not swallow every folder under home.
 - **Subagents are not rows.** Codex's internal and subagent threads are always left out of the table. Claude Code's subagents never were rows: they live inside their parent's conversation.
 - **A *shared checkout* chip** marks every live session that has another live session in the same checkout — the same main checkout, or the same linked worktree. Two agents there share one index and one working tree, so a commit by one can pick up the other's half-finished edits. Separate worktrees of one repo are not flagged. The tooltip names the other sessions. Claude sessions count until they end. Codex threads never end, so they count only while Agent Wrangler runs them or they are mid-turn. The launcher's folder button turns amber with a ⚠ when the picked folder's checkout is already occupied. Both are warnings only: nothing is blocked.
-- **Waiting vs Done.** Both mean the agent finished its turn and is idle. *Waiting* means its last message asked you something — a question, a choice, "let me know". *Done* means it reported and stopped. The split is read off the reply text (a question mark closing the last paragraph, or a decision phrase), so it is a heuristic that errs towards *Waiting*: unknown or failed turns are always *Waiting*. Done sessions get a green dot, do not count as needing you, and do notify when `notifyOnWaiting` is on.
+- **Waiting vs Done.** Both mean the agent finished its turn and is idle. *Waiting* means its last message asked you something — a question, a choice, "let me know". *Done* means it reported and stopped. The split is read off the reply text (a question mark closing the last paragraph, or a decision phrase), so it is a heuristic that errs towards *Waiting*: unknown or failed turns are always *Waiting*. Done sessions get a green dot and do not count as needing you. Neither Waiting nor Done notifies on finishing: finished work left unread is batched by the [notification policy](#notifications-and-dictation-in-a-browser-141) (#211).
 - **Read state: unread, reviewed, snoozed** (#203, the base of the triage Inbox in `docs/plans/triage-inbox.md`). The core daemon keeps one value per live session, in `state.json`, so this Mac's browser, a paired phone and `aw` all see the same thing. A turn that ends in *Waiting* or *Done* makes the session **unread**, even if it was reviewed before: a new turn is new work. It becomes **reviewed** when you mark it so (row menu *Mark reviewed*, or `aw review`), send it a message from Agent Wrangler, type a prompt to it in a terminal or editor (Claude Code's `UserPromptSubmit` hook; a background task's notification does not count), close it, or archive it. **Snooze** (row menu *Snooze 1 hour*, or `aw snooze <id> 1h|3h|tomorrow`) puts it off; when the time comes it is unread again, including after a daemon restart. Opening a conversation does not change it (a glance is not a review), and neither do permission prompts or questions. A turn that ended while the daemon was stopped is unread when it comes back. At the first start on a build with read state, live *Waiting*/*Done* sessions start unread and everything else reviewed (those idle more than `inbox.parkAfterMinutes`, default 120, start reviewed). Entries for sessions ended or gone for 10 minutes are dropped. Codex threads get the same rules, except that work typed into Codex outside Agent Wrangler is not seen (no prompt hook). The *All sessions* table does not show read state; the Inbox does.
 - **The Inbox** (#205, D3 and D6 in `docs/plans/triage-inbox.md`) is the default view (`#/inbox`, and the bare `#/`). It groups live sessions by what you have to do, not by agent status: **Needs a decision** (a permission prompt, a question or a plan is open; longest wait first), **Your turn** (*Waiting* or *Done*; unread first with a blue dot and a bold title, then the oldest finished turn first), **Running** (busy, possibly stuck, or paused; soonest ETA first), and a folded footer *Parked (n) · Snoozed (n) · Ended (n)* that opens in place. A reviewed *Waiting*/*Done* session idle for `inbox.parkAfterMinutes` (default 120; `0` never) is **parked**: a view state only, no process is stopped, and it comes back by itself when it works, asks or finishes a new turn. Archived sessions are only in *All sessions*. The header counts each group, and project chips above the groups (with counts) filter the list; the choice is remembered per browser. Clicking a row opens its conversation as a table row does, and right-click or a long press opens the same row menu (*Mark reviewed*, *Snooze*…). The *Inbox* link in the bar carries the attention count, the same number as the tab title. With `inbox.enabled` off, `#/` opens the session table exactly as before and `#/inbox` still works. A project filter change writes an `inbox.filter` attention record (`all` or `project`, never the name).
 - **The handoff card** (#208, §5.2 of `docs/plans/triage-inbox.md`) sits above the transcript whenever the conversation's agent has finished a turn (*Waiting* or *Done*, nothing asking), and hides while it works. Unread it is blue and open, with *Finished 12m ago — you haven't reviewed it*; reviewed or snoozed it folds to one quiet line (*Show* opens it). Three columns, stacked on a narrow pane: **What it did** (the reply's opening paragraph; *Show the rest* scrolls to the reply), **What it needs from you** (the question it asked, or *Nothing blocking*, plus a follow-up sentence it named), and **Evidence** (tests passed / failed / no checks run, files changed with lines, each file opening the file viewer, the worktree or branch, and the usage line). Buttons: **Mark reviewed → next** (marks it reviewed on every device; moving to the next item comes with S7), **Open diff** (the turn's edits from the loaded conversation, in the file viewer's diff view), **Snooze 1h**, **More** (snooze 3 hours or until tomorrow 9:00, mark unread), and **Ticket done · close session**, which is the row's × exactly: it asks first only while a turn is in flight, and on a session with nothing to stop it archives instead. It works the same for sessions Agent Wrangler runs and ones it only reads.
@@ -1351,21 +1351,52 @@ the notification focuses the tab and opens that session in its conversation pane
 a tag, so the same ask arriving twice is one notification, and every device is its own: a
 phone and a laptop each get one, and a tab you are looking at is the only one that stays quiet.
 
-Which notices are sent at all is two settings: *Notify when an agent needs you*
-(`notifyOnWaiting`, on by default since #145, so allowing notifications in a tab is the only opt-in) while any tab is connected, and *Notify while no tab is
-open* (`notifyWhenWindowClosed`, on) while none is. Where a sent notice goes:
-
-| Browser tab connected, notifications allowed | Notice goes to |
-|---|---|
-| None | The Mac's own notification (`osascript display notification` from the core daemon; clicking it does nothing) |
-| One or more | Every such tab, which shows it only if hidden or unfocused. The Mac's own notification stays quiet |
-
-A tab that has not asked, was refused, or cannot show notifications does not count: with only
-those connected the Mac's notification still fires. Discord (when remote control is on) posts on
-its own either way and is not part of this. Browser notifications need a secure context:
+Which notices are sent, and where, is the notification policy below. A tab that has not asked,
+was refused, or cannot show notifications is not a channel. Browser notifications need a secure context:
 `http://127.0.0.1` on this Mac, or `https://` on the LAN. On plain http the page says so and
 offers nothing. iPhone Safari only shows web notifications for a page added to the Home Screen,
 and some Android browsers refuse `new Notification()` outside a service worker; neither is built.
+
+**The notification policy (#211).** Every notice the daemon sends goes through one policy
+(`src/shared/notifyPolicy.ts`, applied by `src/app/notifyCenter.ts`), whatever the channel:
+
+- **Asks notify right away**: a permission prompt, a question or a plan.
+- **Finished work waits.** A session that finishes is not announced. Finished work still unread
+  after `notify.staleAfterMinutes` (default 30) is announced in one notice, *3 finished, unread
+  for 30+ min*, and at most one of those goes out per `notify.digestIntervalMinutes` (default
+  30), however much finishes in between. Reviewing a session (or replying, or snoozing it) takes
+  it out. `notify.finishedImmediately` brings the old behaviour back: one notice per finish.
+- **One channel per event.** Each notice goes to the first channel in `notify.channels` (default
+  `tab,push,discord,mac`) that can take it now, never to all of them. *tab*: a connected tab that
+  allows notifications, while you are around (the attention records' presence; when you are
+  away or the Mac slept, the tab is skipped). *push*: Web Push to a paired phone, with remote
+  control on. *discord*: connected. *mac*: the core daemon has no banner of its own (#161), so
+  this is never available today. The app's own notices (missions, jobs, task proposals, PR
+  sweeps) follow the same order but never go to Discord.
+- **Mute 1h** silences every notice, asks included, for an hour: the bell in the toolbar (click
+  it again to unmute), *Mute 1 hour* under Preferences → Notifications, *Mute 1h* on a Web Push
+  notice (where the browser shows notification actions; iPhone does not), and the *Mute 1h*
+  button on Discord notices and ask cards. The counts in Agent Wrangler keep updating. A mute
+  survives a daemon restart.
+
+How the older switches combine with it: each still turns its own channel off.
+
+| Switch | Off means |
+|---|---|
+| `notifyOnWaiting` (*Notify when an agent needs you*) | No session notices in browser tabs. The app's own notices still use a tab |
+| `notifyWhenWindowClosed` (*Notify while no tab is open*) | With `notifyOnWaiting` also off, no session notice leaves the Mac by push or banner. Either one on keeps push |
+| `remote.notificationsEnabled` (*Post to Discord*, the toolbar's Discord button) | Nothing to Discord: no cards, no notices |
+| `remote.notifyOnDone` (*Say when an agent finishes*) | Discord never carries finished work; asks still can |
+
+Discord's ask cards keep mirroring every open ask as before, so they can be answered from the
+channel. A card only pings phones when Discord was the channel the policy chose for that ask;
+otherwise it is posted silently (Discord's `@silent`), so Discord is no longer a second copy of
+a push. Auto-pause announcements to Discord are outside the policy: everything stopping is
+always news. Tapping a notice opens its conversation (`#/c/<key>`); a digest opens the workbench
+(the Inbox, when it is on). Records: `notify.sent` (with `digestOf` for a digest, which has no
+session), `notify.suppressed {reason: stale-wait | digest-window | muted | channel-dedupe |
+finished-off | no-channel}` and `notify.muted {ms}`; `aw metrics attention` shows them under
+*Notifications (v2)*.
 
 **Dictation.** In a browser the mic button records with the browser's own microphone
 (`MediaRecorder`: webm/opus where there is one, mp4/AAC on Safari), so it is the phone's

@@ -12,7 +12,7 @@
  */
 import { execFile } from 'node:child_process';
 import type { Disposable } from '../events';
-import type { AttentionClient, AttentionReport } from '../../shared/attention';
+import type { AttentionClient, AttentionReport, PresenceState } from '../../shared/attention';
 import { parseHidIdleMs, presenceOf, TAB_ACTIVE_MS, type PresenceTab } from '../../shared/presence';
 import type { AttentionRecorder } from './attentionRecorder';
 
@@ -35,6 +35,8 @@ export class PresenceTracker implements Disposable {
   private hidReadAt = -Infinity;
   private timer: unknown;
   private evaluating?: Promise<void>;
+  /** The last answer, for the notification policy (#211); undefined until one is known. */
+  private last: PresenceState | undefined;
 
   constructor(private readonly opts: PresenceTrackerOptions) {
     this.now = opts.now ?? (() => Date.now());
@@ -50,6 +52,15 @@ export class PresenceTracker implements Disposable {
   dispose(): void {
     if (this.timer !== undefined) (this.opts.clearInterval ?? ((h) => clearInterval(h as NodeJS.Timeout)))(this.timer);
     this.timer = undefined;
+  }
+
+  /**
+   * Is the person around, as last decided (#211): undefined while presence is not measured
+   * (`telemetry.attention` off) or not yet known. The notification policy reads it to skip a
+   * tab nobody is looking at.
+   */
+  current(): PresenceState | undefined {
+    return this.opts.enabled() ? this.last : undefined;
   }
 
   /** A browser's attention report: any report is a sign of life, `tab.visibility` says whether it shows. */
@@ -71,6 +82,7 @@ export class PresenceTracker implements Disposable {
     if (!this.opts.enabled()) return;
     const at = this.now();
     this.opts.recorder.presence('asleep', at - gapMs);
+    this.last = 'asleep';
     // The idle time read before the sleep is stale, and so is what the tabs said.
     this.hidReadAt = -Infinity;
     for (const tab of this.tabs.values()) tab.showing = false;
@@ -100,7 +112,8 @@ export class PresenceTracker implements Disposable {
     if (!Number.isFinite(this.hidReadAt)) return;
     // The idle time keeps growing between reads.
     const hid = this.hidIdleMs === undefined ? undefined : this.hidIdleMs + Math.max(0, now - this.hidReadAt);
-    this.opts.recorder.presence(presenceOf({ now, hidIdleMs: hid, tabs: this.tabs.values() }));
+    this.last = presenceOf({ now, hidIdleMs: hid, tabs: this.tabs.values() });
+    this.opts.recorder.presence(this.last);
   }
 }
 

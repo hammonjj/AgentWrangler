@@ -17,7 +17,7 @@ import type { AgentWranglerApp } from '../app/createApp';
 import { startWebWorkbench, type WebWorkbench } from '../app/webWorkbench';
 import { workbenchUi } from '../app/workbenchHosts';
 import { ClientRegistry } from '../core/clients';
-import { noticeKindOfTag } from '../shared/attention';
+import type { HostNotice } from '../host/hostServices';
 import type { ControlWebLinkResult } from '../core/control/protocol';
 import type { Disposable } from '../core/events';
 import { createDefaultClientBroker } from '../node/clientBroker';
@@ -52,23 +52,30 @@ export function startDaemonClients(opts: DaemonClientsOptions): DaemonClients {
   // Dialogs and the shell go to the client that asked (#126, #140). The Mac's
   // own shell is only for a loopback browser's "Open on this Mac".
   const macShell = createMacShell(log);
-  // Notices (#141): browser tabs, and paired remote devices by Web Push (#177). The host has no
-  // native banner (#161): osascript's is Script Editor's.
-  const toTabs = registry.notifier(local.notify);
+  // Notices (#141, #211): the app's notification policy (`app.notices`) picks one channel per
+  // event. The channels are here: browser tabs, and paired remote devices by Web Push (#177).
+  // The host has no native banner (#161): osascript's is Script Editor's.
+  const native = local.notify;
+  const channels = app.notices.attachChannels({
+    tab: {
+      available: () => registry.notifiable(),
+      // A browser needs a tag to collapse repeats on; each tab hides its copy while it is looked at.
+      send: (n) =>
+        n.tag !== undefined &&
+        registry.notify({ title: n.title, body: n.body, tag: n.tag, ...(n.sessionKey !== undefined ? { sessionKey: n.sessionKey } : {}) }) > 0,
+    },
+    push: {
+      available: () => web?.canRelayPush() === true,
+      send: (n) => n.tag !== undefined && web?.relayPush(n) === true,
+    },
+    ...(native ? { mac: { available: () => true, send: (n: HostNotice) => (native(n), true) } } : {}),
+  });
   host.useBroker({
     ...local,
     dialogs: registry.dialogs,
     shell: registry.shell,
-    notify: (notice) => {
-      const channel = toTabs(notice);
-      const pushed = notice.tag !== undefined ? web?.relayPush(notice) === true : false;
-      // Attention records (#201): "needs you" notices only, and only where one was delivered.
-      const about = noticeKindOfTag(notice.tag);
-      if (about) {
-        if (channel) app.attention.notifySent(about.session, about.notify, channel, notice.tag);
-        if (pushed) app.attention.notifySent(about.session, about.notify, 'push', notice.tag);
-      }
-    },
+    // The app's own notices (missions, jobs, proposals): through the same policy.
+    notify: (notice) => app.notices.other(notice),
   });
   app.attachSurface(registry.surface);
   // Assigned once; the notifier above reads it only when a notice arrives, after this.
@@ -93,6 +100,7 @@ export function startDaemonClients(opts: DaemonClientsOptions): DaemonClients {
     refresh: () => web?.refresh(),
     dispose: () => {
       web?.dispose();
+      channels.dispose();
       host.useBroker(undefined);
     },
   };

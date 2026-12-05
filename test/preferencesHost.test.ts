@@ -426,7 +426,7 @@ describe('PreferencesHost: devices', () => {
       onDidChange: new Emitter<void>().event,
     } as unknown as WebDeviceStore;
     const backend = createPreferencesBackend({
-      app: {} as never,
+      app: { notices: { mutedUntil: () => undefined } } as never,
       host: { settings: {} as never, log: () => undefined } as never,
       lan: { status: () => ({ state: 'off', lines: ['Off.'] }), onDidChange: new Emitter<void>().event },
       devices: store,
@@ -434,7 +434,11 @@ describe('PreferencesHost: devices', () => {
     const listed = backend.webDevices!.list();
     expect(listed).toEqual([{ id: 'a', name: 'Phone', scope: 'lan', createdAt: 1, lastSeen: 2 }]);
     expect(JSON.stringify(listed)).not.toContain(SECRET);
-    expect(backend.status!.read()).toEqual({ 'web.lan.enabled': { ok: true, lines: ['Off.'] } });
+    expect(backend.status!.read()).toEqual({
+      'web.lan.enabled': { ok: true, lines: ['Off.'] },
+      // The mute's state under the channel order (#211).
+      'notify.channels': { ok: true, lines: ['Not muted.'] },
+    });
   });
 });
 

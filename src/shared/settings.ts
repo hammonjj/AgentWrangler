@@ -261,6 +261,45 @@ export const SETTINGS: SettingSpec[] = [
       'Start Agent Wrangler’s background service when you log in, without opening a browser. Either way it is restarted after a crash, never after a stop.',
   },
 
+  // ---- Notifications (#211): one policy for every channel ----
+  {
+    key: 'notify.channels',
+    label: 'Where notifications go',
+    group: 'Notifications',
+    type: 'string',
+    default: 'tab,push,discord,mac',
+    description:
+      'Comma-separated, in order of preference: tab (an open Agent Wrangler tab), push (a paired phone, by Web Push), discord, mac. Each notification goes to the first one that can take it right now, never to all of them. A tab counts only while you are around; a channel left out is never used. Each channel’s own switch still turns it off: the two notify switches under Agents and status, Post to Discord under Experimental.',
+  },
+  {
+    key: 'notify.staleAfterMinutes',
+    label: 'Tell me about finished work after',
+    group: 'Notifications',
+    type: 'number',
+    default: 30,
+    minimum: 1,
+    description:
+      'Minutes. A session that finishes is not announced; finished work you have not reviewed for this long is, in one notice for all of it ("3 finished, unread for 30+ min"). Permission prompts, questions and plans are always announced right away.',
+  },
+  {
+    key: 'notify.digestIntervalMinutes',
+    label: 'At most one finished-work notice every',
+    group: 'Notifications',
+    type: 'number',
+    default: 30,
+    minimum: 1,
+    description: 'Minutes. However much more finishes in between, the next notice about finished work waits this long.',
+  },
+  {
+    key: 'notify.finishedImmediately',
+    label: 'Announce every finish right away',
+    group: 'Notifications',
+    type: 'boolean',
+    default: false,
+    description:
+      'The old behaviour: a notification each time a session finishes, instead of the batched one for work left unread. Still one channel per notification.',
+  },
+
   // ---- Telemetry ----
   {
     key: 'telemetry.enabled',

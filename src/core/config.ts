@@ -41,6 +41,14 @@ export interface WranglerConfig {
   inboxEnabled: boolean;
   /** `inbox.parkAfterMinutes` (#205): reviewed and idle this long parks a session. `0` never auto-parks. */
   inboxParkAfterMinutes: number;
+  /** The notification policy (#211, `src/shared/notifyPolicy.ts`): finished work notifies after this long unread. */
+  notifyStaleAfterMinutes: number;
+  /** At most one stale-work notice per this many minutes. */
+  notifyDigestIntervalMinutes: number;
+  /** Channel preference order, comma-separated: each event goes to the first available. */
+  notifyChannels: string;
+  /** The old behaviour for finished work: a notice per finish, right away. */
+  notifyFinishedImmediately: boolean;
 }
 
 export const DEFAULT_CONFIG: WranglerConfig = {
@@ -88,6 +96,11 @@ export const DEFAULT_CONFIG: WranglerConfig = {
   // The triage inbox (docs/plans/triage-inbox.md §7). Settings UI comes with parking (S8).
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxParkAfterMinutes: DEFAULT_INBOX_SETTINGS.parkAfterMinutes,
+  // D5 (#211): asks right away, finished work only once it has waited half an hour unread.
+  notifyStaleAfterMinutes: 30,
+  notifyDigestIntervalMinutes: 30,
+  notifyChannels: 'tab,push,discord,mac',
+  notifyFinishedImmediately: false,
 };
 
 /** `123, 456` → `['123','456']`, dropping blanks so a trailing comma is harmless. */
@@ -131,6 +144,10 @@ export function readConfig(settings: HostSettings): WranglerConfig {
     remoteAuthorizedUserIds: parseIdList(settings.get('remote.discord.authorizedUserIds', '')),
     remoteNotifyOnDone: settings.get('remote.notifyOnDone', d.remoteNotifyOnDone),
     ...inboxConfig(settings),
+    notifyStaleAfterMinutes: settings.get('notify.staleAfterMinutes', d.notifyStaleAfterMinutes),
+    notifyDigestIntervalMinutes: settings.get('notify.digestIntervalMinutes', d.notifyDigestIntervalMinutes),
+    notifyChannels: settings.get('notify.channels', d.notifyChannels),
+    notifyFinishedImmediately: settings.get('notify.finishedImmediately', d.notifyFinishedImmediately),
   };
 }
 

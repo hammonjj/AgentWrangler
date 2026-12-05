@@ -80,6 +80,8 @@ export interface RelayService extends Disposable {
    * while remote control is on. The same tag within a minute goes once.
    */
   push(notice: HostNotice): boolean;
+  /** Would `push` reach anyone now: remote control on and a device subscribed (#211's channel choice). */
+  canPush(): boolean;
   /** The Mac woke (#186): check the lobby now, or retry a failed sign-in now. */
   wake(): void;
 }
@@ -519,6 +521,7 @@ export function startRelayService(opts: RelayServiceOptions): RelayService {
     onDidChange: (listener) => changed.event(listener),
     build,
     push,
+    canPush: () => settings().enabled && devices.relayPushTargets().length > 0,
     wake: () => {
       if (disposed) return;
       if (state.kind === 'on') return state.link.check('woke from sleep');

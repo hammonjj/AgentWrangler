@@ -8,7 +8,7 @@
  */
 import { formatRoute } from '../../shared/appRoutes';
 import { fromBase64Url, toBase64Url } from '../../shared/relay';
-import { noteNoticeTap } from '../common/noticeTap';
+import { noteNoticeMute, noteNoticeTap } from '../common/noticeTap';
 import type { RelayConnection } from './connection';
 
 let registration: Promise<ServiceWorkerRegistration | undefined> | undefined;
@@ -60,6 +60,8 @@ export function watchPush(): void {
     .catch(() => undefined);
   navigator.serviceWorker.addEventListener('message', (e: MessageEvent) => {
     const m = e.data as { awRelay?: unknown; key?: unknown; tag?: unknown } | null;
+    // *Mute 1h* on a notice (#211): the workbench's dashboard sends it to the Mac.
+    if (m?.awRelay === 'mute') return noteNoticeMute();
     if (m?.awRelay !== 'show') return;
     const key = typeof m.key === 'string' ? m.key : undefined;
     // Told first, so the conversation that follows is put down to the tap (#202).

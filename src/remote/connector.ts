@@ -19,7 +19,7 @@ import { FileAuditLog, type AuditLog } from './audit';
 import { DiscordTransport } from './discord/transport';
 import { MirrorStore } from './mirrorStore';
 import { auditFile, mirrorFile } from './paths';
-import { RemoteControlService, type PermissionActions, type RemoteConfig, type SessionSnapshot } from './service';
+import { RemoteControlService, type PermissionActions, type RemoteConfig, type RemoteNoticeHooks, type SessionSnapshot } from './service';
 import type { RemoteTransport } from './transport';
 import type { RemoteNotice } from '../shared/remote';
 
@@ -32,6 +32,8 @@ export interface RemoteConnectorOptions {
   mirrorFile?: string;
   audit?: AuditLog;
   authorize?: Authorizer;
+  /** The notification policy (#211): which ask cards ping, and *Mute 1h*. */
+  notices?: RemoteNoticeHooks;
 }
 
 /** What the connection follows: the settings, the home to fold, and the token (absent: none). */
@@ -61,6 +63,7 @@ export class RemoteConnector {
       opts.audit ?? new FileAuditLog(auditFile()),
       opts.log,
       opts.authorize,
+      opts.notices,
     );
   }
 
