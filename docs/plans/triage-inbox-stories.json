@@ -1,0 +1,161 @@
+[
+{
+"key": "S0",
+"title": "Metrics groundwork before the overhaul",
+"effort": "M",
+"labels": [
+"feature",
+"metrics"
+],
+"blockedBy": [],
+"body": "## Purpose\n Measure what the baseline couldn't, before any UX changes, so the before/after\ncomparison is fair.\n\n## Scope\n\n- `prompt.submitted {where}` from `UserPromptSubmit` hook events and from Agent Wrangler sends.\n- `presence` records from tab visibility, Mac HID idle and the sleep watcher.\n- `notify.sent.group`: one id shared by every channel that delivers the same event. Verify that\n  a tapped Web Push notification reports `notify.clicked`, and fix it if not.\n- Record the Done reason on `status.changed`. Fix `unknown` project attribution.\n- Report: the active-time first look, outside work and by-hour-of-day sections, plus\n  `--until`, `--compare` and `--snapshot` (§8.3, §8.1).\n- The golden test for the v1 report (§8.1).\n\n## Acceptance criteria\n\n- [ ] Each new record is written with the fields in §8.2, and nothing else (a test enumerates the fields).\n- [ ] A push tap produces `notify.clicked` with the `nid`, or the README says why a channel can't report one.\n- [ ] One event delivered to push and Discord produces two `notify.sent` records sharing one `group`.\n- [ ] `aw metrics attention --compare baseline.json` prints v1 figures side by side, with the change.\n- [ ] The golden v1 report test passes, and no existing report figure changes for the same input.\n- [ ] `telemetry.attention` off still stops every write, the new kinds included.\n\n## Effort\n M: additive records and report sections. Uncertainty: HID idle from a LaunchAgent\n(`ioreg` `HIDIdleTime` works without extra permissions; confirm).\n\nSpec: `docs/plans/triage-inbox.md` §10 S0 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S1",
+"title": "Read state in the daemon",
+"effort": "M",
+"labels": [
+"feature"
+],
+"blockedBy": [],
+"body": "## Purpose\n Unread, reviewed and snoozed, owned by the daemon and shared by every client. This\nis D2 and the base of everything else.\n\n## Scope\n\n- A read-state store (persisted in `state.json`, keyed by session key, pruned with ended sessions).\n- Transitions exactly as the §3 table, including the outside-prompt and close/archive rules and\n  the first-run migration.\n- Actions `session.markReviewed`, `session.snooze {until}` and `session.markUnread` through\n  `authorize()` and `SessionActions`, available from the browser, `aw`\n  (`aw review <key>`, `aw snooze <key> [1h|3h|tomorrow]`) and Discord's existing session commands\n  where they fit.\n- Expose `read` and `snoozeUntil` on the session wire model.\n- `session.read` records.\n\n## Acceptance criteria\n\n- [ ] A turn ending in `waiting` or `done` sets `unread`, including on a previously reviewed session.\n- [ ] Opening a conversation does not change `read`.\n- [ ] Mark reviewed on a laptop shows reviewed on a paired phone within one snapshot.\n- [ ] A `UserPromptSubmit` from a terminal marks the session reviewed `by: outside` (W5).\n- [ ] A snooze expires to `unread` at `snoozeUntil`, including after a daemon restart (W8).\n- [ ] Read state survives a daemon restart, and ended sessions' entries are pruned.\n- [ ] Every transition writes one `session.read` record.\n\n## Effort\n M. Uncertainty: low. The hook stream and session store already carry what's needed.\n\nSpec: `docs/plans/triage-inbox.md` §10 S1 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S2",
+"title": "One attention count everywhere",
+"effort": "S",
+"labels": [
+"feature"
+],
+"blockedBy": [
+"S1"
+],
+"body": "## Purpose\n D1: the badge, title and counts include unread finished work.\n\n## Scope\n Change `attentionTotal` in `src/shared/tabAttention.ts` (asks + unread\n`waiting`/`done` − snoozed − archived + mission attention). Use it for the tab title, favicon,\nInbox nav badge, phone bottom bar and `aw status`. Keep a function for the v1 count, because the\nattention recorder's `load.sample.attention` must keep its v1 meaning: add `attentionV2` as a\nnew field instead.\n\n## Acceptance criteria\n\n- [ ] With 1 permission ask, 2 unread done and 1 reviewed done, the title reads `(3) …` and the badge 3.\n- [ ] Snoozed and archived sessions don't count. A snooze expiring raises the count.\n- [ ] `load.sample` keeps `attention` (v1) unchanged and adds `attentionV2`.\n- [ ] `aw status` shows the same number as the tab.\n\n## Effort\n S.\n\nSpec: `docs/plans/triage-inbox.md` §10 S2 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S3",
+"title": "The Inbox route and its groups",
+"effort": "L",
+"labels": [
+"feature",
+"ui"
+],
+"blockedBy": [
+"S1"
+],
+"body": "## Purpose\n D3 and D6: the default view groups by what the person has to do.\n\n## Scope\n\n- `src/shared/inbox.ts`: `inboxGroupOf` and the sort order from §3, pure and tested.\n- Route `#/inbox` (bare `#/` when `inbox.enabled`). Rename the Sessions tab to *All sessions*;\n  it otherwise doesn't change.\n- Inbox list: header with counts, project filter chips (with counts; the filter is remembered per\n  browser), the groups *Needs a decision*, *Your turn* and *Running*, and the folded footer\n  *Parked (n) · Snoozed (n) · Ended (n)* that expands in place.\n- Rows use the existing row data for now: chip, title, age and dot. The summary and evidence\n  lines come in S4.\n- Selection and opening reuse the existing row-click path (and its `pane.opened` `via: row`).\n- `inbox.filter` records.\n- Look: `reference/01-inbox-desktop.png` (left), `triage-inbox.css` §inbox.\n\n## Acceptance criteria\n\n- [ ] Every row of the §3 group table has a unit test, including archived and paused.\n- [ ] W1's layout: decisions on top, unread first in *Your turn*, footer counts right.\n- [ ] A session changing status moves group within one snapshot, with no reload.\n- [ ] At a 300px pane, title, chip, age and dot are visible and nothing overflows.\n- [ ] With `inbox.enabled` off, `#/` opens the old table exactly as before.\n- [ ] Light and dark themes both pass contrast on headings, chips and dots.\n\n## Effort\n L: a new view in the largest webview file. Uncertainty: moderate, since\n`dashboard/main.ts` is about 2,600 lines, so put the Inbox in its own module (`dashboard/inbox.ts`).\n\nSpec: `docs/plans/triage-inbox.md` §10 S3 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S4",
+"title": "Inbox rows: summary, evidence and inline asks",
+"effort": "M",
+"labels": [
+"feature",
+"ui"
+],
+"blockedBy": [
+"S3",
+"S5"
+],
+"body": "## Purpose\n Answer the glance from the row: 31% of opens are under 10 s.\n\n## Scope\n Summary line and evidence line (§5.1) from S5's data. Inline Allow, Deny and Always\nallow for permission rows, and Reply and Snooze for questions and plans, through\n`approvals.ts`. Running rows in compact form with the ETA bar. Row tooltip with the full\nsummary and evidence. `inbox.action {where: row}` and `row.peek` records.\n\n## Acceptance criteria\n\n- [ ] Allow on a row answers through `approvals.ts`. A second client sees it answered. A late answer is told *already answered*.\n- [ ] Evidence shows `✓ tests` only when a test-like command ran in that turn and exited 0, and `✗ tests` on non-zero. Otherwise *no checks run*.\n- [ ] No reply text, command text or file name is written to any log.\n- [ ] At a narrow pane the evidence line hides and the summary wraps to two lines.\n- [ ] W4 passes on a phone (James checks it).\n\n## Effort\n M.\n\nSpec: `docs/plans/triage-inbox.md` §10 S4 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S5",
+"title": "Turn digest: what the agent did, in data",
+"effort": "M",
+"labels": [
+"feature"
+],
+"blockedBy": [],
+"body": "## Purpose\n One source for the row summary and the handoff card.\n\n## Scope\n In the daemon, compute a `TurnDigest` per session's last finished turn from the\ntranscript the session view already reads: `lead` (the first sentence and paragraph of the last\nreply, markdown stripped), `ask` (the matched question, if any), `followUp` (a sentence naming\na follow-up, from a short phrase list), `files[]` (paths from Edit, Write and MultiEdit, relative\nto the session folder), `added` and `removed`, `tests` (`pass | fail | none` with the matched\ncommand kind), and `endedAt`. Send it on the session snapshot. Never log it. Claude first; Codex\nwhere its rollout gives the same facts, else empty fields.\n\n## Acceptance criteria\n\n- [ ] Fixtures (synthetic transcripts, `/Users/test/proj` paths) cover: a plain done, a question, a failed test run, no tests, a multi-file edit, and a reply with a follow-up.\n- [ ] A digest is computed once per turn, not per snapshot (test it with a counter).\n- [ ] Missing facts are absent, never guessed or zero.\n\n## Effort\n M. Uncertainty: low. The transcript tail and blocks are already parsed.\n\nSpec: `docs/plans/triage-inbox.md` §10 S5 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S6",
+"title": "The handoff card",
+"effort": "M",
+"labels": [
+"feature",
+"ui"
+],
+"blockedBy": [
+"S1",
+"S5"
+],
+"body": "## Purpose\n Review a finished ticket in one place, then move on.\n\n## Scope\n The card in §5.2 at the top of the conversation pane while the session is in *Your\nturn*. Unread and reviewed styles. Actions *Mark reviewed → next* (needs S7's next; until S7\nmerges it only marks reviewed), *Open diff* (the existing file and diff viewer for the turn's\nfiles), *Snooze 1h* and *Ticket done · close session*. Columns stack at a narrow pane. Add a\nResizeObserver class to `#convApp` the way the table does. `handoff.shown` and\n`inbox.action {where: handoff}` records. Look: `reference/01-inbox-desktop.png` (right),\n`triage-inbox.css` §handoff.\n\n## Acceptance criteria\n\n- [ ] The card shows for `waiting`/`done`, hides while busy, and comes back unread after the next turn.\n- [ ] Mark reviewed changes the card to its reviewed style and clears the dot everywhere.\n- [ ] *Ticket done* closes the session the same way ×/Close does (same confirm rule).\n- [ ] At a 300px conversation pane the columns stack and every button stays reachable.\n- [ ] Works for sessions Agent Wrangler doesn't run (read-only transcript) as well as hosted ones.\n\n## Effort\n M.\n\nSpec: `docs/plans/triage-inbox.md` §10 S6 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S7",
+"title": "Next item, the up-next bar and keyboard shortcuts",
+"effort": "M",
+"labels": [
+"feature",
+"ui"
+],
+"blockedBy": [
+"S3",
+"S6"
+],
+"body": "## Purpose\n Work the queue without hunting through it (W1, W3).\n\n## Scope\n A pure `nextItem(inbox)` (the oldest decision, else the oldest unread turn). N, J, K,\nEnter, R (review then next), S, Shift+S, A, D, X, P, ? and Esc as in §6.2. The up-next bar and\n*All caught up* empty state (§5.3). A shortcut help dialog. `inbox.next` and\n`inbox.action {where: key}` records.\n\n## Acceptance criteria\n\n- [ ] W1 and W3 pass end to end with the keyboard alone.\n- [ ] No shortcut fires while typing in the composer, the `@` picker, a dialog or any input.\n- [ ] A and D act only on a focused permission row, and never on a question or plan.\n- [ ] R on the last unread item shows *All caught up*.\n- [ ] Every shortcut has a visible button, and the strip is hidden on touch and narrow panes.\n\n## Effort\n M.\n\nSpec: `docs/plans/triage-inbox.md` §10 S7 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S8",
+"title": "Parking",
+"effort": "S",
+"labels": [
+"feature"
+],
+"blockedBy": [
+"S1",
+"S3"
+],
+"body": "## Purpose\n D4: the visible list is the working set, not history (15 live → a handful).\n\n## Scope\n Auto-park in `inboxGroupOf` using `inbox.parkAfterMinutes`. A manual *Park* (row\nmenu, P, handoff overflow). *Park everything reviewed* in the footer menu. Wake rules (busy, ask\nor new turn ⇒ back). Persist manual parks with the read state. `session.parked` and\n`session.unparked` records. The new settings in Preferences.\n\n## Acceptance criteria\n\n- [ ] A reviewed, idle session parks after `parkAfterMinutes`, and `0` never auto-parks.\n- [ ] A parked session that starts work shows in *Running* within one snapshot (W9).\n- [ ] *Park everything reviewed* parks only reviewed, non-busy, non-asking sessions (W7).\n- [ ] Parking stops no process, and `aw status` still lists parked sessions as live.\n\n## Effort\n S.\n\nSpec: `docs/plans/triage-inbox.md` §10 S8 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S9",
+"title": "Notifications: asks now, stale work batched, one channel",
+"effort": "M",
+"labels": [
+"feature"
+],
+"blockedBy": [
+"S0",
+"S1"
+],
+"body": "## Purpose\n D5. 289 notices with 0 taps is noise. Make the few that remain worth reading.\n\n## Scope\n One notification policy in the daemon that every channel goes through (tab, Web Push,\nDiscord, Mac banner): asks right away; finished work only after `notify.staleAfterMinutes`\nunread, batched, at most one per `notify.digestIntervalMinutes`; each event to the first\navailable channel in `notify.channels`; *Mute 1h* on every notice. Discord's ask cards (which\nmirror open asks) keep working, but Discord is no longer a second copy of a push. Settings in\nPreferences, plus a README section on how the old switches combine. `notify.sent` (with `group`\nand `digestOf`), `notify.suppressed` and `notify.muted` records.\n\n## Acceptance criteria\n\n- [ ] W2: a finish while a tab is open produces no push, no Discord message and no pop-up.\n- [ ] W6: three unread finishes produce exactly one notice after 30 min, then nothing for 30 min.\n- [ ] One ask produces exactly one delivery (one `notify.sent` per `group`).\n- [ ] Mute 1h suppresses every notice, asks included, for an hour. Each one is logged `notify.suppressed {reason: muted}`, and the in-app count keeps updating.\n- [ ] `notify.finishedImmediately` restores the old behaviour for finished work.\n- [ ] Existing switches (`notifyOnWaiting`, `remote.notificationsEnabled`, …) still turn their channel off.\n\n## Effort\n M. Uncertainty: moderate. Notices are sent from several places today\n(`daemon/clients.ts`, `createApp`'s Discord done notice), and they must all move behind the one\npolicy.\n\nSpec: `docs/plans/triage-inbox.md` §10 S9 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S10",
+"title": "The Inbox on a phone",
+"effort": "M",
+"labels": [
+"feature",
+"ui",
+"phone"
+],
+"blockedBy": [
+"S3",
+"S4",
+"S7"
+],
+"body": "## Purpose\n The same triage loop on the phone, where push arrives.\n\n## Scope\n `reference/03-inbox-phone.png`. Inbox first, *‹ Back* from the conversation. Ask\nbuttons at 44px, side by side. Swipe right to review and left to snooze, with an undo toast and\nthe long-press menu as the equivalent. A bottom bar (Inbox · N, All, Agents, More). The handoff\ncard stacked. A tapped push opens the right row (`pane.opened via: notification`).\n`inbox.action {where: swipe}`.\n\n## Acceptance criteria\n\n- [ ] W4 on a paired phone (James checks it): tap the push → decision → Allow, in two taps.\n- [ ] Every swipe action is also reachable without swiping.\n- [ ] Every touch target is ≥ 44px, the composer stays above the keyboard, and nothing scrolls sideways.\n- [ ] Works over LAN and over the relay.\n\n## Effort\n M.\n\nSpec: `docs/plans/triage-inbox.md` §10 S10 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+},
+{
+"key": "S11",
+"title": "Docs, cleanup and the two-week check",
+"effort": "S",
+"labels": [
+"docs"
+],
+"blockedBy": [
+"S2",
+"S3",
+"S4",
+"S6",
+"S7",
+"S8",
+"S9",
+"S10"
+],
+"body": "## Purpose\n Leave the repo describing what ships, and close the loop on the targets.\n\n## Scope\n README: the Inbox, read state, parking, notification policy, shortcuts, settings, and\nthe new attention records and report sections. Update `docs/product-context.md` §3 and\n`attention-metrics.md` (new kinds, the v1-kept rule). Remove dead code paths the Inbox made\nredundant. Don't remove the *All sessions* table. Write a dated note in this plan with\n`aw metrics attention --since 14d --compare baseline.json` results against §8.4, and open\nissues for misses.\n\n## Acceptance criteria\n\n- [ ] The README's behaviour sections match the shipped UI (spot-check every §6.2 shortcut and §7 setting).\n- [ ] The §8.4 table is filled in with measured values and dated.\n\n## Effort\n S.\n\nSpec: `docs/plans/triage-inbox.md` §10 S11 (decisions §2, state model §3, workflows §4, visual §5–6, metrics §8). Shared definition of done: §10. Reference images are in the issue, never committed."
+}
+]
