@@ -22,9 +22,10 @@ function rig() {
   const sessions = new Map<string, AgentSession>();
   const handles = new Map<string, SessionHandle>();
   const send = vi.fn(async () => 'applied');
-  const add = (id: string) => {
+  // `inStore: false` is a runner started from "+ New" and not sent to yet: no transcript, so no store entry.
+  const add = (id: string, { inStore = true } = {}) => {
     const session = { key: `claude:${id}`, sessionId: id, provider: 'claude', cwd: '/Users/test/proj' } as AgentSession;
-    sessions.set(session.key, session);
+    if (inStore) sessions.set(session.key, session);
     handles.set(id, { provider: 'claude', sessionId: id, liveSession: session, canSend: true,
       composer: { busy: false }, send, onReset: disposable, onAppend: disposable, onPatch: disposable, onComposer: disposable,
       history: async () => ({ blocks: [], truncated: false }), snapshot: () => ({ blocks: [], truncated: false }),
@@ -56,6 +57,26 @@ describe('conversation host send guard (#196)', () => {
     expect(r.result()).not.toHaveProperty('error');
     expect(r.send).toHaveBeenCalledWith('hello', undefined);
     expect(r.lines).toContain(`conversation: web-7 was bound to nothing; bound ${s.key} for a send from its pane`);
+  });
+
+  it('sends to a running conversation that has no store entry yet (new conversation, phone back from sleep)', async () => {
+    const r = rig();
+    const s = r.add('fresh', { inStore: false });
+    r.receive({ type: 'ready', key: s.key });
+    r.submit(s.key);
+    await vi.waitFor(() => expect(r.result()).toMatchObject({ type: 'sendResult', requestId: 'send1' }));
+    expect(r.result()).not.toHaveProperty('error');
+    expect(r.send).toHaveBeenCalledWith('hello', undefined);
+    expect(r.lines.some((l) => l.includes('waiting for'))).toBe(false);
+  });
+
+  it('binds a waited-for key when its runner appears before its store entry', async () => {
+    const r = rig();
+    r.receive({ type: 'ready', key: 'claude:later' });
+    await vi.waitFor(() => expect(r.lines).toContain('conversation: web-7 asked for claude:later, which the store does not have; waiting for it'));
+    r.add('later', { inStore: false });
+    r.storeUpdated();
+    expect(r.host.sessionKey).toBe('claude:later');
   });
 
   it('refuses and logs a send for a key the store does not have', async () => {

@@ -42,7 +42,7 @@ import type { ConversationSource } from './source';
 import { AgentDraftSource } from './agentDraftSource';
 import type { AgentConversations } from '../agentDirectory';
 import type { AgentMemoryPaneView } from '../../shared/durableAgents';
-import { agentIdOfDraftKey } from '../../shared/durableAgents';
+import { agentIdOfDraftKey, refOfKey } from '../../shared/durableAgents';
 import { TranscriptSource } from './transcriptSource';
 
 /**
@@ -320,11 +320,28 @@ export class ConversationHost {
     }
     const session = this.store.get(key);
     if (!session) {
+      // A conversation we are running but that has no transcript yet (one started from
+      // "+ New" and not sent to) is not in the store. The host that started it was bound to
+      // the handle; a fresh host — a phone back from sleep — only has the key.
+      const live = this.liveHandleFor(key);
+      if (live) {
+        this.clearPending();
+        this.showSession(live);
+        return;
+      }
       this.waitFor(key);
       return;
     }
     this.clearPending();
     this.bind({ kind: 'store', key }, session);
+  }
+
+  /** The running session a key names, if we run it. */
+  private liveHandleFor(key: string): SessionHandle | undefined {
+    const ref = refOfKey(key);
+    if (!ref) return undefined;
+    const handle = this.sessions.get(ref.sessionId);
+    return handle?.provider === ref.provider ? handle : undefined;
   }
 
   /**
@@ -500,13 +517,17 @@ export class ConversationHost {
 
   private onStoreUpdate(): void {
     if (this.pendingKey !== undefined) {
-      const waiting = this.store.get(this.pendingKey);
-      if (!waiting) return; // still not scanned, or gone for good
       const key = this.pendingKey;
+      const waiting = this.store.get(key);
+      // A session host that reattaches after a daemon restart brings its runner back
+      // before the conversation has a transcript.
+      const live = waiting ? undefined : this.liveHandleFor(key);
+      if (!waiting && !live) return; // still not scanned, or gone for good
       const waited = Date.now() - this.pendingSince;
       this.clearPending();
       this.log(`bound ${key} after waiting ${(waited / 1000).toFixed(1)} s for it`);
-      this.bind({ kind: 'store', key }, waiting);
+      if (waiting) this.bind({ kind: 'store', key }, waiting);
+      else this.showSession(live!);
       return;
     }
     const binding = this.binding;
