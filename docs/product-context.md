@@ -43,14 +43,26 @@ Its competitor is a wall of terminal tabs.
 
 ## 3. Shape of the thing
 
-- **One page, two panes, a draggable divider.** Left: the session table. Right: the
-  conversation. They are one web page, deliberately, so neither can be closed or rearranged
-  away from the other. Routes in the page's bar: Agents (durable, configured identities, #179), Sessions (the
-  running conversations), Missions, Analytics, Preferences. A
-  second browser tab is the way to watch one agent while browsing others.
+- **One page, two panes, a draggable divider.** Left: the Inbox or the session table. Right:
+  the conversation. They are one web page, deliberately, so neither can be closed or rearranged
+  away from the other. Routes in the page's bar: Agents (durable, configured identities, #179),
+  **Inbox** (the default, #205), All sessions (the table), Jobs, Missions, Analytics,
+  Preferences. A second browser tab is the way to watch one agent while browsing others.
+- **Triage, not a status board** (the triage inbox, #202–#213, `docs/plans/triage-inbox.md`).
+  The Inbox groups live sessions by what the person has to do: *Needs a decision* (asks),
+  *Your turn* (finished, unread first), *Running*, and a folded *Parked · Snoozed · Ended*.
+  Each session has a **read state** (unread / reviewed / snoozed) owned by the daemon and
+  shared by every client; opening a conversation is a look, not a review, and work typed in a
+  terminal counts as reviewed. Reviewed sessions idle past `inbox.parkAfterMinutes` **park**
+  (a view state, no process stops). **One attention count** (asks + unread finished work) drives
+  the title, favicon, Inbox badge, phone bar and `aw status`. A **handoff card** above the
+  transcript says what a finished turn did, what it needs and its evidence. N / R / J / K and
+  friends work the queue on a desktop; swipes do on a phone. **Notifications** follow one
+  policy: asks right away, finished work only once unread for 30 min and batched, one channel
+  per event, *Mute 1h* everywhere. *All sessions* and its status sections stay as they were.
 - **Phones are first-class.** Below a breakpoint the page shows one pane at a time with a Back
-  button, 44px touch targets and long-press for row menus. Any feature proposal must work on a
-  phone or say why it is Mac-only.
+  button, 44px touch targets and long-press for row menus; the Inbox gets a bottom bar and
+  swipes (#212). Any feature proposal must work on a phone or say why it is Mac-only.
 - **Neither pane may assume it has the page.** The table folds columns below 720px measured
   *on the pane*; it is genuinely used at ~300px wide. Any feature proposal must survive a
   narrow pane.
@@ -61,7 +73,7 @@ Its competitor is a wall of terminal tabs.
   ground truth — a row shown as stopped at a permission prompt means one genuinely exists. Transcript
   inference is the always-on fallback and renders with a hollow dot meaning *estimated*.
   Anything that claims certainty must say which tier it came from.
-- **Sections.** The table groups rows: Pinned / Waiting / Possibly stuck / Done / Busy /
+- **Sections.** The *All sessions* table groups rows: Pinned / Waiting / Possibly stuck / Done / Busy /
   Paused / Ended / Archived, plus a second "sections" view for the user's own named
   groupings (everything starts in *Uncategorized*). *Waiting* holds both the `blocked`
   and `waiting` statuses — one instruction, one heading — with permission prompts sorted

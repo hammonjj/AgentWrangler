@@ -39,7 +39,11 @@ Kinds are namespaced and stable. A reader ignores kinds it does not know, so lat
 | `ask.opened` | `ask: permission \| question \| plan`, `askId` | Same diff: a session entering `blocked`, or its pending request id changing |
 | `ask.answered` | `ask`, `askId`, `answer: allow \| always \| deny \| answered \| approved \| changes`, `latencyMs`; or `outside: true` with no client when it was settled where we cannot see (Claude Code's own dialog) | `src/app/approvals.ts` reports every applied answer, from every client, with the client read from the request scope. An ask that closes with no answer through there is written by the diff as `outside` |
 | `session.lifecycle` | `action: started \| ended \| closed \| archived \| unarchived \| paused \| resumed \| taken-over \| released \| assigned \| unassigned`; `where: aw \| terminal \| editor \| other` on `started`; `how: x \| menu` on `closed` | `started`, `ended`, `archived`, `unarchived`, `paused`, `resumed`, `taken-over`, `released`: the diff (new session; status `ended` or gone; the `archived`, `paused` and `runnerOwned` decorations). `closed`: `SessionActions.closeSession` when it really closed. `assigned`/`unassigned`: the durable agents' `assign` |
-| `notify.sent` | `notify: waiting \| done \| ask`, `channel: tab \| mac \| discord \| push` | `daemon/clients.ts` for tabs, the host's own banner and Web Push (only `attention:` notices, and only when one was actually delivered); `createApp`'s done notice for Discord |
+| `notify.sent` | `notify: waiting \| done \| ask`, `channel: tab \| mac \| discord \| push`; `group` (#202: every copy of one event shares the first copy's id); `digestOf` (#211: a digest, with how many sessions it counted, and no `session`) | Since #211, `src/app/notifyCenter.ts` (the one notification policy) for every channel, only when a notice was actually delivered. Before #211: `daemon/clients.ts` for tabs, banner and push, and `createApp`'s done notice for Discord |
+| `notify.suppressed` | `reason: stale-wait \| digest-window \| muted \| channel-dedupe \| finished-off \| no-channel`; `session` when it was about one | `notifyCenter` (#211): a notice the policy held back. `no-channel` (an ask or app notice with nowhere to go) was added during the build |
+| `notify.muted` | `ms` | `notifyCenter` (#211): *Mute 1h* turned on, from any client |
+| `prompt.submitted` | `where: aw \| outside` | #202: the `UserPromptSubmit` hook (`outside`), or a send through Agent Wrangler (`aw`) |
+| `presence` | `state: active \| idle \| away \| asleep` | #202: `PresenceTracker`, on change only |
 | `load.sample` | `live`, `busy`, `permission`, `question`, `plan`, `waiting`, `done`, `stuck`, `paused`, `attention` (`attentionV1`: blocked + waiting, its meaning since #201), `attentionV2` (`attentionTotal`, #204: asks + unread waiting/done, the badge's count; absent on older samples) | The recorder, every 60 s while any session is live; skipped when nothing changed since the last one, but written at least every 10 min |
 | `session.read` | `read: unread \| reviewed \| snoozed`, `by: button \| key \| swipe \| reply \| outside \| close \| archive \| snooze-expired \| migration \| auto`, `snoozeMs` on a snooze; `client` when a person's request caused it | `src/core/readStateService.ts` (#203, triage inbox S1): exactly one per transition, none for a no-op |
 | `session.parked` / `session.unparked` | `by: auto \| manual \| sweep \| woke`, `idleMs` (time since the last turn ended, measured before whatever woke it); `client` when a person's request caused it | `src/core/readStateService.ts` (#210, triage inbox S8). Manual and sweep parks when the action applies. The idle rule (`inbox.parkAfterMinutes`) is a view state, so the service checks `inboxGroupOf` at every list and from a timer armed for the soonest session to cross the line, and persists `parkedAt` so each park is logged once, across restarts. Unpark: `woke` (busy, ask, new turn), `manual` (*Unpark*, *Mark unread*, *Snooze*), `auto` (the setting changed); none when a parked session is archived or ends |
@@ -67,9 +71,10 @@ anything oversized are dropped), admits it through `authorize()` as `attention.r
 | `notify.clicked` | `nid`: the `notify.sent` record it answers, when the daemon still has it |
 | `feature.used` | `route` (same values as `tab.visibility`), recorded as `feature: route.<route>`, `via: route`. Once per entry into a different route, and once when the tab connects (#214) |
 | `inbox.filter` | `filter: all \| project` (#205). Never the project name |
-| `inbox.action` | `action: allow \| deny \| always \| reply \| review \| snooze \| close \| park`, `where: row \| handoff \| menu \| swipe \| key \| notification`, on a session (#207 sends `where: row`; the handoff card, #208, sends `where: handoff` for `review`, `snooze` and `close`). The answer itself is still `ask.answered` |
+| `inbox.action` | `action: allow \| deny \| always \| reply \| review \| snooze \| close \| park`, `where: row \| handoff \| menu \| swipe \| key \| notification`, on a session (#207 sends `where: row`; the handoff card, #208, sends `where: handoff` for `review`, `snooze` and `close`; #209 `where: key`, a strip button counting as its key; #210 `park` from `menu` or `handoff`; #212 `where: swipe`, and `where: menu` for *Mark reviewed* / *Snooze* from an Inbox row's menu). The answer itself is still `ask.answered` |
+| `inbox.next` | `via: key \| button \| after-review \| upnext`, `target: decision \| turn \| none` (#209); `session` only when one opened |
 | `handoff.shown` | `read: unread \| reviewed \| snoozed`, `evidence`: flags `tests`, `files`, or `['none']` (#208). Once per finished turn per tab, when the card is first drawn for it. Never its text |
-| `row.peek` | `how: hover \| tooltip \| expand`, `ms` (#207). A mouse resting on an Inbox row ≥ 600 ms (`tooltip` from 1.5 s) that leaves without opening it; `ms` capped at 60 s. `expand` is reserved for the phone layout |
+| `row.peek` | `how: hover \| tooltip \| expand`, `ms` (#207). A mouse resting on an Inbox row ≥ 600 ms (`tooltip` from 1.5 s) that leaves without opening it; `ms` capped at 60 s. `expand` is reserved: the phone layout (#212) shipped without an expand, so it is never sent |
 
 `via` is known from what caused the conversation to change: the table's row click or a
 keyboard Enter on a row (a DOM event from the table to the shim), the shell's route
@@ -138,3 +143,28 @@ counts as seen live, not as a look.
 - **Report.** After the v1 sections: active-time first look, outside work, why done, by hour
   of day. `--until`, `--compare [file]` (default `attention/snapshots/baseline.json`, never
   committed) and `--snapshot` (`attention/snapshots/YYYY-MM-DD.json`, outside the prune).
+- **Done reasons.** Done already recorded `idle: none` (nothing matched). It was kept as it is
+  for comparability rather than renamed to the plan's `none-matched`.
+
+## The rest of the triage inbox (#203–#213)
+
+Every kind these stories added is in the tables above, at `v: 1`, and additive.
+
+- **The v1-kept rule** (`triage-inbox.md` §8.1). No v1 kind or field changes meaning, and no
+  v1 report figure reads a later kind. Two things look like v1 kinds but are not: a digest
+  (`notify.sent` with `digestOf`) and a `notify.clicked` joined to a digest's group. Both are
+  skipped by every v1 figure (sent, by channel, tapped, record count) and counted only in
+  *Notifications (v2)*. `load.sample.attention` keeps its v1 meaning (blocked + waiting);
+  D1's count is the new `attentionV2`. The golden test pins this: its later-records stream
+  carries every new kind, digests and digest taps included, and the v1 output must not move.
+- **Report sections added after v1**, in the order printed (text and `--json`): *Active-time
+  first look* (`activeFirstLook`), *Outside work* (`outsideWork`), *Why done*, *Notifications
+  (v2)* (`notificationsV2`), *By hour of day* (`byHour`), *Attention (v2) backlog*
+  (`attentionV2`, #204), *Inbox flow* (`inboxFlow`, #209), *Where actions happen*
+  (`actionsWhere`, #209), *Time to review* (`timeToReview`, #213: a turn ending, by the read
+  state's rule, → the next `session.read: reviewed`, by `by`; turns never reviewed),
+  *Parking* (`parking`, #213: parks and unparks by `by`, the parked count at each load sample
+  and live − parked, time-weighted) and *Glances* (`glances`, #213: v1's opens under 10 s next
+  to the `row.peek` count and duration).
+- **`--compare`** reads every numeric leaf of both summaries, v1 sections first, then the rest
+  as v2. Left out on purpose: the window's own times, per-project maps and the hour table.

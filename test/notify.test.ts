@@ -8,10 +8,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ClientRegistry, channelFromDialogs, type ClientChannel } from '../src/core/clients';
+import { ClientRegistry, channelFromDialogs, type ClientChannel, type ClientNotice } from '../src/core/clients';
 import { convertArgs, DictationService, DictationSetupError, SAMPLE_RATE, type DictationDeps } from '../src/core/dictation';
 import { createShellChannel } from '../src/core/web/shellChannel';
-import type { HostDialogs, HostNotice } from '../src/host/hostServices';
+import type { HostDialogs } from '../src/host/hostServices';
 import { parseShellNotice, parseShellToHost, type HostToShell } from '../src/shared/shellProtocol';
 import {
   NoticeDeduper,
@@ -35,50 +35,51 @@ function windowClient(open = true): ClientChannel {
   return channelFromDialogs({ connectionId: 'window', dialogs, isOpen: () => open, navigate: () => undefined });
 }
 
+/**
+ * The tab channel (#141): `notifiable()` says whether a tab can show a notice, `notify()` sends it
+ * to every such tab. Which channel a notice goes to, and collapsing repeats, is the one
+ * notification policy's job since #211 (`notifyCenter.test.ts`).
+ */
 function rig() {
   const registry = new ClientRegistry({ log: () => undefined });
-  const native: HostNotice[] = [];
-  let clock = 1_000_000;
-  const notify = registry.notifier((n) => native.push(n), () => clock);
-  return { registry, native, notify, advance: (ms: number) => (clock += ms) };
+  return { registry, notify: (n: ClientNotice) => registry.notify(n) };
 }
 
-const notice = (tag: string, extra: Partial<HostNotice> = {}): HostNotice => ({ title: 'T', body: 'B', tag, sessionKey: 'claude:s1', ...extra });
+const notice = (tag: string, extra: Partial<ClientNotice> = {}): ClientNotice => ({ title: 'T', body: 'B', tag, sessionKey: 'claude:s1', ...extra });
 
-describe('notice routing', () => {
-  it('no clients: the host notifies', () => {
-    const { notify, native } = rig();
-    notify(notice('a'));
-    expect(native).toHaveLength(1);
+describe('notice routing (the tab channel)', () => {
+  it('no clients: nowhere to show it', () => {
+    const { registry, notify } = rig();
+    expect(registry.notifiable()).toBe(false);
+    expect(notify(notice('a'))).toBe(0);
   });
 
-  it('the window only (no browser): the host notifies, as before', () => {
-    const { registry, notify, native } = rig();
+  it('the window only (no browser): not a tab that can notify', () => {
+    const { registry, notify } = rig();
     registry.register(windowClient());
-    notify(notice('a'));
-    expect(native).toHaveLength(1);
+    expect(registry.notifiable()).toBe(false);
+    expect(notify(notice('a'))).toBe(0);
   });
 
-  it('a browser tab with permission: it is sent the notice and the host stays quiet', () => {
-    const { registry, notify, native } = rig();
+  it('a browser tab with permission: it is sent the notice', () => {
+    const { registry, notify } = rig();
     const tab = browserTab('web-1');
     registry.register(tab.shell.channel);
-    notify(notice('a'));
-    expect(native).toEqual([]);
+    expect(registry.notifiable()).toBe(true);
+    expect(notify(notice('a'))).toBe(1);
     expect(tab.notices()).toEqual([{ type: 'notify', title: 'T', body: 'B', tag: 'a', sessionKey: 'claude:s1' }]);
   });
 
   it('a hidden or visible tab alike is sent it (the tab decides whether to show it); the window beside it changes nothing', () => {
-    const { registry, notify, native } = rig();
+    const { registry, notify } = rig();
     registry.register(windowClient());
     const visible = browserTab('web-1');
     const hidden = browserTab('web-2');
     registry.register(visible.shell.channel);
     registry.register(hidden.shell.channel);
-    notify(notice('a'));
+    expect(notify(notice('a'))).toBe(2);
     expect(visible.notices()).toHaveLength(1);
     expect(hidden.notices()).toHaveLength(1);
-    expect(native).toEqual([]);
   });
 
   it('every device gets its own copy', () => {
@@ -89,71 +90,39 @@ describe('notice routing', () => {
     expect(tabs.map((t) => t.notices().length)).toEqual([1, 1, 1]);
   });
 
-  it('a tab that has not granted permission is not a place for it: the host notifies', () => {
-    const { registry, notify, native } = rig();
+  it('a tab that has not granted permission is not a place for it', () => {
+    const { registry, notify } = rig();
     for (const p of ['default', 'denied', 'unsupported'] as const) registry.register(browserTab(`web-${p}`, p).shell.channel);
-    notify(notice('a'));
-    expect(native).toHaveLength(1);
+    expect(registry.notifiable()).toBe(false);
+    expect(notify(notice('a'))).toBe(0);
   });
 
   it('a tab that has not reported at all is not a place for it', () => {
-    const { registry, notify, native } = rig();
+    const { registry, notify } = rig();
     const silent = createShellChannel({ connectionId: 'web-9', kind: 'lan', post: () => undefined, conversation: () => undefined });
     registry.register(silent.channel);
-    notify(notice('a'));
-    expect(native).toHaveLength(1);
+    expect(registry.notifiable()).toBe(false);
+    expect(notify(notice('a'))).toBe(0);
   });
 
-  it('a tab that disconnects stops being one: back to the host', () => {
-    const { registry, notify, native, advance } = rig();
+  it('a tab that disconnects stops being one', () => {
+    const { registry, notify } = rig();
     const tab = browserTab('web-1');
     const reg = registry.register(tab.shell.channel);
-    notify(notice('a'));
-    expect(native).toEqual([]);
+    expect(notify(notice('a'))).toBe(1);
     reg.dispose();
     tab.shell.dispose();
-    advance(60_000);
-    notify(notice('b'));
-    expect(native).toHaveLength(1);
+    expect(registry.notifiable()).toBe(false);
+    expect(notify(notice('b'))).toBe(0);
   });
 
   it('a revoked permission is honoured at once', () => {
-    const { registry, notify, native } = rig();
+    const { registry, notify } = rig();
     const tab = browserTab('web-1');
     registry.register(tab.shell.channel);
     tab.shell.receive({ type: 'notifications', permission: 'denied' });
-    notify(notice('a'));
-    expect(native).toHaveLength(1);
+    expect(notify(notice('a'))).toBe(0);
     expect(tab.notices()).toEqual([]);
-  });
-
-  it('collapses the same tag arriving twice, and lets it through again later', () => {
-    const { registry, notify, native, advance } = rig();
-    const tab = browserTab('web-1');
-    registry.register(tab.shell.channel);
-    notify(notice('ask-1'));
-    notify(notice('ask-1'));
-    expect(tab.notices()).toHaveLength(1);
-    notify(notice('ask-2'));
-    expect(tab.notices()).toHaveLength(2);
-    advance(10_000);
-    notify(notice('ask-1'));
-    expect(tab.notices()).toHaveLength(3);
-    expect(native).toEqual([]);
-  });
-
-  it('collapses duplicates to the host too', () => {
-    const { notify, native } = rig();
-    notify(notice('a'));
-    notify(notice('a'));
-    expect(native).toHaveLength(1);
-  });
-
-  it('a notice with no tag goes to the host (a browser needs a tag to collapse on)', () => {
-    const { registry, notify, native } = rig();
-    registry.register(browserTab('web-1').shell.channel);
-    notify({ title: 'T', body: 'B' });
-    expect(native).toHaveLength(1);
   });
 
   it('a throwing tab does not stop the others', () => {

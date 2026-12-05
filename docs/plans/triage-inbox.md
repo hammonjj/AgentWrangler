@@ -1,6 +1,7 @@
 # Triage inbox: the Sessions UX overhaul
 
-Date: 2026-12-05. Status: proposed. Stories: §10 (also in `triage-inbox-stories.json`, in the
+Date: 2026-12-05. Status: shipped 2026-12-05 (S0–S10); S11 measurement pending (§8.4, see
+§11 for what changed during the build). Stories: §10 (also in `triage-inbox-stories.json`, in the
 format of `browser-workbench-stories.json`). Builds on the attention metrics (#201,
 `docs/plans/attention-metrics.md`). Reference stylesheet: `triage-inbox.css`.
 
@@ -652,3 +653,32 @@ issues for misses.
 - [ ] The §8.4 table is filled in with measured values and dated.
 
 **Effort.** S.
+
+## 11. As built (2026-12-05)
+
+S0–S10 merged on 2026-12-05, then a review-fix merge (#202–#212). S11 (#213) brought the docs
+in line, added the last report sections and removed dead code. The §8.4 measurement is still to
+do: about two weeks after the install, run `aw metrics attention --since 14d --compare
+<baseline>`, fill in §8.4 with the date, and open issues for misses. Where the build differs
+from the plan above, the build wins:
+
+| Area | Plan | As built |
+|---|---|---|
+| Snooze | Ends when `snoozeUntil` passes | Also ends when the session starts working again (`session.read` `reviewed`, `by: auto`). A snooze set on a question or plan stores that ask's requestId and hides only that ask (#203, #207) |
+| §3 group order | `snoozed` before `busy`/`stuck` | `busy`/`stuck` first: a snoozed session that works shows in *Running* (§3 table updated) |
+| Paused | `running` with its chip | Same, and a paused session's finished turn is left out of the attention count and the digest (#204, #211) |
+| Unread since | First turn end | Moves on with every turn end, so the digest clock starts from the latest turn (#203) |
+| Done reason | Rename to `idle: none-matched` | `idle: none` kept as it was, for comparability, and printed under *Why done* (#202) |
+| `notify.suppressed` | Five reasons | Plus `no-channel`: an ask or app notice with nowhere to go (#211) |
+| `notify.channels` | A JSON list | A comma-separated string, default `tab,push,discord,mac` (#211) |
+| Notice taps | Open the conversation | Land on the Inbox at the row: on a phone a decision stays on the list (Allow is the second tap), a finished turn opens from there; side by side the conversation opens with the row revealed; a digest opens the Inbox (#212) |
+| `?awMute=1` | Mutes | Asks *Mute notifications for 1 hour?* first, since any link could carry it (#211) |
+| Title split | Optional `(2 ask · 3 turn)` | Not added (#204) |
+| Accessibility | `aria-selected` on the open row | `aria-current="true"` (valid on a list item) (#205) |
+| A / D keys | A focused permission ask | Need a row with keyboard focus, never the open conversation alone (#209) |
+| Park | — | *Park* on an unread session marks it reviewed too; *Unpark* brings it back unread; refused while working, asking or paused (#210) |
+| `row.peek {how: expand}` | Phone expand | No expand shipped, so never sent (#212) |
+| Discord | Session commands where they fit | None added: Discord has no session commands, only ask mirrors (#203) |
+| Codex | Same rules | Same, except work typed into Codex outside AW is not seen (no prompt hook), and turn digests have no `tests` (#203, #206) |
+| Report | §8.3 sections | All shipped; *Time to review*, *Parking* and *Glances* came with S11. `--compare` covers every section except the hour table and per-project maps |
+| Dead code | — | `ClientRegistry.notifier()` (the pre-#211 tab-then-banner router) removed in S11 |
