@@ -206,7 +206,11 @@ export interface AgentSession {
   read?: import('./readState').ReadState;
   /** ms epoch a snooze ends, when `read` is `snoozed`. */
   snoozeUntil?: number;
-  /** Parked by hand (S8 of the triage inbox; persisted with the read state). Not set by anything yet. */
+  /**
+   * Parked by hand (#210: *Park*, *Park everything reviewed*; persisted with the read state).
+   * Cleared when it works, asks or finishes a new turn. Parked by the idle rule is not flagged:
+   * `inboxGroupOf` works that out from `inbox.parkAfterMinutes`. Either way no process stops.
+   */
   parked?: boolean;
   /**
    * Its process is stopped (SIGSTOP) and spending nothing until resumed (host

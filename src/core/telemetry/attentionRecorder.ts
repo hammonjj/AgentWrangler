@@ -28,6 +28,7 @@ import {
 } from '../../shared/attention';
 import type { AgentSession } from '../../shared/model';
 import type { ReadBy, ReadState } from '../../shared/readState';
+import type { ParkBy } from '../../shared/parking';
 import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import type { AttentionLog } from './attentionLog';
 
@@ -234,6 +235,17 @@ export class AttentionRecorder implements Disposable {
       read,
       by,
       ...(extra.snoozeMs !== undefined ? { snoozeMs: Math.max(0, Math.round(extra.snoozeMs)) } : {}),
+    });
+  }
+
+  /** A session went into or out of Parked (#210): one record each way, from `ReadStateService`. */
+  parkChanged(key: string, kind: 'parked' | 'unparked', by: ParkBy, extra: { client?: AttentionClient; idleMs: number }): void {
+    this.write(this.now(), {
+      ...this.who(key),
+      ...(extra.client ? { client: extra.client } : {}),
+      kind: kind === 'parked' ? 'session.parked' : 'session.unparked',
+      by,
+      idleMs: Math.max(0, Math.round(extra.idleMs)),
     });
   }
 

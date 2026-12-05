@@ -792,11 +792,19 @@ export function createApp(host: HostServices): AgentWranglerApp {
   const readState = new ReadStateService({
     storage: host.globalState,
     record: (key, read, by, extra) => attention.readChanged(key, read, by, extra),
-    // S8 adds the setting to Preferences; the migration already honours it.
+    // Parking (#210): one `session.parked` / `session.unparked` per move, the idle rule's included.
+    recordPark: (key, kind, by, extra) => attention.parkChanged(key, kind, by, extra),
+    // The migration and the idle rule (Preferences › Inbox).
     parkAfterMs: () => getConfig().inboxParkAfterMinutes * 60_000,
     log,
   });
   host.subscribe(readState);
+  // A changed idle line parks, or lets go of, what it now says, without waiting for a list.
+  host.subscribe(
+    host.settings.onDidChange((affects) => {
+      if (affects('inbox.parkAfterMinutes')) readState.recheck();
+    }),
+  );
   store.useReadState((key) => readState.view(key));
   host.subscribe(readState.onDidChange(() => store.readStateApplied()));
   host.subscribe(provider.onPromptSubmitted((e) => readState.promptSubmitted('claude', e.sessionId)));
@@ -3016,6 +3024,10 @@ export function createApp(host: HostServices): AgentWranglerApp {
       validSnoozeUntil(until, Date.now())
         ? readState.set(key, 'snoozed', clientReadBy(by), { until, client: clientOf(currentRequest()) })
         : 'unchanged',
+    // Parking (#210): a view state in the read state; no process stops.
+    park: (key, by) => readState.park(key, clientReadBy(by), { client: clientOf(currentRequest()) }),
+    unpark: (key, by) => readState.unpark(key, clientReadBy(by), { client: clientOf(currentRequest()) }),
+    parkReviewed: () => readState.parkReviewed({ client: clientOf(currentRequest()) }),
   };
 
   // One microphone, so one recorder for the whole process however many panes are open.

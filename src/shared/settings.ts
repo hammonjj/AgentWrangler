@@ -261,6 +261,27 @@ export const SETTINGS: SettingSpec[] = [
       'Start Agent Wrangler’s background service when you log in, without opening a browser. Either way it is restarted after a crash, never after a stop.',
   },
 
+  // ---- Inbox (docs/plans/triage-inbox.md §7; #205, #210) ----
+  {
+    key: 'inbox.enabled',
+    label: 'Open the Inbox first',
+    group: 'Inbox',
+    type: 'boolean',
+    default: true,
+    description:
+      'The workbench opens on the Inbox: sessions grouped by what you have to do (Needs a decision, Your turn, Running). Off, it opens on All sessions, the table, as before. The Inbox stays one click away either way.',
+  },
+  {
+    key: 'inbox.parkAfterMinutes',
+    label: 'Park reviewed sessions after (minutes)',
+    group: 'Inbox',
+    type: 'number',
+    default: 120,
+    minimum: 0,
+    description:
+      'A session you have reviewed that sits idle this long moves to Parked, at the foot of the Inbox, so the list shows what still needs you. Parking stops nothing: the session stays live, and it comes back by itself when it starts working, asks something or finishes a new turn. 0 = never park on time alone (Park in a row menu and Park everything reviewed still work).',
+  },
+
   // ---- Telemetry ----
   {
     key: 'telemetry.enabled',

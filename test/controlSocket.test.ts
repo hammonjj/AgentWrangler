@@ -89,6 +89,10 @@ function fakeBackend() {
       calls.push(`read ${ref} ${read} ${until ?? '-'}`);
       return { outcome: 'applied', read, ...(until !== undefined ? { snoozeUntil: until } : {}) };
     },
+    setParked: (ref, park) => {
+      calls.push(`park ${ref} ${park}`);
+      return { outcome: 'applied' };
+    },
     projects: () => [],
     proposeTask: async (p) => {
       origins.push(p.origin);
@@ -433,6 +437,20 @@ describe('control socket', () => {
     expect(fake.calls).toEqual(['read claude:abcd1234 reviewed -', `read claude:abcd1234 snoozed ${until}`]);
     server!.stopMutations();
     expect(await codeOf(client.request('read', { ref: 'claude:abcd1234', read: 'unread' }))).toBe(RPC_UNSUPPORTED);
+    client.close();
+  });
+
+  it('park (#210) checks its flag, reaches the backend, and is a mutation', async () => {
+    const fake = fakeBackend();
+    await serve(fake.backend);
+    const client = (await ControlClient.connect(dirs, { build: 'test' }))!;
+    expect(await client.request('park', { ref: 'claude:abcd1234', park: true })).toEqual({ outcome: 'applied' });
+    expect(await client.request('park', { ref: 'claude:abcd1234', park: false })).toEqual({ outcome: 'applied' });
+    expect(await codeOf(client.request('park', { ref: 'claude:abcd1234', park: 'yes' }))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('park', { park: true }))).toBe(RPC_INVALID_PARAMS);
+    expect(fake.calls).toEqual(['park claude:abcd1234 true', 'park claude:abcd1234 false']);
+    server!.stopMutations();
+    expect(await codeOf(client.request('park', { ref: 'claude:abcd1234', park: true }))).toBe(RPC_UNSUPPORTED);
     client.close();
   });
 

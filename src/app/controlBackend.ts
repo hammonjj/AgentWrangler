@@ -96,6 +96,8 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     blockedOn: s.status === 'blocked' ? s.blockedReason : undefined,
     ...(s.read ? { read: s.read } : {}),
     ...(s.snoozeUntil !== undefined ? { snoozeUntil: s.snoozeUntil } : {}),
+    // Parked (#210) is a view state: the row stays live, with its process untouched.
+    ...(app.readState.isParked(s) ? { parked: true as const } : {}),
   });
 
   /** Any row, archived or not: a command naming an id means that id. */
@@ -267,6 +269,13 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       const outcome = app.readState.set(s.key, read, 'button', { until, client: 'cli' });
       const view = app.readState.view(s.key);
       return { outcome, read: view.read, ...(view.snoozeUntil !== undefined ? { snoozeUntil: view.snoozeUntil } : {}) };
+    },
+
+    setParked(ref, park) {
+      const s = find(ref);
+      admit(park ? 'session.park' : 'session.unpark', s.key);
+      const outcome = park ? app.readState.park(s.key, 'button', { client: 'cli' }) : app.readState.unpark(s.key, 'button', { client: 'cli' });
+      return { outcome };
     },
 
     rename(ref, name) {

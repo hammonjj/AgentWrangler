@@ -14,6 +14,7 @@
  */
 
 import type { ReadBy, ReadState } from './readState';
+import type { ParkBy } from './parking';
 
 export const ATTENTION_VERSION = 1;
 
@@ -108,6 +109,12 @@ export type AttentionRecord = Base &
     | { kind: 'notify.clicked'; nid?: string }
     /** Triage read state (#203): one per transition. `snoozeMs`: how long a snooze was set for. */
     | { kind: 'session.read'; read: ReadState; by: ReadBy; snoozeMs?: number }
+    /**
+     * Parking (#210, §8.2): a session went into or out of the Inbox's Parked group. `idleMs`: how
+     * long it had been idle since its last turn ended, measured before whatever woke it.
+     */
+    | { kind: 'session.parked'; by: ParkBy; idleMs: number }
+    | { kind: 'session.unparked'; by: ParkBy; idleMs: number }
     /** A feature was used (#214): `feature` is a fixed name (`route.missions`, `cli.job.add`), never an argument. */
     | { kind: 'feature.used'; feature: string; via: FeatureVia }
     /** The Inbox's project filter was changed (#205, §8.2). No project name. */

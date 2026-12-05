@@ -33,6 +33,7 @@ import {
   type ControlProject,
   type ControlRenameResult,
   type ControlReadResult,
+  type ControlParkResult,
   type ControlSendResult,
   type ControlSession,
   type ControlSessionClosed,
@@ -107,6 +108,8 @@ export interface ControlBackend {
   rename(ref: string, name: string): ControlRenameResult;
   /** Triage read state (#203): reviewed, unread, or snoozed until `until`. */
   setRead(ref: string, read: ReadState, until?: number): ControlReadResult;
+  /** Parking (#210): park (`true`) or unpark (`false`), as the row menu does. */
+  setParked(ref: string, park: boolean): ControlParkResult;
   projects(): ControlProject[];
   /** A task proposal the user accepts in the app (#80). Throws `ControlError` when orchestration is off. */
   proposeTask(params: ControlTaskProposeParams): Promise<ControlTaskProposeResult>;
@@ -315,6 +318,10 @@ export class ControlServer implements Disposable {
           throw new ControlError(RPC_INVALID_PARAMS, 'until must be a time in the next 30 days');
         }
         return backend.setRead(ref(p), p.read, p.read === 'snoozed' ? (p.until as number) : undefined) satisfies ControlReadResult;
+      }
+      case 'park': {
+        if (typeof p.park !== 'boolean') throw new ControlError(RPC_INVALID_PARAMS, 'park must be true or false');
+        return backend.setParked(ref(p), p.park) satisfies ControlParkResult;
       }
       case 'projects':
         return { projects: backend.projects() };

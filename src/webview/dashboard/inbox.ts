@@ -25,11 +25,13 @@ import {
   inboxCountsText,
   isUnread,
   projectHue,
+  sessionReadView,
   type InboxFilter,
   type InboxGroup,
   type InboxSettings,
   type InboxView,
 } from '../../shared/inbox';
+import { sweepable } from '../../shared/parking';
 import { displayTitle, etaText, formatAge, projectGroupOf, workingElapsedMs, type SessionDTO } from '../../shared/model';
 
 function esc(s: string): string {
@@ -43,6 +45,8 @@ export interface InboxUiState {
   filter: InboxFilter;
   /** The folded footer is open. */
   foldOpen: boolean;
+  /** The footer's ⋯ menu (*Park everything reviewed*, #210) is open. */
+  footMenuOpen?: boolean;
   /** The conversation the pane is showing: its row is marked as the open one. */
   selectedKey?: string;
 }
@@ -160,13 +164,34 @@ function filtersHtml(view: InboxView<SessionDTO>, ui: InboxUiState): string {
   return `<div class="inbox-filters" role="group" aria-label="Filter by project">${chip('All', view.total, undefined)}${view.projects.map((p) => chip(p.name, p.count, p.name)).join('')}</div>`;
 }
 
-function foldHtml(view: InboxView<SessionDTO>, ctx: InboxRenderContext): string {
+/**
+ * The footer: the fold (*Parked · Snoozed · Ended*) and its menu (#210), which holds
+ * *Park everything reviewed* while anything reviewed is still in *Your turn*. The sweep counts
+ * every project, whatever the filter, and so does the daemon's action.
+ */
+function foldHtml(view: InboxView<SessionDTO>, ctx: InboxRenderContext, sweepable: number): string {
   const parts = INBOX_FOLD_GROUPS.filter((g) => view.groups[g].length > 0).map((g) => `${INBOX_GROUP_LABEL[g]} (${view.groups[g].length})`);
-  if (parts.length === 0) return '';
+  if (parts.length === 0 && sweepable === 0) return '';
   const open = ctx.ui.foldOpen;
-  const button = `<button type="button" class="inbox-fold" data-inbox-fold aria-expanded="${open}" aria-controls="inboxFoldBody" data-fk="ifold"><span class="twist" aria-hidden="true">${open ? '▾' : '▸'}</span> ${esc(parts.join(' · '))}</button>`;
-  const body = open ? `<div class="inbox-fold-body" id="inboxFoldBody">${INBOX_FOLD_GROUPS.map((g) => groupHtml(view, g, ctx)).join('')}</div>` : '';
-  return button + body;
+  const button =
+    parts.length > 0
+      ? `<button type="button" class="inbox-fold" data-inbox-fold aria-expanded="${open}" aria-controls="inboxFoldBody" data-fk="ifold"><span class="twist" aria-hidden="true">${open ? '▾' : '▸'}</span> ${esc(parts.join(' · '))}</button>`
+      : '<span class="inbox-fold-spacer"></span>';
+  const menuOpen = ctx.ui.footMenuOpen === true && sweepable > 0;
+  const menuButton =
+    sweepable > 0
+      ? `<button type="button" class="inbox-footmenu-btn" data-inbox-footmenu aria-haspopup="menu" aria-expanded="${menuOpen}" aria-label="More Inbox actions" title="More Inbox actions" data-fk="ifootmenu">⋯</button>`
+      : '';
+  const menu = menuOpen
+    ? `<div class="inbox-footmenu" role="menu" aria-label="Inbox actions"><button type="button" class="rmrow" role="menuitem" data-inbox-parkall data-fk="iparkall" title="Put every reviewed session in Your turn away in Parked. Nothing stops; each comes back by itself when it works, asks or finishes a new turn.">Park everything reviewed (${sweepable})</button></div>`
+    : '';
+  const body = open && parts.length > 0 ? `<div class="inbox-fold-body" id="inboxFoldBody">${INBOX_FOLD_GROUPS.map((g) => groupHtml(view, g, ctx)).join('')}</div>` : '';
+  return `<div class="inbox-foot">${button}${menuButton}</div>${menu}${body}`;
+}
+
+/** How many sessions *Park everything reviewed* would take, across every project. */
+export function sweepableCount(sessions: readonly SessionDTO[], settings: Pick<InboxSettings, 'parkAfterMinutes'>, now: number): number {
+  return sessions.filter((s) => sweepable(s, sessionReadView(s), now, settings.parkAfterMinutes)).length;
 }
 
 /** The Inbox for one snapshot. */
@@ -177,7 +202,7 @@ export function inboxHtml(sessions: readonly SessionDTO[], settings: Pick<InboxS
   const main = working
     ? INBOX_MAIN_GROUPS.map((g) => groupHtml(view, g, ctx)).join('')
     : `<div class="inbox-empty">${ctx.ui.filter.project !== undefined ? 'Nothing here for this project.' : 'All caught up.'}</div>`;
-  return `<div class="inbox">${head}${filtersHtml(view, ctx.ui)}${main}${foldHtml(view, ctx)}</div>`;
+  return `<div class="inbox">${head}${filtersHtml(view, ctx.ui)}${main}${foldHtml(view, ctx, sweepableCount(sessions, settings, ctx.now))}</div>`;
 }
 
 /** Which keys are in which group: when it changes between ticks, the view is redrawn. */
@@ -188,10 +213,19 @@ export function inboxSignature(sessions: readonly SessionDTO[], settings: Pick<I
 }
 
 /** What a click inside the Inbox means. */
-export type InboxIntent = { type: 'filter'; project?: string } | { type: 'fold' } | { type: 'open'; key: string };
+export type InboxIntent =
+  | { type: 'filter'; project?: string }
+  | { type: 'fold' }
+  | { type: 'open'; key: string }
+  /** The footer's ⋯ menu opened or closed (#210). */
+  | { type: 'footMenu' }
+  /** *Park everything reviewed* (#210). */
+  | { type: 'parkReviewed' };
 
 export function inboxClick(target: HTMLElement): InboxIntent | undefined {
   if (!target.closest('.inbox')) return undefined;
+  if (target.closest('[data-inbox-parkall]')) return { type: 'parkReviewed' };
+  if (target.closest('[data-inbox-footmenu]')) return { type: 'footMenu' };
   const filter = target.closest<HTMLElement>('[data-inbox-filter]');
   if (filter) {
     const project = filter.dataset.inboxFilter;

@@ -389,7 +389,7 @@ function rowMenuHtml(): string {
   const s = sessions.find((x) => x.key === rowMenu!.key);
   if (!s) return '';
 
-  const items = rowMenuItems(s);
+  const items = rowMenuItems(s, { now: Date.now(), parkAfterMinutes: inboxSettings.parkAfterMinutes });
   // Durable agents (#181): give this conversation to an agent, or take it off the one that has it.
   const agentRows = [
     ...(s.durableAgent
@@ -2172,6 +2172,18 @@ app.addEventListener('click', (e) => {
     }
     if (intent?.type === 'fold') {
       inboxUi.foldOpen = !inboxUi.foldOpen;
+      render();
+      return;
+    }
+    // The footer's ⋯ menu and its *Park everything reviewed* (#210).
+    if (intent?.type === 'footMenu') {
+      inboxUi.footMenuOpen = !inboxUi.footMenuOpen;
+      render();
+      return;
+    }
+    if (intent?.type === 'parkReviewed') {
+      inboxUi.footMenuOpen = false;
+      post({ type: 'parkReviewed' });
       render();
       return;
     }

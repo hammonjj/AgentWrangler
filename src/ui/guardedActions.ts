@@ -34,6 +34,9 @@ export const SESSION_ACTION_NAMES: { readonly [K in keyof SessionActions]: Actio
   markReviewed: 'session.markReviewed',
   markUnread: 'session.markUnread',
   snooze: 'session.snooze',
+  park: 'session.park',
+  unpark: 'session.unpark',
+  parkReviewed: 'sessions.parkReviewed',
 };
 
 /** A refused action that has a caller waiting on its outcome. */
@@ -82,5 +85,8 @@ export function guardSessionActions(actions: SessionActions, access: BoundAccess
     markReviewed: (key, by) => (ok(n.markReviewed, key) ? actions.markReviewed(key, by) : 'gone'),
     markUnread: (key, by) => (ok(n.markUnread, key) ? actions.markUnread(key, by) : 'gone'),
     snooze: (key, until, by) => (ok(n.snooze, key) ? actions.snooze(key, until, by) : 'gone'),
+    park: (key, by) => (ok(n.park, key) ? actions.park(key, by) : 'gone'),
+    unpark: (key, by) => (ok(n.unpark, key) ? actions.unpark(key, by) : 'gone'),
+    parkReviewed: () => (ok(n.parkReviewed) ? actions.parkReviewed() : 0),
   };
 }
