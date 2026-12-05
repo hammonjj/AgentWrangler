@@ -265,6 +265,8 @@ function onHello(protocol: number, build: string): void {
   keepRecoveryToken();
   lastVisibility = undefined;
   sendVisibility();
+  // The route this tab opened on (a later change is reported on `hashchange`; a repeat is not).
+  attentionTrace.navigated();
   reportNotifications();
   // What was not acknowledged before the drop. A pane's old `ready` is
   // dropped: each pane sends a new one now, ahead of anything resent, so the
@@ -355,6 +357,7 @@ document.addEventListener('visibilitychange', () => attentionTrace.visibility(do
 window.addEventListener('focus', () => attentionTrace.visibility('focus'));
 window.addEventListener('blur', () => attentionTrace.visibility('blur'));
 window.addEventListener('pagehide', () => attentionTrace.leave());
+window.addEventListener('hashchange', () => attentionTrace.navigated());
 
 function sendShell(body: ShellToHost): void {
   // Not kept for a resend: a prompt is cancelled server-side when its socket drops.

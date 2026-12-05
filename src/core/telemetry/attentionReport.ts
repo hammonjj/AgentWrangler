@@ -9,7 +9,7 @@
  * `pane.opened` for it. A session already on screen in a visible tab when it changed was seen
  * live, not looked at later.
  */
-import type { AttentionRecord, IdleReason } from '../../shared/attention';
+import type { AttentionRecord, FeatureVia, IdleReason } from '../../shared/attention';
 import { percentile } from '../../shared/trace';
 
 const MIN = 60_000;
@@ -90,6 +90,15 @@ export interface AttentionSummary {
   };
   leftSitting: { total: number; byProject: Record<string, number> };
   projects: Record<string, { needsYou: number; looks: number; leftSitting: number }>;
+  /** Feature usage (#214): uses and last use per feature name. */
+  features: Record<string, FeatureUse>;
+}
+
+export interface FeatureUse {
+  count: number;
+  /** ms epoch of the latest use in the window. */
+  lastUsed: number;
+  via: FeatureVia;
 }
 
 interface SessionState {
@@ -194,6 +203,7 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
   const byChannel: Record<string, number> = {};
   let sent = 0;
   let clicked = 0;
+  const features: Record<string, FeatureUse> = {};
   let looks = 0;
   let quickLooks = 0;
   let reads = 0;
@@ -300,6 +310,12 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
       case 'notify.clicked':
         clicked++;
         break;
+      case 'feature.used': {
+        const f = (features[r.feature] ??= { count: 0, lastUsed: r.at, via: r.via });
+        f.count++;
+        f.lastUsed = Math.max(f.lastUsed, r.at);
+        break;
+      }
       case 'pane.opened': {
         if (!s || !r.session) break;
         looks++;
@@ -432,6 +448,7 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     heuristic: { doneEpisodes, doneReplyWithin5m, waitingEpisodes, waitingClosedWithoutReply, doneReasons, waitingReasons },
     leftSitting: { total: sittingTotal, byProject: sitting },
     projects,
+    features,
   };
 }
 
@@ -512,5 +529,11 @@ export function formatAttentionSummary(s: AttentionSummary): string {
 
   out.push('', `Sessions left sitting (needs you > 60 min, no look): ${s.leftSitting.total}`);
   if (s.leftSitting.total > 0) out.push(`  ${counts(s.leftSitting.byProject)}`);
+
+  out.push('', 'Feature usage (route changes in the workbench, aw subcommands)');
+  const rows = Object.entries(s.features).sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]));
+  if (rows.length === 0) out.push('  none recorded');
+  const width = Math.max(0, ...rows.map(([name]) => name.length));
+  for (const [name, f] of rows) out.push(`  ${name.padEnd(width)}  ${String(f.count).padStart(5)}  last ${formatDuration(s.window.until - f.lastUsed)} ago`);
   return out.join('\n');
 }

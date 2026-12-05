@@ -278,7 +278,7 @@ export const SETTINGS: SettingSpec[] = [
     type: 'boolean',
     default: true,
     description:
-      'Keep a local record of how sessions that need you get noticed and handled: status changes, how long asks wait and which client answers, notices sent, which conversation you open and for how long, and how many agents are busy or waiting. Ids, times and counts only, never what was said, titles or paths. It stays on this machine, in the app\'s data folder under attention, is kept for 90 days, and nothing is sent anywhere. aw metrics attention summarises it. Off records nothing.',
+      'Keep a local record of how sessions that need you get noticed and handled: status changes, how long asks wait and which client answers, notices sent, which conversation you open and for how long, how many agents are busy or waiting, and which workbench pages and aw commands you use. Ids, names, times and counts only, never what was said, titles or paths. It stays on this machine, in the app\'s data folder under attention, is kept for 90 days, and nothing is sent anywhere. aw metrics attention summarises it. Off records nothing.',
   },
 
   // ---- Plan usage ----
