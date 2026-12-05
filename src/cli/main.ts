@@ -80,8 +80,7 @@ import { readOfflineView } from './offline';
 import { runDaemonCommand } from './daemon';
 import { coreDaemonAgentFor } from '../node/coreDaemonAgent';
 import { recordCliUse } from './featureUse';
-import { ATTENTION_DIR, readAttentionRecords } from '../core/telemetry/attentionLog';
-import { formatAttentionSummary, summarizeAttention } from '../core/telemetry/attentionReport';
+import { runMetricsAttention } from './metrics';
 
 declare const AW_BUILD_ID: string | undefined;
 const BUILD_ID = typeof AW_BUILD_ID === 'string' ? AW_BUILD_ID : 'dev';
@@ -152,12 +151,11 @@ function daemonCommand(cmd: Extract<Command, { kind: 'daemon' }>, dirs: ReturnTy
 
 /** `aw metrics attention` (#201): the local attention records, summarised. */
 function metricsCommand(cmd: Extract<Command, { kind: 'metrics' }>, userDataDir: string): number {
-  const until = Date.now();
-  const since = until - cmd.sinceMs;
-  const records = readAttentionRecords(path.join(userDataDir, ATTENTION_DIR), since);
-  const summary = summarizeAttention(records, { since, until });
-  process.stdout.write(`${cmd.json ? JSON.stringify(summary, null, 2) : formatAttentionSummary(summary)}\n`);
-  return 0;
+  return runMetricsAttention(cmd, userDataDir, {
+    out: (t) => process.stdout.write(t),
+    err: (t) => process.stderr.write(t),
+    now: Date.now,
+  });
 }
 
 /** The app is quit: read what can be read, refuse the rest. */

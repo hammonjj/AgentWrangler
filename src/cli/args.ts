@@ -1,7 +1,7 @@
 /**
  * `aw`'s command line, parsed. Pure.
  */
-import { parseSince } from '../core/telemetry/attentionReport';
+import { parseSince, parseUntil } from '../core/telemetry/attentionReport';
 import { parseSnoozeChoice, type ReadState, type SnoozeChoice } from '../shared/readState';
 
 export type Command =
@@ -69,9 +69,11 @@ export type Command =
   | { kind: 'daemon'; action: 'start' | 'stop' | 'status'; all: boolean; json: boolean }
   /**
    * `aw metrics attention` (#201): the attention records summarised, read straight from the
-   * data folder, so it works with the daemon stopped. `sinceMs`: how far back.
+   * data folder, so it works with the daemon stopped. `sinceMs`: how far back from `untilMs`
+   * (default now). `compare` (#202): an earlier `--json` report to compare with, `true` for the
+   * default baseline path. `snapshot`: also write the `--json` summary to the snapshots folder.
    */
-  | { kind: 'metrics'; what: 'attention'; sinceMs: number; json: boolean }
+  | { kind: 'metrics'; what: 'attention'; sinceMs: number; json: boolean; untilMs?: number; compare?: string | true; snapshot?: true }
   /**
    * Child conversations (#198), from inside a durable agent's conversation
    * only, on its own children only (scoped by the core, not here). `prompt` /
@@ -169,7 +171,12 @@ Usage:
   aw metrics attention [--since 7d] [--json]
                             how sessions that need you got noticed and handled: time to first
                             look, unread backlog, decision latency, load, notifications. Read
-                            from the local attention records; --json has no session ids
+                            from the local attention records; --json has no session ids.
+                            --until 2026-12-04  end the window then (that day included)
+                            --compare [file]    each figure next to an earlier --json report
+                                                (default: attention/snapshots/baseline.json)
+                            --snapshot          also keep the --json summary in
+                                                attention/snapshots/YYYY-MM-DD.json (never pruned)
 
 <id> is a session id, a unique prefix of one (4+ characters), or a key like claude:<id>.
 --json prints the raw result for status, sessions, session, projects, delegate, task, tasks, missions, mission, rename, review, unread, snooze and web devices.
@@ -567,18 +574,43 @@ function parseMetrics(tail: readonly string[]): Command | { error: string } {
   if (what !== 'attention') return { error: 'aw metrics: which? (aw metrics attention [--since 7d] [--json])' };
   let since = DEFAULT_METRICS_SINCE;
   let json = false;
+  let untilMs: number | undefined;
+  let compare: string | true | undefined;
+  let snapshot = false;
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     if (a === '--json') json = true;
+    else if (a === '--snapshot') snapshot = true;
     else if (a === '--since' || a.startsWith('--since=')) {
       const value = a === '--since' ? rest[++i] : a.slice('--since='.length);
       if (!value) return { error: 'aw metrics attention: --since needs a value, like 7d, 12h or 2w' };
       since = value;
+    } else if (a === '--until' || a.startsWith('--until=')) {
+      const value = a === '--until' ? rest[++i] : a.slice('--until='.length);
+      if (!value) return { error: 'aw metrics attention: --until needs a date, like 2026-12-04' };
+      untilMs = parseUntil(value);
+      if (untilMs === undefined) return { error: `aw metrics attention: --until ${value} is not a date (try 2026-12-04 or 2026-12-04T18:00)` };
+    } else if (a === '--compare') {
+      // The file is optional: without one, the baseline in the snapshots folder.
+      const next = rest[i + 1];
+      compare = next !== undefined && !next.startsWith('-') ? (i++, next) : true;
+    } else if (a.startsWith('--compare=')) {
+      const value = a.slice('--compare='.length);
+      if (!value) return { error: 'aw metrics attention: --compare= needs a file' };
+      compare = value;
     } else return { error: `aw metrics attention: ${a.startsWith('-') ? 'unknown option' : 'unexpected'} ${a}` };
   }
   const sinceMs = parseSince(since);
   if (sinceMs === undefined) return { error: `aw metrics attention: --since ${since} is not a duration (try 7d, 12h, 30m or 2w)` };
-  return { kind: 'metrics', what: 'attention', sinceMs, json };
+  return {
+    kind: 'metrics',
+    what: 'attention',
+    sinceMs,
+    json,
+    ...(untilMs !== undefined ? { untilMs } : {}),
+    ...(compare !== undefined ? { compare } : {}),
+    ...(snapshot ? { snapshot: true as const } : {}),
+  };
 }
 
 /** `aw review|unread <id> [--json]`, `aw snooze <id> [1h|3h|tomorrow] [--json]` (#203). */

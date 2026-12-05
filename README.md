@@ -448,6 +448,33 @@ view can be redesigned from numbers rather than guesses (#201, `docs/plans/atten
   under 10 s against reads), notification effectiveness, a check on the Waiting/Done heuristic,
   and sessions left sitting over an hour, by project. `--json` has no session keys, only
   aggregates and per-project counts, so it is safe to paste into a conversation.
+- **Added before the triage inbox (#202, `docs/plans/triage-inbox.md` §8).** Three more
+  records: `prompt.submitted` (a prompt reached a session: `outside` for a `UserPromptSubmit`
+  hook from a terminal or editor, `aw` when Agent Wrangler runs the process or a Codex thread
+  it runs starts a turn; a turn a background task's notification starts is not a prompt and is
+  not counted), `presence` (`active`, `idle`, `away` or `asleep`, written when
+  it changes: active when the Mac had keyboard or mouse input in the last 5 minutes, read with
+  `ioreg`'s `HIDIdleTime`, or a tab on another device is showing the workbench; away after 30
+  minutes of neither; asleep from the sleep watcher, dated to when the sleep began; if the idle
+  time cannot be read, tabs alone decide and there is no `away`), and a `group` on
+  `notify.sent` that every channel's copy of one event shares (tab, push and Discord for one
+  finish). A tapped Web Push notice now reports `notify.clicked` with the notice it answers,
+  both when the app is open (the service worker tells the page) and when the tap opens a new
+  window (the tag rides in the address as `?awNotice=`, read once and removed). Discord cannot
+  report a tap: a message has no click event, so its notices have no `notify.clicked`. Done
+  turns already recorded their reason (`idle: none`, nothing asked); it is now printed. A
+  conversation opened before the store lists it now records its project instead of none.
+- **The v1 report is frozen.** The sections above keep their definitions, and their figures
+  read only the record kinds they were defined over, so new kinds never move them. A golden
+  test (`test/fixtures/attention-golden/`) pins the v1 text and JSON. New sections come after
+  them: *Active-time first look* (time to first look counting only `presence: active` time,
+  next to the wall-clock figure), *Outside work* (prompts by where), *Why done*, and *By hour
+  of day* (backlog and first-look median for each local hour).
+- **Comparing and keeping.** `--until 2026-12-04` ends the window at the end of that day.
+  `--compare [file]` prints every figure next to the same figure from an earlier `--json`
+  report, with the change (default file: `attention/snapshots/baseline.json`; a baseline
+  names projects, so keep it out of the repo). `--snapshot` also writes the `--json` summary to
+  `attention/snapshots/YYYY-MM-DD.json`, which the 90-day prune never touches.
 
 ## Scheduled jobs (#164)
 

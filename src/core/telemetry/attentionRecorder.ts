@@ -21,6 +21,8 @@ import {
   type LifecycleAction,
   type NotifyChannel,
   type NotifyKind,
+  type PresenceState,
+  type PromptWhere,
   type StartedWhere,
   routeFeature,
 } from '../../shared/attention';
@@ -32,6 +34,12 @@ import type { AttentionLog } from './attentionLog';
 export const LOAD_SAMPLE_MS = 60_000;
 export const LOAD_HEARTBEAT_MS = 10 * 60_000;
 const MAX_NOTICES = 200;
+/**
+ * Deliveries for one session this close together are one event (#202): the tab, push and
+ * Discord copies of one finish share a `group`. The same window the report uses to count
+ * notices (`NOTICE_SAME_MS`).
+ */
+export const NOTICE_GROUP_MS = 60_000;
 /** After the first list, new sessions are taken as already running for this long. */
 export const SETTLE_MS = 60_000;
 
@@ -56,6 +64,12 @@ export interface AttentionRecorderOptions {
   random?: () => number;
   setInterval?: (run: () => void, ms: number) => unknown;
   clearInterval?: (handle: unknown) => void;
+  /**
+   * The repo name for a session the list has not shown yet (#202): a conversation started here
+   * is opened, and written to, before the store registers it. Without this its first records
+   * have no project and the report files them under `unknown`.
+   */
+  projectOf?: (key: string) => string | undefined;
 }
 
 /** Who a request came from, as an attention record names it. */
@@ -95,6 +109,8 @@ export class AttentionRecorder implements Disposable {
   private lastSessions: readonly AgentSession[] = [];
   private lastSample?: { sig: string; at: number; live: number };
   private notices = new Map<string, string>();
+  private groups = new Map<string, { id: string; at: number }>();
+  private lastPresence?: PresenceState;
   private timer: unknown;
 
   constructor(private readonly opts: AttentionRecorderOptions) {
@@ -150,6 +166,11 @@ export class AttentionRecorder implements Disposable {
           const idle = s.status === 'waiting' || s.status === 'done' ? { idle: s.idleReason ?? 'unknown' } : {};
           this.write(at, { ...who, kind: 'status.changed', from: prev.status, to: s.status, source: s.statusIsEstimated ? 'inference' : 'hooks', ...idle });
           if (s.status === 'ended') this.lifecycleNow(at, who, 'ended');
+          // A Codex thread has no hooks: one that Agent Wrangler runs only starts a turn from a
+          // prompt sent through it, so a turn starting is that prompt (#202).
+          if (s.provider !== 'claude' && cur.runnerOwned && s.status === 'busy' && (prev.status === 'waiting' || prev.status === 'done')) {
+            this.write(at, { ...who, kind: 'prompt.submitted', where: 'aw' });
+          }
         }
         if (prev.archived !== cur.archived) this.lifecycleNow(at, who, cur.archived ? 'archived' : 'unarchived');
         if (prev.paused !== cur.paused) this.lifecycleNow(at, who, cur.paused ? 'paused' : 'resumed');
@@ -218,13 +239,45 @@ export class AttentionRecorder implements Disposable {
 
   /** A "needs you" notice was delivered. Its record id, which a tapped notice is joined to by `tag`. */
   notifySent(key: string, notify: NotifyKind, channel: NotifyChannel, tag?: string): string | undefined {
-    const id = this.write(this.now(), { ...this.who(key), client: 'daemon', kind: 'notify.sent', notify, channel });
+    if (!this.opts.log.isEnabled) return undefined;
+    const at = this.now();
+    const rid = this.nextId();
+    // Every channel's copy of one event shares the first copy's id as its group (#202).
+    const open = this.groups.get(key);
+    const group = open && at - open.at < NOTICE_GROUP_MS ? open.id : rid;
+    const id = this.write(at, { ...this.who(key), client: 'daemon', kind: 'notify.sent', notify, channel, group }, rid);
+    if (id && group === rid) {
+      this.groups.delete(key);
+      this.groups.set(key, { id: rid, at });
+      if (this.groups.size > MAX_NOTICES) this.groups.delete(this.groups.keys().next().value as string);
+    }
     if (id && tag && channel !== 'discord') {
       this.notices.delete(tag);
       this.notices.set(tag, id);
       if (this.notices.size > MAX_NOTICES) this.notices.delete(this.notices.keys().next().value as string);
     }
     return id;
+  }
+
+  /**
+   * A prompt reached a session (#202): a `UserPromptSubmit` hook (`outside` unless Agent
+   * Wrangler runs the process), or a send through Agent Wrangler. No text.
+   */
+  promptSubmitted(key: string, where: PromptWhere, client?: AttentionClient): void {
+    this.write(this.now(), { ...this.who(key), ...(client ? { client } : {}), kind: 'prompt.submitted', where });
+  }
+
+  /**
+   * The person's presence (#202), written only when it changes. `at` dates a record to the
+   * past: the sleep watcher only learns of a sleep on waking, and the sleep began `gap` ago.
+   */
+  presence(state: PresenceState, at?: number): void {
+    if (!this.opts.log.isEnabled) {
+      this.lastPresence = undefined;
+      return;
+    }
+    if (state === this.lastPresence) return;
+    if (this.write(at ?? this.now(), { client: 'daemon', kind: 'presence', state })) this.lastPresence = state;
   }
 
   /** A browser's report, already parsed and admitted. Stamped with the daemon's clock and the client. */
@@ -282,7 +335,17 @@ export class AttentionRecorder implements Disposable {
   private who(key: string): { session: string; project?: string; provider?: string } {
     const s = this.seen.get(key);
     const provider = s?.provider ?? (key.includes(':') ? key.slice(0, key.indexOf(':')) : undefined);
-    return { session: key, ...(s?.project ? { project: s.project } : {}), ...(provider ? { provider } : {}) };
+    // Not in the list yet (a conversation just started here): ask the app for its repo name (#202).
+    const project = s?.project ?? (s ? undefined : this.lookUpProject(key));
+    return { session: key, ...(project ? { project } : {}), ...(provider ? { provider } : {}) };
+  }
+
+  private lookUpProject(key: string): string | undefined {
+    try {
+      return this.opts.projectOf?.(key) || undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private lifecycleNow(at: number, who: { session: string; project?: string; provider?: string }, action: LifecycleAction): void {
@@ -301,8 +364,12 @@ export class AttentionRecorder implements Disposable {
     });
   }
 
+  private nextId(): string {
+    return `${this.prefix}-${(++this.seq).toString(36)}`;
+  }
+
   private write(at: number, body: RecordBody, id?: string): string | undefined {
-    const rid = id ?? `${this.prefix}-${(++this.seq).toString(36)}`;
+    const rid = id ?? this.nextId();
     const record = { v: ATTENTION_VERSION, id: rid, at, ...body } as AttentionRecord;
     return this.opts.log.append(record) ? rid : undefined;
   }

@@ -181,6 +181,7 @@ export async function startCoreDaemon(opts: StartCoreDaemonOptions): Promise<Sta
   // ---- Sleep: links and the Discord gateway are rechecked on wake ----
   const sleep = (opts.watchSleep ?? ((onWake) => watchForSleep({ onWake })))((gap) => {
     log(`woke after ${Math.round(gap / 1000)} s`);
+    app.presence.slept(gap);
     app.onSystemResume();
     clients?.refresh();
   });
