@@ -237,6 +237,44 @@
   }
 }
 
+/* ---- triage attention colours (#205, docs/plans/triage-inbox.md §6) ----
+   The only colours that are not `--vscode-*`: orange means a person is needed now,
+   blue unread finished work, green passed or reviewed. Every pair passes 4.5:1 for
+   text on its own background and on the editor background, in both themes, and
+   orange and blue differ in lightness as well as hue. Check any shade you change. */
+
+:root {
+  --aw-ask: #e5a540;
+  --aw-ask-bg: #2a2418;
+  --aw-ask-border: #4a3a1c;
+  --aw-unread: #4daafc;
+  --aw-unread-bg: #172433;
+  --aw-unread-border: #2f5277;
+  --aw-reviewed: #5fc98a;
+}
+
+:root[data-aw-theme='light'] {
+  --aw-ask: #9a5b00;
+  --aw-ask-bg: #fff6e5;
+  --aw-ask-border: #f0d29a;
+  --aw-unread: #005fb8;
+  --aw-unread-bg: #eaf3fc;
+  --aw-unread-border: #a9cbec;
+  --aw-reviewed: #2f7d46;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-aw-theme='dark']) {
+    --aw-ask: #9a5b00;
+    --aw-ask-bg: #fff6e5;
+    --aw-ask-border: #f0d29a;
+    --aw-unread: #005fb8;
+    --aw-unread-bg: #eaf3fc;
+    --aw-unread-border: #a9cbec;
+    --aw-reviewed: #2f7d46;
+  }
+}
+
 /* ---- document defaults ----
    The VSCode webview host writes these onto the body it generates; a BrowserWindow
    loading our own HTML does not, so the panes would sit on white with a default

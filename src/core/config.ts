@@ -4,6 +4,7 @@
  */
 
 import type { HostSettings } from '../host/hostServices';
+import { DEFAULT_INBOX_SETTINGS, inboxSettingsOf, type InboxSettings } from '../shared/inbox';
 
 export interface WranglerConfig {
   claudeBinaryPath: string;
@@ -36,6 +37,10 @@ export interface WranglerConfig {
   remoteAuthorizedUserIds: string[];
   /** Also post a buttonless message when an agent finishes. */
   remoteNotifyOnDone: boolean;
+  /** `inbox.enabled` (#205): the Inbox is the default route. Off, `#/` opens the session table as before. */
+  inboxEnabled: boolean;
+  /** `inbox.parkAfterMinutes` (#205): reviewed and idle this long parks a session. `0` never auto-parks. */
+  inboxParkAfterMinutes: number;
 }
 
 export const DEFAULT_CONFIG: WranglerConfig = {
@@ -80,6 +85,9 @@ export const DEFAULT_CONFIG: WranglerConfig = {
   // channel to hear about their agents wants to hear the one thing that is not
   // a question.
   remoteNotifyOnDone: true,
+  // The triage inbox (docs/plans/triage-inbox.md §7). Settings UI comes with parking (S8).
+  inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
+  inboxParkAfterMinutes: DEFAULT_INBOX_SETTINGS.parkAfterMinutes,
 };
 
 /** `123, 456` → `['123','456']`, dropping blanks so a trailing comma is harmless. */
@@ -122,5 +130,19 @@ export function readConfig(settings: HostSettings): WranglerConfig {
     remoteChannelId: settings.get('remote.discord.channelId', d.remoteChannelId),
     remoteAuthorizedUserIds: parseIdList(settings.get('remote.discord.authorizedUserIds', '')),
     remoteNotifyOnDone: settings.get('remote.notifyOnDone', d.remoteNotifyOnDone),
+    ...inboxConfig(settings),
   };
+}
+
+/** The `inbox.*` settings, checked (a bad value falls back to its default). */
+export function readInboxSettings(settings: HostSettings): InboxSettings {
+  return inboxSettingsOf({
+    enabled: settings.get<unknown>('inbox.enabled', DEFAULT_INBOX_SETTINGS.enabled),
+    parkAfterMinutes: settings.get<unknown>('inbox.parkAfterMinutes', DEFAULT_INBOX_SETTINGS.parkAfterMinutes),
+  });
+}
+
+function inboxConfig(settings: HostSettings): Pick<WranglerConfig, 'inboxEnabled' | 'inboxParkAfterMinutes'> {
+  const inbox = readInboxSettings(settings);
+  return { inboxEnabled: inbox.enabled, inboxParkAfterMinutes: inbox.parkAfterMinutes };
 }

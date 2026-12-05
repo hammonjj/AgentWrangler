@@ -11,7 +11,7 @@
  *
  * The clock, the DOM reads and the timer are injected so this is tested without a browser.
  */
-import { newReportId, type AttentionReport, type PaneVia, type TabRoute, type TabState } from '../../shared/attention';
+import { newReportId, type AttentionReport, type InboxFilterKind, type PaneVia, type TabRoute, type TabState } from '../../shared/attention';
 
 export interface AttentionTraceEnv {
   now(): number;
@@ -45,14 +45,17 @@ interface Shown {
   replied: boolean;
 }
 
-/** The route a hash names, as the records spell it. */
-export function routeOfHash(hash: string | undefined): TabRoute {
+/**
+ * The route a hash names, as the records spell it. `home`: what the bare URL opens, the Inbox
+ * unless `inbox.enabled` is off (#205).
+ */
+export function routeOfHash(hash: string | undefined, home: 'inbox' | 'sessions' = 'sessions'): TabRoute {
   const h = (hash ?? '').replace(/^#\/?/, '');
   const first = h.split(/[/?]/)[0] ?? '';
   if (first === 'c') return 'conversation';
-  if (first === 'agents' || first === 'jobs' || first === 'missions' || first === 'analytics' || first === 'preferences') return first;
+  if (first === 'agents' || first === 'inbox' || first === 'jobs' || first === 'missions' || first === 'analytics' || first === 'preferences') return first;
   if (first === 'pair' || first === 'connect') return 'preferences';
-  return 'sessions';
+  return first === '' ? home : 'sessions';
 }
 
 export class AttentionTrace {
@@ -155,6 +158,11 @@ export class AttentionTrace {
     if (route === this.featureRoute) return;
     this.featureRoute = route;
     this.send({ kind: 'feature.used', route });
+  }
+
+  /** The Inbox's project filter changed (#205): which kind, never which project. */
+  inboxFilter(filter: InboxFilterKind): void {
+    this.send({ kind: 'inbox.filter', filter });
   }
 
   private featureRoute?: TabRoute;

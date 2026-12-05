@@ -33,6 +33,8 @@ const PENDING_MAX_AGE_MS = 10 * 60_000;
 import { analyticsClickRef, analyticsDecision, analyticsFilterChange, analyticsHtml } from './analytics';
 import { agentsHtml, blankForm, formFor, formInput, newAgentsUiState, readForm, readMemoryForm } from './agents';
 import { createJobsController } from './jobs';
+import { inboxClick, inboxHtml, inboxSignature, newInboxUiState, saveInboxFilter } from './inbox';
+import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from '../../shared/inbox';
 import { modelOptionsHtml } from './modelSelect';
 import type { JobView } from '../../shared/scheduledJobs';
 import { assignableAgents, type DurableAgentView } from '../../shared/durableAgents';
@@ -43,12 +45,12 @@ import { orderProjects } from '../../shared/projectOrder';
 import { paneApi } from '../common/paneApi';
 import { requestComposerFocus } from '../common/composerFocus';
 import { announceSwitch } from '../common/conversationSwitch';
-import { announceAttention, announceTableView, onTableViewRequest } from '../common/shellBus';
+import { announceAttention, announceInbox, announceTableView, onConversationShown, onTableViewRequest } from '../common/shellBus';
 import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
 import { onLongPress, trackTouch } from '../common/phone';
-import { noteOpenCause } from '../common/attentionCause';
+import { noteInboxFilter, noteOpenCause } from '../common/attentionCause';
 import {
   askLine,
   capitalize,
@@ -82,8 +84,8 @@ import {
   type UsageWindow,
 } from '../../shared/usage';
 
-/** The table pane's views: durable agents (#179), status sections, project sections, missions (#43) and analytics (#49). */
-type TableView = 'agents' | 'status' | 'project' | 'jobs' | 'missions' | 'analytics';
+/** The table pane's views: durable agents (#179), the Inbox (#205), status sections, project sections, missions (#43) and analytics (#49). */
+type TableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions' | 'analytics';
 
 interface WebviewState {
   collapsed?: string[];
@@ -215,6 +217,23 @@ let jobViews: JobView[] | undefined;
 const jobsView = createJobsController(app, (m) => post(m), () => renderJobs(true));
 /** A snapshot arrived while the job form had focus; draw once it lets go. */
 let jobRenderDeferred = false;
+/** The Inbox (#205): its filter and fold, and the `inbox.*` settings the host last sent. */
+const inboxUi = newInboxUiState();
+let inboxSettings: InboxSettings = DEFAULT_INBOX_SETTINGS;
+/** Which keys were in which Inbox group at the last draw: time alone (a snooze ending, parking) can move a row. */
+let inboxDrawn = '';
+
+/** Tell the shell whether the Inbox is the home route (#205). Its badge is the attention count. */
+function announceInboxState(): void {
+  announceInbox({ enabled: inboxSettings.enabled });
+}
+
+// The open conversation's row is marked in the Inbox.
+onConversationShown((a) => {
+  if (inboxUi.selectedKey === a.key) return;
+  inboxUi.selectedKey = a.key;
+  if (tableView === 'inbox') render();
+});
 
 /** Draw the Jobs view. A snapshot (`force` false) waits while a form field has focus. */
 function renderJobs(force: boolean): void {
@@ -1686,6 +1705,14 @@ function render(): void {
   // Orchestration was turned off (or never on): there is no Missions view to be on.
   if ((tableView === 'missions' || tableView === 'analytics') && !missionsSnap) tableView = sessionGrouping;
   announce(false);
+  if (tableView === 'inbox') {
+    menuPosition = undefined; // no column picker here; the row menu stays (it is drawn by `rowMenuHtml`)
+    const now = Date.now();
+    inboxDrawn = inboxSignature(sessions, inboxSettings, inboxUi, now);
+    // Its own route (the shell's Inbox link), so no session tabs above it.
+    paint(`${bannerHtml()}${rowMenuHtml()}${inboxHtml(sessions, inboxSettings, { now, ui: inboxUi })}`);
+    return;
+  }
   if (tableView === 'agents') {
     // Typing in the agent form: a snapshot must not replace the field under the caret.
     const active = document.activeElement;
@@ -1873,6 +1900,8 @@ vscodeApi.onMessage((body) => {
     sessions = dismissals.apply(hostSessions);
     missionsSnap = m.missions;
     announceAttention(attentionTotal(sessions, missionsSnap?.attention ?? 0));
+    if (m.inbox) inboxSettings = m.inbox;
+    announceInboxState();
     // A route that asked for Missions before anything said whether there are any.
     if (!snapshotSeen && pendingView && missionsSnap) {
       tableView = pendingView;
@@ -2042,7 +2071,8 @@ app.addEventListener('contextmenu', (e) => {
   // to close the very session that is waiting on the answer.
   if (target.closest('tr.permrow')) return;
 
-  const row = target.closest('tr.row') as HTMLElement | null;
+  // An Inbox row (#205) offers the same menu as a table row.
+  const row = target.closest('tr.row, li.irow') as HTMLElement | null;
   if (!row) return;
   e.preventDefault();
   openRowMenu(row.dataset.key!, (e as MouseEvent).clientX, (e as MouseEvent).clientY);
@@ -2051,6 +2081,7 @@ app.addEventListener('contextmenu', (e) => {
 // A finger has no right-click, and iOS Safari never sends `contextmenu`: a
 // long-press on a row opens the same menu (#134).
 onLongPress(app, 'tr.row', (row, x, y) => openRowMenu(row.dataset.key!, x, y));
+onLongPress(app, 'li.irow', (row, x, y) => openRowMenu(row.dataset.key!, x, y));
 
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -2094,7 +2125,9 @@ window.addEventListener('resize', measure);
 app.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
   const target = e.target as HTMLElement;
-  if (!(target instanceof HTMLTableRowElement) || !target.matches('tr.row, tr.sec, tr.subrow-item.openable')) return;
+  const tableRow = target instanceof HTMLTableRowElement && target.matches('tr.row, tr.sec, tr.subrow-item.openable');
+  const inboxRow = target instanceof HTMLLIElement && target.matches('li.irow');
+  if (!tableRow && !inboxRow) return;
   e.preventDefault();
   // #201's records tell a keyboard open from a pointer one.
   noteOpenCause('keyboard');
@@ -2128,6 +2161,28 @@ app.addEventListener('click', (e) => {
     if (tableView === 'analytics') queryAnalytics();
     render();
     return;
+  }
+
+  if (tableView === 'inbox') {
+    const intent = inboxClick(target);
+    if (intent?.type === 'open') {
+      // The table's own row-click path, and its `pane.opened` `via: row`.
+      openRow(intent.key);
+      return;
+    }
+    if (intent?.type === 'fold') {
+      inboxUi.foldOpen = !inboxUi.foldOpen;
+      render();
+      return;
+    }
+    if (intent?.type === 'filter') {
+      if (inboxUi.filter.project === intent.project) return;
+      inboxUi.filter = intent.project !== undefined ? { project: intent.project } : {};
+      saveInboxFilter(inboxUi);
+      noteInboxFilter(intent.project !== undefined ? 'project' : 'all');
+      render();
+      return;
+    }
   }
 
   if (tableView === 'jobs' && jobsView.click(target, jobViews, currentProject())) return;
@@ -2459,6 +2514,8 @@ setInterval(() => {
     const countdown = resetsInText(now, resetsAtMs);
     el.textContent = el.dataset.fiveHour === 'true' ? `${countdown} (${resetsAtLocalTime(resetsAtMs)})` : countdown;
   }
+  // A snooze ending or a session parking is a matter of time, not of a snapshot (#205).
+  if (tableView === 'inbox' && !rowMenu && inboxSignature(sessions, inboxSettings, inboxUi, now) !== inboxDrawn) render();
 }, 10_000);
 
 post({ type: 'ready' });

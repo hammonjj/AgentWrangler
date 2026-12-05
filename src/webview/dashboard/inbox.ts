@@ -1,0 +1,204 @@
+/**
+ * The Inbox view (#205, `docs/plans/triage-inbox.md` §5.1, §6): the table pane's default view,
+ * sessions grouped by what the person has to do. The grouping and order are
+ * `shared/inbox.ts`; this file draws them and reads clicks on them.
+ *
+ * Layout, top to bottom: a heading with the counts, the project filter chips, the groups
+ * *Needs a decision*, *Your turn* and *Running*, and the folded footer
+ * *Parked · Snoozed · Ended* that opens in place.
+ *
+ * Rows are drawn by one function, `inboxRowHtml`, which later stories extend: S4 adds the
+ * summary and evidence lines and the inline ask buttons (the `extra` hook), S7 keyboard
+ * focus and the next item, S10 the phone layout.
+ *
+ * Rules it follows: the pane may be 300 px wide, so the title ellipsises first and the chip,
+ * age and dot always show; narrow styles hang off `#app.narrow`; no inline styles (CSP);
+ * every selector is scoped to `#app`. Opening a row is the table's own row-click path.
+ */
+import {
+  INBOX_FOLD_GROUPS,
+  INBOX_GROUP_LABEL,
+  INBOX_GROUPS,
+  INBOX_MAIN_GROUPS,
+  buildInbox,
+  inboxAgeSince,
+  inboxCountsText,
+  isUnread,
+  projectHue,
+  type InboxFilter,
+  type InboxGroup,
+  type InboxSettings,
+  type InboxView,
+} from '../../shared/inbox';
+import { displayTitle, etaText, formatAge, projectGroupOf, workingElapsedMs, type SessionDTO } from '../../shared/model';
+
+function esc(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+const FILTER_KEY = 'aw.inbox.filter';
+
+/** What the view keeps between repaints. The filter is remembered per browser. */
+export interface InboxUiState {
+  filter: InboxFilter;
+  /** The folded footer is open. */
+  foldOpen: boolean;
+  /** The conversation the pane is showing: its row is marked as the open one. */
+  selectedKey?: string;
+}
+
+export function newInboxUiState(): InboxUiState {
+  let project: string | undefined;
+  try {
+    project = localStorage.getItem(FILTER_KEY) ?? undefined;
+  } catch {
+    project = undefined;
+  }
+  return { filter: project ? { project } : {}, foldOpen: false };
+}
+
+export function saveInboxFilter(ui: InboxUiState): void {
+  try {
+    if (ui.filter.project !== undefined) localStorage.setItem(FILTER_KEY, ui.filter.project);
+    else localStorage.removeItem(FILTER_KEY);
+  } catch {
+    // Not remembered: the next load starts on All.
+  }
+}
+
+/** What a later story adds to a row, by group (S4: summary, evidence, ask buttons). */
+export type InboxRowExtra = (s: SessionDTO, group: InboxGroup) => string;
+
+export interface InboxRenderContext {
+  now: number;
+  ui: InboxUiState;
+  extra?: InboxRowExtra;
+}
+
+/** The project chip: one of six hues by a stable hash of the name. */
+function projectChip(s: SessionDTO): string {
+  const name = projectGroupOf(s);
+  return `<span class="pchip h${projectHue(name)}">${esc(name)}</span>`;
+}
+
+/** The right-hand figure: the wait for an ask, the time since the turn ended, the ETA while running. */
+function ageHtml(s: SessionDTO, group: InboxGroup, now: number): string {
+  if (group === 'running') {
+    if (s.paused) return ''; // the Paused chip says it
+    if (s.status === 'stuck') return '<span class="irow-eta late">stuck?</span>';
+    const p = s.progress;
+    if (s.status !== 'busy' || !p?.pace) return '<span class="irow-eta">—</span>';
+    const { p50Ms, p90Ms } = p.pace;
+    const elapsed = workingElapsedMs(p, now);
+    // Same format as the table's ETA cell, so the page's ticker counts it down too.
+    return `<span class="irow-eta${elapsed >= p90Ms ? ' late' : ''}" data-eta="${p.startedAtMs},${p.blockedMs},${p50Ms},${p90Ms}">${esc(etaText(elapsed, p50Ms, p90Ms))}</span>`;
+  }
+  if (group === 'snoozed' && s.snoozeUntil !== undefined) {
+    const at = new Date(s.snoozeUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `<span class="irow-age">until ${esc(at)}</span>`;
+  }
+  const since = inboxAgeSince(s, group);
+  const prefix = group === 'decision' ? 'waiting ' : '';
+  return `<span class="irow-age">${prefix}<span data-age-ts="${since}">${esc(formatAge(now, since))}</span></span>`;
+}
+
+function askLabel(s: SessionDTO): string {
+  if (s.pendingPlan) return 'Plan to approve';
+  if (s.pendingQuestion || s.status === 'waiting') return 'Question';
+  return s.blockedReason ? `Permission · ${s.blockedReason}` : 'Permission';
+}
+
+/**
+ * One Inbox row. The one place a row is drawn, whatever its group: extend it here (or through
+ * `extra`) rather than adding a second row renderer.
+ */
+export function inboxRowHtml(s: SessionDTO, group: InboxGroup, ctx: InboxRenderContext): string {
+  const unread = group === 'turn' && isUnread(s, ctx.now);
+  const selected = ctx.ui.selectedKey === s.key;
+  const classes = [
+    'irow',
+    `g-${group}`,
+    group === 'decision' ? 'ask' : '',
+    group === 'running' ? 'running' : '',
+    INBOX_FOLD_GROUPS.includes(group as (typeof INBOX_FOLD_GROUPS)[number]) ? 'folded' : '',
+    unread ? 'unread' : '',
+    selected ? 'selected' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const title = displayTitle(s);
+  // Unread is said in words as well as by the dot and the weight (§6.3).
+  const dot = `<span class="irow-dot${unread ? ' unread' : ''}" aria-hidden="true"></span>${unread ? '<span class="aw-sr">Unread: </span>' : ''}`;
+  const paused = s.paused ? '<span class="irow-chip">Paused</span>' : '';
+  const tool = group === 'running' && s.activeTool ? `<span class="irow-tool">${esc(s.activeTool.name)}</span>` : '';
+  const ask = group === 'decision' ? `<div class="irow-ask">${esc(askLabel(s))}</div>` : '';
+  const extra = ctx.extra?.(s, group) ?? '';
+  return `<li class="${classes}" data-key="${esc(s.key)}" data-fk="irow:${esc(s.key)}" tabindex="0"${selected ? ' aria-current="true"' : ''} title="${esc(title)}">
+  ${dot}<div class="irow-main"><div class="irow-line">${projectChip(s)}<span class="irow-title">${esc(title)}</span>${paused}${tool}${ageHtml(s, group, ctx.now)}</div>${ask}${extra}</div>
+</li>`;
+}
+
+function groupHtml(view: InboxView<SessionDTO>, group: InboxGroup, ctx: InboxRenderContext): string {
+  const rows = view.groups[group];
+  if (rows.length === 0) return '';
+  const tone = group === 'decision' ? 'ask' : group === 'turn' ? 'turn' : 'running';
+  const id = `inboxGroup-${group}`;
+  const count = group === 'running' || INBOX_FOLD_GROUPS.includes(group as (typeof INBOX_FOLD_GROUPS)[number]) ? ` (${rows.length})` : '';
+  return `<section class="inbox-group g-${group}" aria-labelledby="${id}">
+<h3 class="inbox-group-head ${tone}" id="${id}">${esc(INBOX_GROUP_LABEL[group])}${count}</h3>
+<ul class="inbox-list">${rows.map((s) => inboxRowHtml(s, group, ctx)).join('')}</ul>
+</section>`;
+}
+
+function filtersHtml(view: InboxView<SessionDTO>, ui: InboxUiState): string {
+  // One project and no filter set: a chip row with nothing to choose is noise.
+  if (view.projects.length < 2 && ui.filter.project === undefined) return '';
+  const chip = (label: string, count: number, project: string | undefined) => {
+    const pressed = ui.filter.project === project;
+    return `<button type="button" class="inbox-filter" aria-pressed="${pressed}" data-inbox-filter="${project === undefined ? '' : esc(project)}" data-fk="ifilter:${esc(project ?? '')}">${esc(label)} <span class="inbox-filter-n">${count}</span></button>`;
+  };
+  return `<div class="inbox-filters" role="group" aria-label="Filter by project">${chip('All', view.total, undefined)}${view.projects.map((p) => chip(p.name, p.count, p.name)).join('')}</div>`;
+}
+
+function foldHtml(view: InboxView<SessionDTO>, ctx: InboxRenderContext): string {
+  const parts = INBOX_FOLD_GROUPS.filter((g) => view.groups[g].length > 0).map((g) => `${INBOX_GROUP_LABEL[g]} (${view.groups[g].length})`);
+  if (parts.length === 0) return '';
+  const open = ctx.ui.foldOpen;
+  const button = `<button type="button" class="inbox-fold" data-inbox-fold aria-expanded="${open}" aria-controls="inboxFoldBody" data-fk="ifold"><span class="twist" aria-hidden="true">${open ? '▾' : '▸'}</span> ${esc(parts.join(' · '))}</button>`;
+  const body = open ? `<div class="inbox-fold-body" id="inboxFoldBody">${INBOX_FOLD_GROUPS.map((g) => groupHtml(view, g, ctx)).join('')}</div>` : '';
+  return button + body;
+}
+
+/** The Inbox for one snapshot. */
+export function inboxHtml(sessions: readonly SessionDTO[], settings: Pick<InboxSettings, 'parkAfterMinutes'>, ctx: InboxRenderContext): string {
+  const view = buildInbox(sessions, ctx.now, settings, ctx.ui.filter);
+  const working = INBOX_MAIN_GROUPS.some((g) => view.groups[g].length > 0);
+  const head = `<div class="inbox-head"><h2>Inbox</h2><span class="inbox-counts">${esc(inboxCountsText(view))}</span></div>`;
+  const main = working
+    ? INBOX_MAIN_GROUPS.map((g) => groupHtml(view, g, ctx)).join('')
+    : `<div class="inbox-empty">${ctx.ui.filter.project !== undefined ? 'Nothing here for this project.' : 'All caught up.'}</div>`;
+  return `<div class="inbox">${head}${filtersHtml(view, ctx.ui)}${main}${foldHtml(view, ctx)}</div>`;
+}
+
+/** Which keys are in which group: when it changes between ticks, the view is redrawn. */
+export function inboxSignature(sessions: readonly SessionDTO[], settings: Pick<InboxSettings, 'parkAfterMinutes'>, ui: InboxUiState, now: number): string {
+  const view = buildInbox(sessions, now, settings, ui.filter);
+  return INBOX_GROUPS.map((g) => `${g}:${view.groups[g].map((s) => `${s.key}${isUnread(s, now) ? '*' : ''}`).join(',')}`)
+    .join('|');
+}
+
+/** What a click inside the Inbox means. */
+export type InboxIntent = { type: 'filter'; project?: string } | { type: 'fold' } | { type: 'open'; key: string };
+
+export function inboxClick(target: HTMLElement): InboxIntent | undefined {
+  if (!target.closest('.inbox')) return undefined;
+  const filter = target.closest<HTMLElement>('[data-inbox-filter]');
+  if (filter) {
+    const project = filter.dataset.inboxFilter;
+    return project ? { type: 'filter', project } : { type: 'filter' };
+  }
+  if (target.closest('[data-inbox-fold]')) return { type: 'fold' };
+  const row = target.closest<HTMLElement>('li.irow');
+  if (row?.dataset.key) return { type: 'open', key: row.dataset.key };
+  return undefined;
+}
