@@ -409,6 +409,25 @@ body {
   background: #4752c4;
 }
 
+/* The bell (#211): *Mute 1h* for every notification. Unlit is the bar's muted glyph; lit
+   (muted) takes the paused colour `.ctlbtn.on` gives every other control, since it is a
+   thing switched off for a while. */
+#bar .mutebtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  color: var(--vscode-descriptionForeground, var(--vscode-foreground));
+}
+#bar .mutebtn[hidden] {
+  display: none;
+}
+#bar .mutebtn .micon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
 #bar .projbtn:focus-visible,
 #bar .newbtn:focus-visible,
 #bar .ctlbtn:focus-visible,

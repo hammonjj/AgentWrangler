@@ -124,6 +124,10 @@ export function goldenLaterRecords(): AttentionRecord[] {
     for (let m = 700; m < 1400; m += 60) at(d + m, { session: KEYS[2]!, project: 'gamma', provider: 'claude', kind: 'prompt.submitted', where: 'outside' });
     at(d + 2, { session: KEYS[0]!, project: 'alpha', provider: 'claude', kind: 'prompt.submitted', where: 'aw' });
     at(d + 28, { session: 'claude:00000000-0000-4000-8000-0000000000ff', provider: 'claude', kind: 'prompt.submitted', where: 'outside' });
+    // #211: held-back notices and mutes are new kinds; v1 never reads them.
+    at(d + 30, { session: KEYS[0]!, project: 'alpha', provider: 'claude', client: 'daemon', kind: 'notify.suppressed', reason: 'stale-wait' });
+    at(d + 31, { client: 'loopback', kind: 'notify.muted', ms: 60 * MIN });
+    at(d + 32, { client: 'daemon', kind: 'notify.suppressed', reason: 'muted' });
   }
   return out;
 }

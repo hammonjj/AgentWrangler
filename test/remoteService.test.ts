@@ -783,3 +783,75 @@ describe('RemoteControlService, questions and plans', () => {
     svc.dispose();
   });
 });
+
+// ---- the notification policy's say over Discord (#211) ----
+
+describe('RemoteControlService and the notification policy (#211)', () => {
+  let dir: string;
+  let transport: FakeTransport;
+  let audit: MemoryAuditLog;
+
+  beforeEach(async () => {
+    dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'aw-remote-notify-'));
+    transport = new FakeTransport();
+    audit = new MemoryAuditLog();
+  });
+  afterEach(async () => {
+    await fsp.rm(dir, { recursive: true, force: true });
+  });
+
+  const build = async (sessions: SessionSnapshot, hooks?: { loud(key: string): boolean; mute(ms: number): void }, authorize?: Authorizer) => {
+    const svc = new RemoteControlService(
+      sessions,
+      noopActions(),
+      new MirrorStore(path.join(dir, 'mirrors.json')),
+      () => CONFIG,
+      audit,
+      undefined,
+      authorize,
+      hooks,
+    );
+    svc.setTransport(transport);
+    await svc.reconcile();
+    return svc;
+  };
+
+  it('posts an ask card silently when another channel told the person, and loudly when Discord was chosen', async () => {
+    const loudKeys = new Set<string>();
+    const b = blocked({ sessionId: 'sess-b', key: 'claude:sess-b', permissionRequestId: '200-1' });
+    loudKeys.add('claude:sess-b');
+    const svc = await build(fakeSessions([blocked(), b]), { loud: (k) => loudKeys.has(k), mute: () => undefined });
+    const byKey = new Map(transport.published.map((p) => [p.ask.sessionKey, p.ask]));
+    expect(byKey.get('claude:sess-a')?.silent).toBe(true);
+    expect(byKey.get('claude:sess-b')?.silent).toBeUndefined();
+    svc.dispose();
+  });
+
+  it('without the policy, every card is posted as before', async () => {
+    const svc = await build(fakeSessions([blocked()]));
+    expect(transport.published[0].ask.silent).toBeUndefined();
+    svc.dispose();
+  });
+
+  it('*Mute 1h* from an allow-listed user mutes for an hour, audited, with no ask involved', async () => {
+    const muted: number[] = [];
+    const svc = await build(fakeSessions([]), { loud: () => false, mute: (ms) => muted.push(ms) });
+    transport.pressOn('notice-mute', 'mute1h');
+    await svc.whenIdle();
+    expect(muted).toEqual([60 * 60_000]);
+    expect(audit.events()).toEqual(['pressed', 'applied']);
+    expect(transport.replies[0].text).toMatch(/muted for an hour/);
+    svc.dispose();
+  });
+
+  it('*Mute 1h* from anyone else, or refused by the access policy, mutes nothing', async () => {
+    const muted: number[] = [];
+    const svc = await build(fakeSessions([]), { loud: () => false, mute: (ms) => muted.push(ms) }, () => 'deny');
+    transport.pressOn('notice-mute', 'mute1h', 'U-stranger');
+    transport.pressOn('notice-mute', 'mute1h');
+    await svc.whenIdle();
+    expect(muted).toEqual([]);
+    expect(audit.events()).toEqual(['refused-unauthorised', 'refused-unauthorised']);
+    svc.dispose();
+  });
+});

@@ -104,6 +104,23 @@ export interface AttentionSummary {
   outsideWork: { prompts: Record<PromptWhere, number>; reviewsOutside: number };
   /** Each local hour of the day with any data: the backlog median and the first-look median of waits that began in it. */
   byHour: { hour: number; backlogMedian: number; minutesSampled: number; firstLooks: number; firstLookMedian?: number }[];
+  // ---- Added by #211 (§8.3 "Notifications (v2)"). ----
+  /**
+   * The notification policy: deliveries (`notify.sent`) against events (distinct groups), by
+   * kind and channel; digests and how many sessions they counted; notices held back by reason;
+   * mutes and their total length.
+   */
+  notificationsV2: {
+    deliveries: number;
+    events: number;
+    byKind: Record<string, number>;
+    byChannel: Record<string, number>;
+    digests: number;
+    digestSessions: number;
+    suppressed: Record<string, number>;
+    mutes: number;
+    mutedMs: number;
+  };
 }
 
 export interface SummarizeOptions {
@@ -235,6 +252,14 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
   const presenceSteps: { at: number; state: PresenceState }[] = [];
   const prompts: Record<PromptWhere, number> = { aw: 0, outside: 0 };
   let reviewsOutside = 0;
+  // #211: the notification policy.
+  const noticeGroups = new Set<string>();
+  const noticeByKind: Record<string, number> = {};
+  const suppressed: Record<string, number> = {};
+  let digests = 0;
+  let digestSessions = 0;
+  let mutes = 0;
+  let mutedMs = 0;
   let seenLive = 0;
   let resolvedWithoutLook = 0;
   let closedWithoutLook = 0;
@@ -305,6 +330,11 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
       if (r.kind === 'presence') presenceSteps.push({ at: r.at, state: r.state });
       else if (r.kind === 'prompt.submitted' && (r.where === 'aw' || r.where === 'outside')) prompts[r.where]++;
       else if (r.kind === 'session.read' && r.read === 'reviewed' && r.by === 'outside') reviewsOutside++;
+      else if (r.kind === 'notify.suppressed') suppressed[r.reason] = (suppressed[r.reason] ?? 0) + 1;
+      else if (r.kind === 'notify.muted') {
+        mutes++;
+        mutedMs += r.ms;
+      }
       continue;
     }
     v1Records++;
@@ -380,6 +410,13 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
         sent++;
         byChannel[r.channel] = (byChannel[r.channel] ?? 0) + 1;
         if (r.session) noticeRecs.push({ session: r.session, at: r.at });
+        // #211's section only: events (groups) and digests. The v1 figures above are untouched.
+        noticeGroups.add(r.group ?? r.id);
+        noticeByKind[r.notify] = (noticeByKind[r.notify] ?? 0) + 1;
+        if (r.digestOf !== undefined) {
+          digests++;
+          digestSessions += r.digestOf;
+        }
         break;
       case 'notify.clicked':
         clicked++;
@@ -575,6 +612,17 @@ export function summarizeAttention(records: readonly AttentionRecord[], window: 
     },
     outsideWork: { prompts, reviewsOutside },
     byHour,
+    notificationsV2: {
+      deliveries: sent,
+      events: noticeGroups.size,
+      byKind: noticeByKind,
+      byChannel: { ...byChannel },
+      digests,
+      digestSessions,
+      suppressed,
+      mutes,
+      mutedMs,
+    },
   };
 }
 
@@ -625,6 +673,13 @@ function formatAttentionV2(s: AttentionSummary): string[] {
 
   out.push('', 'Why done (the rule that filed a finished turn as Done)');
   out.push(`  ${counts(s.heuristic.doneReasons as Record<string, number>)}`);
+
+  const n = s.notificationsV2;
+  out.push('', 'Notifications (v2: one channel per event, finished work batched)');
+  out.push(`  ${n.deliveries} delivered for ${n.events} event(s); by kind: ${counts(n.byKind)}; by channel: ${counts(n.byChannel)}`);
+  out.push(`  digests ${n.digests}, counting ${n.digestSessions} session(s)`);
+  out.push(`  held back: ${counts(n.suppressed)}`);
+  out.push(`  muted ${n.mutes} time(s), ${formatDuration(n.mutedMs)} in all`);
 
   out.push('', 'By hour of day (local)');
   if (s.byHour.length === 0) out.push('  no data');

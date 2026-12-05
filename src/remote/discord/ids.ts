@@ -31,6 +31,13 @@ const INTERACTION_ID = /^[A-Za-z0-9_-]{8,64}$/;
  */
 const CHOICE_ID = /^[a-z][a-z0-9-]{0,23}$/;
 
+/**
+ * The *Mute 1h* button (#211): one fixed handle on every notice and ask card, not a mirror's.
+ * A press means "mute notifications for an hour", and carries nothing else.
+ */
+export const NOTICE_MUTE_INTERACTION = 'notice-mute';
+export const NOTICE_MUTE_CHOICE = 'mute1h';
+
 export interface ParsedCustomId {
   interactionId: string;
   choiceId: string;

@@ -105,6 +105,8 @@ import { TelemetryLog } from '../core/telemetry/telemetryLog';
 import { ATTENTION_DIR, ATTENTION_RETENTION_DAYS, ATTENTION_SETTING_KEY, AttentionLog } from '../core/telemetry/attentionLog';
 import { AttentionRecorder, clientOf } from '../core/telemetry/attentionRecorder';
 import { PresenceTracker, ioregHidIdle } from '../core/telemetry/presence';
+import { NotifyCenter, noticeKindOf } from './notifyCenter';
+import { notifyPolicyFrom } from '../shared/notifyPolicy';
 import { TELEMETRY_ENABLED_KEY, TELEMETRY_PRICES_KEY, TurnTelemetry } from '../core/telemetry/turnTelemetry';
 import type { PriceTable } from '../core/telemetry/turnUsage';
 import { SessionUsageIndex } from '../core/telemetry/sessionUsageIndex';
@@ -282,6 +284,8 @@ export interface AgentWranglerApp {
   attention: AttentionRecorder;
   /** Presence records (#202): browser reports and the sleep watcher feed it. */
   presence: PresenceTracker;
+  /** The one notification policy (#211): every notice goes through it; the clients attach tabs and push. */
+  notices: NotifyCenter;
   getConfig: ConfigGetter;
 
   /**
@@ -3064,6 +3068,57 @@ export function createApp(host: HostServices): AgentWranglerApp {
   // Read state (#203) watches the same list: turns ending, archives, ended sessions to prune.
   host.subscribe(remoteSessions.onDidUpdate(() => readState.observe(remoteSessions.sessions)));
   /**
+   * The one notification policy (#211, D5): asks right away, finished work only once it has
+   * stayed unread for `notify.staleAfterMinutes` (one digest per interval), each event to the
+   * first available channel in `notify.channels`, and *Mute*. Browser tabs and Web Push are
+   * attached by the daemon's clients; Discord is this process's own (below).
+   */
+  const notices = new NotifyCenter({
+    settings: () => {
+      const cfg = getConfig();
+      return notifyPolicyFrom({
+        staleAfterMinutes: cfg.notifyStaleAfterMinutes,
+        digestIntervalMinutes: cfg.notifyDigestIntervalMinutes,
+        channels: cfg.notifyChannels,
+        finishedImmediately: cfg.notifyFinishedImmediately,
+      });
+    },
+    switches: () => {
+      const cfg = getConfig();
+      return {
+        notifyOnWaiting: cfg.notifyOnWaiting,
+        notifyWhenWindowClosed: cfg.notifyWhenWindowClosed,
+        discord: cfg.remoteEnabled && cfg.remoteNotificationsEnabled,
+        discordOnDone: cfg.remoteNotifyOnDone,
+      };
+    },
+    presence: () => presence.current(),
+    discord: {
+      // An ask's card needs someone allowed to press it; a notice only needs the connection.
+      available: (kind) => (remoteHere?.status().connected ?? false) && (kind !== 'ask' || getConfig().remoteAuthorizedUserIds.length > 0),
+      send: (notice) => announceRemote?.(notice),
+    },
+    record: {
+      sent: (key, notify, channel, tag) => void attention.notifySent(key, notify, channel, tag),
+      digest: (count, channel, tag) => void attention.notifyDigest(count, channel, tag),
+      suppressed: (key, reason) => attention.notifySuppressed(key, reason),
+      muted: (ms, client) => attention.notifyMuted(ms, client),
+    },
+    storage: host.globalState,
+    sessions: () => remoteSessions.sessions,
+    unreadSince: (key) => readState.entry(key)?.at,
+    // N2 (#101): an orchestrated attempt's Done is said by its mission's notices.
+    quiet: (s) => s.status === 'done' && isAttemptSession(s),
+    discordFinishNotice: (s) => doneNoticeFor(s),
+    sessionNotice: (s) => attentionNotice({ ...s, title: displayTitle(s) }),
+    // A host banner clicked: the user asked for it, so the session comes forward.
+    onClick: (key) => (key ? surface?.show(key, { preserveFocus: false }) : surface?.open()),
+    log,
+  }).start();
+  host.subscribe(notices);
+  // The digest looks again whenever the list moves: a review or a new turn changes what is stale.
+  host.subscribe(remoteSessions.onDidUpdate(() => notices.check()));
+  /**
    * Remote control (`host.remoteInProcess`: the core daemon, #138). The core
    * does not come and go, so Discord runs right here:
    * `createInProcessRemoteControl` is fed `remoteSessions` and applies presses
@@ -3104,6 +3159,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
         log: (m) => log(`remote: ${m}`),
         makeTransport: here.makeTransport,
         mirrorFile: here.mirrorFile,
+        // #211: a card pings only when the policy chose Discord for its ask; *Mute 1h* mutes.
+        notices: { loud: (key) => notices.discordLoud(key), mute: (ms) => notices.mute(ms, 'discord') },
       });
       log('remote: Discord runs in this process');
     }
@@ -3137,90 +3194,26 @@ export function createApp(host: HostServices): AgentWranglerApp {
     }),
   );
 
-  // "Needs you" notifications, with a per-session cooldown. Opt-in while a
-  // browser has the workbench open; on by default while none does, when these
-  // are the only way to hear about it (Stage 6). An OS notification where the
-  // host has one: it takes no focus, where a message box does.
-  const lastToastAt = new Map<string, number>();
+  /**
+   * "Needs you": every channel's notice for a session that just stopped for you (#211).
+   *
+   * Rides the store's `becameWaiting` edge rather than watching status itself: the store owns
+   * the working→finished transition, and the edge fires once per finish or ask. What happens
+   * next is the notification policy's (`notices`): an ask goes out at once, to one channel; a
+   * finish waits to be batched as stale work, unless `notify.finishedImmediately` is on. This
+   * replaced a tab-and-push notifier and a separate Discord "done" notifier, which sent two
+   * copies of one event.
+   */
   host.subscribe(
     // The app's own notice, not part of whichever request changed the store (#126).
     store.onDidUpdate((u) => outsideRequest(() => {
-      if (u.becameWaiting.length === 0) return;
-      const cfg = getConfig();
-      const windowOpen = surface?.isOpen ?? false;
-      if (!(cfg.notifyOnWaiting || (!windowOpen && cfg.notifyWhenWindowClosed))) return;
-      const now = Date.now();
       for (const s of u.becameWaiting) {
         if (archive.isArchived(s.key)) continue; // archived sessions stay quiet
-        if (s.status === 'done' && isAttemptSession(s)) continue; // N2: the mission's notices say it
-        if (now - (lastToastAt.get(s.key) ?? 0) < 30_000) continue;
-        lastToastAt.set(s.key, now);
-        if (host.notify) {
-          const notice = attentionNotice({ ...s, title: displayTitle(s) });
-          if (!notice) continue;
-          host.notify({
-            ...notice,
-            // One tag per ask (#141): the session and what it is waiting for.
-            tag: `attention:${s.key}:${s.status}`,
-            sessionKey: s.key,
-            // Clicked: the user asked for it, so the session comes forward.
-            onClick: () => surface?.show(s.key, { preserveFocus: false }),
-          });
-          continue;
-        }
-        const msg =
-          s.status === 'blocked'
-            ? `${displayTitle(s)} needs your permission${s.blockedReason ? ` for ${s.blockedReason}` : ''}`
-            : s.status === 'done'
-              ? `${displayTitle(s)} is done`
-              : `${displayTitle(s)} is waiting on you`;
-        void dialogs.info(msg, 'Open', 'Dashboard').then((choice) => {
-          if (choice === 'Open') actions.smartOpen(s.key);
-          else if (choice === 'Dashboard') surface?.open();
-        });
+        const kind = noticeKindOf(s);
+        if (kind === 'ask') notices.ask(s);
+        else if (kind === 'finished') notices.finished(s);
       }
     })),
-  );
-
-  /**
-   * "That one is done", to Discord.
-   *
-   * Rides the same `becameWaiting` edge the toasts do rather than watching
-   * status itself: the store already owns the working→finished transition, and
-   * a second opinion about when an agent finished is a second thing that can be
-   * wrong. The edge fires once per finish, so this does not repeat while a
-   * session sits there done.
-   *
-   * The cooldown is for the flapping case only — an agent that finishes, is
-   * given more work and finishes again inside half a minute is one event worth
-   * reporting, not two.
-   */
-  const lastDoneNoticeAt = new Map<string, number>();
-  host.subscribe(
-    store.onDidUpdate((u) => {
-      if (u.becameWaiting.length === 0) return;
-      const cfg = getConfig();
-      if (!cfg.remoteEnabled || !cfg.remoteNotifyOnDone) return;
-      const now = Date.now();
-      for (const s of u.becameWaiting) {
-        if (archive.isArchived(s.key)) continue; // archived sessions stay quiet
-        if (s.status === 'done' && isAttemptSession(s)) continue; // N2
-        const notice = doneNoticeFor(s);
-        // Logged rather than silent: "it finished and Discord said nothing" is
-        // otherwise impossible to tell apart from "it never looked finished".
-        if (!notice) {
-          log(`remote: no done notice for ${s.key} (status ${s.status})`);
-          continue; // blocked: the permission card is already saying so
-        }
-        if (now - (lastDoneNoticeAt.get(s.key) ?? 0) < 30_000) {
-          log(`remote: done notice for ${s.key} inside the cooldown`);
-          continue;
-        }
-        lastDoneNoticeAt.set(s.key, now);
-        announceRemote?.(notice);
-        attention.notifySent(s.key, 'done', 'discord');
-      }
-    }),
   );
 
   const pickSession = async (filter?: (s: AgentSession) => boolean): Promise<AgentSession | undefined> => {
@@ -3562,6 +3555,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     access,
     attention,
     presence,
+    notices,
     getConfig,
 
     attachSurface(next) {

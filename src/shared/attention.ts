@@ -14,6 +14,7 @@
  */
 
 import type { ReadBy, ReadState } from './readState';
+import type { SuppressReason } from './notifyPolicy';
 
 export const ATTENTION_VERSION = 1;
 
@@ -77,7 +78,15 @@ export type AttentionRecord = Base &
      * `group` (#202): one id shared by every channel that delivered the same event (tab, push and
      * Discord for one finish), so deliveries and events can be told apart. Absent on v1 records.
      */
-    | { kind: 'notify.sent'; notify: NotifyKind; channel: NotifyChannel; group?: string }
+    /**
+     * `digestOf` (#211): the batched notice for finished work left unread, and how many sessions
+     * it counted. A digest has no `session`; its `notify` is `done`.
+     */
+    | { kind: 'notify.sent'; notify: NotifyKind; channel: NotifyChannel; group?: string; digestOf?: number }
+    /** A notice the policy did not send (#211), and why. `session` when it was about one. */
+    | { kind: 'notify.suppressed'; reason: SuppressReason }
+    /** *Mute* was turned on (#211) for `ms`. */
+    | { kind: 'notify.muted'; ms: number }
     /** A prompt reached a session (#202): from a `UserPromptSubmit` hook, or a send through Agent Wrangler. */
     | { kind: 'prompt.submitted'; where: PromptWhere }
     /** The person's presence changed (#202). Written on change only; `asleep` is dated to when the sleep began. */

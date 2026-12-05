@@ -460,6 +460,15 @@ const ACTIONS: Record<string, ActionSpec[]> = {
     { id: 'pairRelayDevice', label: 'Pair with QR code…', title: 'Show a QR code for a phone or another computer to scan. Only from a browser on this Mac.' },
     { id: 'disconnectRelay', label: 'Sign out', tone: 'danger', title: 'Forget this Mac’s sign-in and close every remote tab.' },
   ],
+  // Mute (#211): under the channel order, which has no reveal, so the bar follows its row.
+  'notify.channels': [
+    {
+      id: 'muteNotifications',
+      label: 'Mute 1 hour',
+      title: 'No notifications at all for an hour, permission prompts included. The counts in Agent Wrangler keep updating.',
+    },
+    { id: 'unmuteNotifications', label: 'Unmute', title: 'Turn notifications back on now.' },
+  ],
 };
 
 /** The switch an action's bar is under. */
@@ -568,7 +577,10 @@ function render(): void {
     // A feature's buttons live inside its reveal, under the fields they act on.
     for (const parentKey of Object.keys(ACTIONS)) {
       const wrapper = dependents.get(parentKey);
-      if (wrapper && settings.some((s) => s.key === parentKey)) wrapper.firstElementChild!.appendChild(renderActions(parentKey));
+      if (!settings.some((s) => s.key === parentKey)) continue;
+      if (wrapper) wrapper.firstElementChild!.appendChild(renderActions(parentKey));
+      // A setting with nothing nested under it: the bar goes straight after its row.
+      else rows.get(parentKey)?.after(renderActions(parentKey));
     }
     // The browser devices (#137), after the settings that let them in.
     if (group === WEB_DEVICES_GROUP) section.appendChild(createWebDevicesBlock(post));

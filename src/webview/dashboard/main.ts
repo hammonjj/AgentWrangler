@@ -49,6 +49,7 @@ import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, rowMen
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
 import { onLongPress, trackTouch } from '../common/phone';
 import { noteOpenCause } from '../common/attentionCause';
+import { muteParamOf, onNoticeMute } from '../common/noticeTap';
 import {
   askLine,
   capitalize,
@@ -1246,7 +1247,7 @@ bar.innerHTML = `<div class="launch"><button id="proj" class="projbtn" aria-hasp
 <select id="launcheffort" class="launchsel" title="How hard Claude thinks, for the next conversation"></select>
 <button id="new" class="newbtn" title="Start a Claude Code conversation in this folder, running in this window">+ New</button>
 <button id="tasks" class="newbtn taskbtn" hidden title="Run a task in its own worktree and branch of this folder's repository, on this model and effort — or see the tasks already running">Tasks</button></div>
-<div id="ctl" class="ctlgroup"><button id="discord" class="ctlbtn discordbtn" hidden aria-pressed="false"></button><button id="pauseall" class="ctlbtn"></button></div>
+<div id="ctl" class="ctlgroup"><button id="notifymute" class="ctlbtn mutebtn" hidden aria-pressed="false"></button><button id="discord" class="ctlbtn discordbtn" hidden aria-pressed="false"></button><button id="pauseall" class="ctlbtn"></button></div>
 <div id="projmenu" class="projmenu" role="listbox" hidden></div>`;
 // First in the body, above the usage strip, which is itself above the scrolling
 // `#app` — the three are a flex column, so only the last one moves.
@@ -1381,6 +1382,7 @@ launchModel.addEventListener('change', () => {
 launchEffort.addEventListener('change', () => post({ type: 'setRunnerEffort', provider: launchProvider, effort: launchEffort.value }));
 const pauseBtn = bar.querySelector<HTMLButtonElement>('#pauseall')!;
 const discordBtn = bar.querySelector<HTMLButtonElement>('#discord')!;
+const muteBtn = bar.querySelector<HTMLButtonElement>('#notifymute')!;
 
 let projects: ProjectDTO[] = [];
 let menuOpen = false;
@@ -1636,6 +1638,52 @@ discordBtn.addEventListener('click', () => {
   renderDiscord();
   post({ type: 'setDiscordNotifications', value: next });
 });
+
+/**
+ * The bell (#211): *Mute 1h* for every notification, on every channel, asks included. Lit
+ * while muted, with the time it ends; a click then unmutes. The counts keep updating either
+ * way: only notices stop.
+ */
+const BELL = `<svg class="micon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>`;
+const BELL_OFF = `<svg class="micon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6.17V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66a6.9 6.9 0 0 0-2.62 1.2L19 16.83ZM3.4 2.6 2 4l3.2 3.2A6.96 6.96 0 0 0 5 11v5l-2 2v1h14.8l2.2 2.2 1.4-1.4L3.4 2.6Z"/></svg>`;
+let notifyMute: { until?: number } | undefined;
+
+function renderMute(): void {
+  muteBtn.hidden = notifyMute === undefined;
+  if (!notifyMute) return;
+  const until = notifyMute.until;
+  const muted = until !== undefined && until > Date.now();
+  muteBtn.innerHTML = muted ? BELL_OFF : BELL;
+  muteBtn.classList.toggle('on', muted);
+  muteBtn.setAttribute('aria-pressed', String(muted));
+  muteBtn.title = muted
+    ? `Notifications muted until ${new Date(until!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, permission prompts included. Click to unmute.`
+    : 'Mute every notification for an hour, permission prompts included. The counts here keep updating.';
+  muteBtn.setAttribute('aria-label', muteBtn.title);
+}
+
+muteBtn.addEventListener('click', () => {
+  const muted = notifyMute?.until !== undefined && notifyMute.until > Date.now();
+  // Answered now; the next snapshot confirms it.
+  notifyMute = muted ? {} : { until: Date.now() + 60 * 60_000 };
+  renderMute();
+  post({ type: 'muteNotifications', ms: muted ? 0 : 60 * 60_000 });
+});
+
+/** *Mute 1h* pressed on a phone's push notice (#211): sent as this pane's own, so it is resent after a drop. */
+function muteFromNotice(): void {
+  notifyMute = { until: Date.now() + 60 * 60_000 };
+  renderMute();
+  post({ type: 'muteNotifications', ms: 60 * 60_000 });
+}
+onNoticeMute(muteFromNotice);
+{
+  const param = muteParamOf(location.search);
+  if (param) {
+    history.replaceState(history.state, '', `${location.pathname}${param.rest}${location.hash}`);
+    muteFromNotice();
+  }
+}
 
 // Before the first snapshot there is nothing to pause, and a blank button that
 // still takes a click is worse than a disabled one that says so.
@@ -1898,6 +1946,7 @@ vscodeApi.onMessage((body) => {
     // Our own drag already drew this; anything else is another dashboard's.
     if (m.columns) columns = m.columns;
     if (m.discord) discord = m.discord;
+    notifyMute = m.notifyMute;
     if (m.launcher) {
       renderLaunchDefaults(m.launcher);
       renderLauncher();
@@ -1905,6 +1954,7 @@ vscodeApi.onMessage((body) => {
     // The bar lives outside #app, so `render()` never touches it.
     renderControls();
     renderDiscord();
+    renderMute();
     render();
     refreshOpenSubagentRows();
   }
