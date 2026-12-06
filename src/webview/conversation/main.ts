@@ -665,6 +665,9 @@ function permissionActions(requestId: string, state: AskState, alwaysAllowRule: 
   return row;
 }
 
+/** Files uploaded for a pending question's free-form answer, by `requestId:question`. */
+const answerFiles = new Map<string, FileChip[]>();
+
 /**
  * `AskUserQuestion` as a form. Only a session running here can be answered —
  * the hook that carries Allow/Deny to another window explicitly cannot settle
@@ -715,6 +718,73 @@ function questionForm(
     other.dataset.question = q.question;
     opts.appendChild(other);
     wrap.appendChild(opts);
+
+    // Images (or any file) for this answer: uploaded to the host, then named in the
+    // answer by `@path`, as a file attached to a message is.
+    const files: FileChip[] = [];
+    answerFiles.set(`${requestId}:${q.question}`, files);
+    const chips = document.createElement('div');
+    chips.className = 'qfiles';
+    chips.hidden = true;
+    const renderChips = (): void => {
+      chips.hidden = files.length === 0;
+      chips.textContent = '';
+      files.forEach((f, i) => {
+        const chip = document.createElement('div');
+        chip.className = 'attach attachfile';
+        chip.title = f.name;
+        const label = document.createElement('span');
+        label.className = 'attachname';
+        label.textContent = f.name;
+        const x = document.createElement('button');
+        x.className = 'attachx';
+        x.textContent = '✕';
+        x.title = `Remove ${f.name}`;
+        x.setAttribute('aria-label', `Remove attached file ${f.name}`);
+        x.addEventListener('click', () => {
+          files.splice(i, 1);
+          renderChips();
+        });
+        chip.append(label, x);
+        chips.appendChild(chip);
+      });
+    };
+    const pick = document.createElement('input');
+    pick.type = 'file';
+    pick.multiple = true;
+    pick.hidden = true;
+    pick.accept = isRemoteHost ? '' : 'image/png,image/jpeg,image/gif,image/webp';
+    pick.addEventListener('change', () => {
+      for (const f of Array.from(pick.files ?? [])) {
+        uploadFile(f, activeSession || 'none', (chunk) => post({ type: 'uploadChunk', ...chunk })).then(
+          (up) => {
+            files.push({ path: up.path, name: up.name || f.name });
+            renderChips();
+          },
+          (err) => note(err instanceof Error ? err.message : `Could not upload ${f.name}.`),
+        );
+      }
+      pick.value = '';
+    });
+    const clip = document.createElement('button');
+    clip.className = 'clipbtn qclip';
+    clip.title = 'Attach an image';
+    clip.setAttribute('aria-label', 'Attach an image to this answer');
+    clip.innerHTML = attachBtn.innerHTML;
+    clip.addEventListener('click', () => pick.click());
+    other.addEventListener('paste', (e: ClipboardEvent) => {
+      const pasted = Array.from(e.clipboardData?.files ?? []).filter(isImageFile);
+      if (pasted.length === 0) return;
+      e.preventDefault();
+      const dt = new DataTransfer();
+      pasted.forEach((f) => dt.items.add(f));
+      pick.files = dt.files;
+      pick.dispatchEvent(new Event('change'));
+    });
+    const tools = document.createElement('div');
+    tools.className = 'qtools';
+    tools.append(clip, pick);
+    wrap.append(tools, chips);
   }
 
   if (state !== 'pending') {
@@ -743,7 +813,9 @@ function questionForm(
         .map((i) => i.value);
       const free = wrap.querySelector<HTMLTextAreaElement>(`textarea.qother[data-question="${CSS.escape(q.question)}"]`);
       const freeText = free?.value.trim();
-      if (freeText) picked.push(freeText);
+      const mentions = (answerFiles.get(`${requestId}:${q.question}`) ?? []).map((f) => mentionForPath('', f.path));
+      const extra = [freeText, ...mentions].filter((t): t is string => !!t).join(' ');
+      if (extra) picked.push(extra);
       if (picked.length > 0) collected[q.question] = picked.join(', ');
     }
     if (Object.keys(collected).length === 0) return;

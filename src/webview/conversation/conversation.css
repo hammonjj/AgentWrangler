@@ -1861,6 +1861,16 @@ body,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.qtools {
+  display: flex;
+  margin-top: 2px;
+}
+.qfiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
 .qfeedback {
   display: block;
   width: 100%;
