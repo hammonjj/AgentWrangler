@@ -17,7 +17,6 @@ import { describeDictation, spliceDictation } from '../../shared/dictationText';
 import { renderMarkdown as mdToHtml } from '../../shared/markdown';
 import type { ConversationToHost, HostToConversation } from '../../shared/messages';
 import { displayTitle, messageTimeTitle, STATUS_LABEL, type SessionDTO, type SessionStatus } from '../../shared/model';
-import { modelLabel } from '../../shared/modelName';
 import {
   assessmentChipTitle,
   assessmentRowTitle,
@@ -49,7 +48,6 @@ import {
   outcomeFacts,
   waitReasonText,
 } from '../../shared/orchestration/delegatedLabels';
-import { usageHeaderText, usageTitle } from '../../shared/sessionUsage';
 import { resetsInText } from '../../shared/usage';
 import { isRemoteHost, paneApi } from '../common/paneApi';
 import { takeComposerFocus } from '../common/composerFocus';
@@ -111,12 +109,9 @@ app.innerHTML = `
   <span id="pill" class="pill"></span>
   <span id="ttl"></span>
   <span id="meta"></span>
-  <span id="convUsage" hidden></span>
   <span id="convRateLimit" hidden></span>
   <span id="spacer"></span>
   <button id="findtoggle" class="hdrbtn" type="button" title="Find in conversation" aria-label="Find in conversation" aria-controls="findbar" aria-expanded="false"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><circle cx="6.8" cy="6.8" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 10l4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
-  <button id="release" class="hdrbtn" hidden title="Stop running this session here and resume it in a terminal">Release</button>
-  <button id="pin" class="hdrbtn" title="Open this conversation in a tab of its own, which row clicks never swap away">Own tab</button>
 </div>
 <div id="taskStrip" hidden></div>
 <div id="delegated" class="delegated" hidden></div>
@@ -172,7 +167,6 @@ const ttl = document.getElementById('ttl')!;
 const meta = document.getElementById('meta')!;
 // Not `#usage`: that is the table pane's plan-usage strip, in the same
 // document. Sharing the id made this line overwrite the plan cards.
-const usageEl = document.getElementById('convUsage')!;
 const rateLimitEl = document.getElementById('convRateLimit')!;
 const banner = document.getElementById('banner')!;
 const taskStrip = document.getElementById('taskStrip')!;
@@ -185,8 +179,6 @@ const composerRead = document.getElementById('composerRead')!;
 const composerWrite = document.getElementById('composerWrite')!;
 const composerNote = document.getElementById('composerNote')!;
 const adoptBtn = document.getElementById('adopt') as HTMLButtonElement;
-const pinBtn = document.getElementById('pin') as HTMLButtonElement;
-const releaseBtn = document.getElementById('release') as HTMLButtonElement;
 const modeSel = document.getElementById('mode') as HTMLSelectElement;
 const modelSel = document.getElementById('model') as HTMLSelectElement;
 const effortSel = document.getElementById('effort') as HTMLSelectElement;
@@ -1228,12 +1220,6 @@ function setMeta(session: SessionDTO): void {
   meta.textContent = [session.projectName, session.gitBranch !== 'HEAD' ? session.gitBranch : undefined, session.name]
     .filter(Boolean)
     .join(' · ');
-  // Models, effort (requested → applied, "unknown" where not reported), tokens
-  // and cost with its basis. Nothing at all for a session with no records (#28).
-  usageEl.hidden = !session.usage;
-  usageEl.textContent = session.usage ? usageHeaderText(session.usage, (id) => modelLabel(id) ?? id) : '';
-  usageEl.title = session.usage ? usageTitle(session.usage) : '';
-
   // The handoff card follows the session: it shows for a finished turn and hides while it works (#208).
   handoffCwd = session.cwd;
   handoff.set(session);
@@ -1256,7 +1242,6 @@ function setMeta(session: SessionDTO): void {
 
 function setCaps(next: ConversationCapabilities): void {
   caps = next;
-  releaseBtn.hidden = !next.canRelease;
 
   // Taking over is the way a read-only conversation becomes a typeable one, so
   // it sits in the composer bar where the question "why can't I type?" is asked.
@@ -3020,8 +3005,6 @@ askNav.addEventListener('click', () => {
   if (node) showAsk(node);
 });
 
-pinBtn.addEventListener('click', () => post({ type: 'openInTab' }));
-releaseBtn.addEventListener('click', () => post({ type: 'release' }));
 adoptBtn.addEventListener('click', () => {
   // The host confirms before doing anything; disabling here only stops a
   // second click landing while that modal is up.
