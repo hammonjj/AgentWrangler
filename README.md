@@ -1867,6 +1867,23 @@ now the LaunchAgent's job (*Open at login* in Preferences), which opens no brows
 caches (`Cache`, `Code Cache`, `GPUCache`, `Local Storage` and similar) may also be left in the
 support folder; nothing reads them now.
 
+**Many "Agent Wrangler Host" rows in System Settings → Privacy & Security → Accessibility (or
+Screen Recording, Automation).** Session hosts run from a per-build clone of the app
+(`runtimes/<buildId>/Agent Wrangler Host.app`), and a host lives for days, so each
+`app:install` leaves a new clone path while the old one stays in use. A permission an agent
+asks for (computer-use, `osascript`) is attributed to the host it runs in, so macOS adds one row
+per clone path. A fixed clone path cannot avoid this: a host's files cannot be replaced under
+it. To clear the rows, reset the bundle's grants and tick the one you need again:
+
+```bash
+tccutil reset Accessibility com.hammonjj.agentwrangler   # also Camera, ScreenCapture, ...
+```
+
+This removes the main app's row too. Running agents are asked once more; tick one *Agent
+Wrangler Host* row. Rows for clones that are gone (the daemon removes a clone once no host uses
+it) are harmless but stay until reset. Do not reset while an agent is mid-way through a
+computer-use task.
+
 **A fix did not take.** The daemon is probably still on the old build: `aw daemon status` shows
 the build it runs. `npm run app:install` moves a running daemon onto the new one; a stopped one
 stays stopped until you start it. An open tab reloads itself onto the new build when it
