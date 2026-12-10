@@ -25,6 +25,8 @@ export interface HandoffDeps {
   showPatch(title: string, patch: string): void;
   /** A one-line note in the conversation, for an action that could not be done. */
   note(text: string): void;
+  /** The pane is in its compact form (a phone): the card opens folded, so it leaves the transcript room. */
+  compact?(): boolean;
 }
 
 export interface HandoffCard {
@@ -166,7 +168,7 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     }
     if (!timer) timer = setInterval(render, TICK_MS);
 
-    const folded = folds.get(turn) ?? v.read !== 'unread';
+    const folded = folds.get(turn) ?? (v.read !== 'unread' || deps.compact?.() === true);
     // Nothing but the clock moved (the tick, a snapshot that changed nothing here): update the
     // age in place. Rebuilding would drop the keyboard focus from the card's buttons.
     const key = handoffRenderKey(v, { turn, folded, menuOpen, parked: s.parked === true });

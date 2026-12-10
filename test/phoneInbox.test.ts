@@ -143,8 +143,8 @@ describe('what a swipe and its undo send', () => {
 });
 
 describe('the bottom bar', () => {
-  it('is Inbox · N, All, Agents, More', () => {
-    expect(PHONE_TABS).toEqual(['inbox', 'sessions', 'agents', 'more']);
+  it('is Inbox · N, All, Agents, Jobs, More', () => {
+    expect(PHONE_TABS).toEqual(['inbox', 'sessions', 'agents', 'jobs', 'more']);
     expect(inboxTabLabel(0)).toBe('Inbox');
     expect(inboxTabLabel(5)).toBe('Inbox · 5');
     expect(inboxTabLabel(12)).toBe('Inbox · 12'); // the nav badge's number (inboxBadgeText)
@@ -155,7 +155,8 @@ describe('the bottom bar', () => {
     expect(currentPhoneTab({ kind: 'conversation', key: 'claude:a' }, 'inbox')).toBe('inbox');
     expect(currentPhoneTab({ kind: 'conversation', key: 'claude:a' }, undefined)).toBe('sessions');
     expect(currentPhoneTab({ kind: 'agents' }, 'agents')).toBe('agents');
-    expect(currentPhoneTab({ kind: 'jobs' }, 'jobs')).toBe('more');
+    expect(currentPhoneTab({ kind: 'jobs' }, 'jobs')).toBe('jobs');
+    expect(currentPhoneTab({ kind: 'analytics' }, undefined)).toBe('more');
     expect(currentPhoneTab({ kind: 'preferences' }, 'inbox')).toBe('more');
   });
 
