@@ -238,13 +238,24 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   links.inbox.appendChild(inboxBadge);
   // On a phone the launcher is folded away behind this (#212), so the Inbox is the first thing
   // on screen; the stylesheet shows the button only there (`@media` in workbench.css).
+  // *+ New* starts a conversation at once, from any screen: it is the table launcher's own New button
+  // (same folder, model and effort), which stays in the DOM when folded away. The ▾ beside it, on the
+  // table screen only, unfolds the launcher to change the folder, model or effort first.
+  const newBtn = document.createElement('button');
+  newBtn.type = 'button';
+  newBtn.id = 'awNew';
+  newBtn.className = 'aw-bar-new';
+  newBtn.textContent = '+ New';
+  newBtn.title = 'Start a conversation';
+  newBtn.setAttribute('aria-label', 'Start a new conversation');
+  newBtn.addEventListener('click', () => document.querySelector<HTMLButtonElement>('#bar #new')?.click());
   const newToggle = document.createElement('button');
   newToggle.type = 'button';
   newToggle.id = 'awNewToggle';
-  newToggle.className = 'aw-bar-new';
-  newToggle.textContent = '+';
-  newToggle.title = 'Start a conversation';
-  newToggle.setAttribute('aria-label', 'Start a conversation: show the launcher');
+  newToggle.className = 'aw-bar-newopts';
+  newToggle.textContent = '▾';
+  newToggle.title = 'Folder, model and effort for the next conversation';
+  newToggle.setAttribute('aria-label', 'Choose folder, model and effort: show the launcher');
   newToggle.setAttribute('aria-controls', 'bar');
   newToggle.setAttribute('aria-expanded', 'false');
   newToggle.addEventListener('click', () => {
@@ -252,7 +263,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     newToggle.setAttribute('aria-expanded', String(open));
     if (open) document.querySelector<HTMLElement>('#bar #proj')?.focus();
   });
-  bar.append(back, heading, nav, newToggle, actionsMenu(dashboard));
+  bar.append(back, heading, nav, newBtn, newToggle, actionsMenu(dashboard));
   // First in the document, above the table's launcher: the first tab stop and
   // the first thing a screen reader meets.
   document.body.prepend(bar);

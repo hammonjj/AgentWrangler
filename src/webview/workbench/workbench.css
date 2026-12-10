@@ -1009,7 +1009,8 @@ body.aw-surface-analytics #usage {
  * Off a phone the bar, the + and the fold do not exist (display: none), and nothing else moves.
  */
 #awTabs,
-#awBar .aw-bar-new {
+#awBar .aw-bar-new,
+#awBar .aw-bar-newopts {
   display: none;
 }
 
@@ -1153,34 +1154,50 @@ body.aw-surface-analytics #usage {
   #awBar .aw-nav {
     display: none;
   }
-  /* The launcher folds behind +, on the table screens: the list comes first. */
-  body.aw-web.aw-surface-table #awBar .aw-bar-new {
+  /* *+ New* is on every screen: it starts a conversation at once. The launcher (folder, model,
+     effort) stays folded behind the ▾ beside it, on the table screens: the list comes first. */
+  body.aw-web #awBar .aw-bar-new,
+  body.aw-web.aw-surface-table #awBar .aw-bar-newopts {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     order: 2;
-    margin-left: auto;
-    width: 44px;
     height: 44px;
-    padding: 0;
+    padding: 0 14px;
     border: 0;
-    border-radius: 50%;
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
     font: inherit;
-    font-size: 24px;
+    font-weight: 600;
     line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
   }
-  body.aw-web.aw-surface-table #awBar .aw-bar-new:focus-visible {
+  body.aw-web #awBar .aw-bar-new {
+    margin-left: auto;
+    border-radius: 22px;
+  }
+  /* New and its ▾ read as one split button. */
+  body.aw-web.aw-surface-table #awBar .aw-bar-new {
+    margin-right: -8px;
+    border-radius: 22px 0 0 22px;
+  }
+  body.aw-web.aw-surface-table #awBar .aw-bar-newopts {
+    width: 36px;
+    padding: 0;
+    border-left: 1px solid var(--vscode-button-foreground);
+    border-radius: 0 22px 22px 0;
+  }
+  body.aw-web #awBar .aw-bar-new:focus-visible,
+  body.aw-web #awBar .aw-bar-newopts:focus-visible {
     outline: 2px solid var(--vscode-focusBorder);
     outline-offset: 2px;
   }
-  body.aw-web.aw-surface-table.aw-launcher-open #awBar .aw-bar-new {
+  body.aw-web.aw-surface-table.aw-launcher-open #awBar .aw-bar-newopts {
     background: var(--vscode-button-secondaryBackground);
     color: var(--vscode-button-secondaryForeground);
   }
-  body.aw-web.aw-surface-table #awBar .aw-actions {
+  body.aw-web #awBar .aw-actions {
     order: 3;
     margin-left: 0;
   }
