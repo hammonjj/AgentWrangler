@@ -2686,6 +2686,26 @@ body,
 #convApp.narrow .handoff-actions .ibtn {
   white-space: normal;
 }
+/* A phone: the card is a slim strip, not a third of the screen. Folded, it keeps the headline and
+   the one button that matters; "Show" brings back the columns and the other actions. */
+#convApp.narrow .handoff {
+  max-height: 32%;
+  gap: 6px;
+}
+#convApp.narrow .handoff.folded .handoff-actions > :not(.primary) {
+  display: none;
+}
+#convApp.narrow .handoff.folded .handoff-actions > .primary {
+  flex: 1 1 100%;
+}
+#convApp.narrow .handoff.folded .handoff-note {
+  display: none;
+}
+/* The on-screen keyboard leaves little height: the composer and the last lines of the transcript
+   come first, and the strips above come back when it closes (`aw-kbd`, common/phone.ts). */
+body.aw-kbd #convApp.narrow :is(#handoff, #taskStrip, #agentMemory, #delegated, .upnext, .keys) {
+  display: none;
+}
 #convApp.touch .ibtn,
 #convApp.touch .handoff-menuitem,
 #convApp.touch .handoff-fold {

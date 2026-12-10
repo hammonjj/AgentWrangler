@@ -13,11 +13,11 @@ import { inboxBadgeText } from './tabAttention';
 // ---- the bottom bar ----
 
 /** The bottom bar's tabs, left to right (§6.1): Inbox · N, All, Agents, More. */
-export type PhoneTab = 'inbox' | 'sessions' | 'agents' | 'more';
-export const PHONE_TABS: readonly PhoneTab[] = ['inbox', 'sessions', 'agents', 'more'];
+export type PhoneTab = 'inbox' | 'sessions' | 'agents' | 'jobs' | 'more';
+export const PHONE_TABS: readonly PhoneTab[] = ['inbox', 'sessions', 'agents', 'jobs', 'more'];
 
 /** The routes *More* holds: everything the bar has no tab for. */
-export type MoreRoute = 'jobs' | 'missions' | 'analytics' | 'preferences';
+export type MoreRoute = 'missions' | 'analytics' | 'preferences';
 
 /**
  * Which tab is lit for what is on screen. A conversation belongs to the view that opened it,
@@ -25,7 +25,7 @@ export type MoreRoute = 'jobs' | 'missions' | 'analytics' | 'preferences';
  */
 export function currentPhoneTab(route: AppRoute, tableView: TableRouteView | undefined): PhoneTab {
   const kind = route.kind === 'conversation' ? (tableView ?? 'sessions') : route.kind;
-  if (kind === 'inbox' || kind === 'sessions' || kind === 'agents') return kind;
+  if (kind === 'inbox' || kind === 'sessions' || kind === 'agents' || kind === 'jobs') return kind;
   return 'more';
 }
 

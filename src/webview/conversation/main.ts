@@ -79,6 +79,7 @@ const STICK_PX = 56;
 /** Composer grows with the message up to this, then scrolls. */
 const MAX_COMPOSER_PX = 180;
 const MAX_COMPOSER_NARROW_PX = 112;
+const MAX_COMPOSER_NARROW_MAX_PX = 280;
 /**
  * How much of an ask card has to be on screen for it to count as seen. An ask
  * whose first line is the last pixel of the view has not been read, and the
@@ -207,10 +208,13 @@ app.classList.toggle('narrow', narrow);
 trackTouch(app);
 new ResizeObserver(() => {
   const next = isNarrowWidth(app.clientWidth, CONV_NARROW_PX, narrow);
-  if (next === narrow) return;
-  narrow = next;
-  app.classList.toggle('narrow', narrow);
-  autoGrow(); // the composer's ceiling differs between the two forms
+  if (next !== narrow) {
+    narrow = next;
+    app.classList.toggle('narrow', narrow);
+  }
+  // The composer's ceiling differs between the two forms, and in the compact one follows the
+  // pane's height (the on-screen keyboard shrinks it).
+  if (!composerWrite.hidden) autoGrow();
 }).observe(app);
 
 /** Block id → its node, so a patch updates in place instead of re-rendering. */
@@ -1488,6 +1492,7 @@ const handoff = createHandoffCard(document.getElementById('handoff')!, {
   turnPatch: () => turnPatchOf(orderedBlocks(), handoffCwd),
   showPatch: (title, patch) => showPatchView(title, patch),
   note: (text) => note(text),
+  compact: () => narrow,
 });
 
 const memoryStrip = createMemoryStrip(document.getElementById('agentMemory')!, document.getElementById('memoryProposals')!, post);
@@ -2349,7 +2354,8 @@ function autoGrow(): void {
   msgEl.style.height = 'auto';
   // Shorter in the compact form: with a phone's keyboard up there is little
   // left above it, and the composer must not take the transcript's last line.
-  const max = narrow ? MAX_COMPOSER_NARROW_PX : MAX_COMPOSER_PX;
+  // The compact form's ceiling scales with the pane (up to 40% of its height) so a long message stays readable.
+  const max = narrow ? Math.min(MAX_COMPOSER_NARROW_MAX_PX, Math.max(MAX_COMPOSER_NARROW_PX, Math.round(app.clientHeight * 0.4))) : MAX_COMPOSER_PX;
   msgEl.style.height = `${Math.min(msgEl.scrollHeight, max)}px`;
 }
 

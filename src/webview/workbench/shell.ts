@@ -298,7 +298,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     a.className = 'aw-tab';
     a.dataset.tab = tab;
     a.href = formatRoute({ kind: tab });
-    a.textContent = tab === 'inbox' ? inboxTabLabel(0) : tab === 'sessions' ? 'All' : 'Agents';
+    a.textContent = tab === 'inbox' ? inboxTabLabel(0) : tab === 'sessions' ? 'All' : tab === 'jobs' ? 'Jobs' : 'Agents';
     if (tab === 'sessions') a.setAttribute('aria-label', 'All sessions');
     tabLinks[tab] = a;
     tabs.appendChild(a);
@@ -308,8 +308,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   morePanel.className = 'aw-more';
   morePanel.setAttribute('role', 'menu');
   morePanel.hidden = true;
-  const moreLinks: Partial<Record<'jobs' | 'analytics' | 'preferences', HTMLAnchorElement>> = {};
-  for (const kind of ['jobs', 'analytics', 'preferences'] as const) {
+  const moreLinks: Partial<Record<'analytics' | 'preferences', HTMLAnchorElement>> = {};
+  for (const kind of ['analytics', 'preferences'] as const) {
     const a = document.createElement('a');
     a.className = 'aw-more-item';
     a.setAttribute('role', 'menuitem');

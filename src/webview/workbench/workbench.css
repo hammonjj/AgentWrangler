@@ -1075,7 +1075,9 @@ body.aw-surface-analytics #usage {
     z-index: 30;
     display: flex;
     flex: 0 0 auto;
-    margin: 0 calc(-1 * max(8px, env(safe-area-inset-right))) 0 calc(-1 * max(8px, env(safe-area-inset-left)));
+    /* Short page: the bar is a column item that follows its content, so without this it rides up
+       the screen. Auto margin pushes it to the bottom; sticky holds it there once the page scrolls. */
+    margin: auto calc(-1 * max(8px, env(safe-area-inset-right))) 0 calc(-1 * max(8px, env(safe-area-inset-left)));
     padding: 0 max(8px, env(safe-area-inset-right)) calc(max(4px, env(safe-area-inset-bottom)) + var(--aw-dock-h, 0px)) max(8px, env(safe-area-inset-left));
     border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border));
     background: var(--vscode-sideBar-background, var(--vscode-editor-background));
