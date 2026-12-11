@@ -124,6 +124,43 @@ export interface PushNotice {
 
 export type PushOutcome = 'sent' | 'gone' | 'failed';
 
+/** How one post went: the push service's status, and its reason when it refused. */
+export interface PushResult {
+  outcome: PushOutcome;
+  status?: number;
+  /** One line, at most 200 characters: Apple's `reason`, or the start of the body, or the error. */
+  reason?: string;
+}
+
+/** Whose push service an endpoint is, for a log line or a list ("Apple"). Never the endpoint itself. */
+export function pushServiceName(endpoint: string): string {
+  let host: string;
+  try {
+    host = new URL(endpoint).hostname;
+  } catch {
+    return 'unknown';
+  }
+  if (/\.push\.apple\.com$/.test(host)) return 'Apple';
+  if (/^(fcm|android)\.googleapis\.com$/.test(host)) return 'Google';
+  if (/mozilla\.com$/.test(host)) return 'Mozilla';
+  if (/\.notify\.windows\.com$/.test(host)) return 'Microsoft';
+  return 'unknown';
+}
+
+/** A push service's refusal as one short line: `{"reason":"BadJwtToken"}` reads as `BadJwtToken`. */
+export function pushRefusalReason(body: string): string | undefined {
+  let text = body.trim();
+  try {
+    const j = JSON.parse(text) as { reason?: unknown; error?: { message?: unknown } };
+    if (typeof j.reason === 'string') text = j.reason;
+    else if (j.error && typeof j.error.message === 'string') text = j.error.message;
+  } catch {
+    // Not JSON: the body as it is.
+  }
+  const line = text.replace(/\s+/g, ' ').trim().slice(0, 200);
+  return line || undefined;
+}
+
 /** Post one notice. `gone`: the subscription has lapsed and should be forgotten. */
 export async function sendPush(
   sub: PushSubscriptionInfo,
@@ -131,8 +168,8 @@ export async function sendPush(
   keys: VapidKeys,
   subject: string,
   post: typeof fetch = fetch,
-): Promise<PushOutcome> {
-  if (!isPushEndpoint(sub.endpoint)) return 'gone';
+): Promise<PushResult> {
+  if (!isPushEndpoint(sub.endpoint)) return { outcome: 'gone', reason: 'not a push service' };
   const payload = encryptPayload(sub, Buffer.from(JSON.stringify(notice)));
   try {
     const res = await post(sub.endpoint, {
@@ -147,9 +184,11 @@ export async function sendPush(
       },
       body: new Uint8Array(payload),
     });
-    if (res.status === 404 || res.status === 410) return 'gone';
-    return res.ok ? 'sent' : 'failed';
-  } catch {
-    return 'failed';
+    if (res.ok) return { outcome: 'sent', status: res.status };
+    const reason = pushRefusalReason(await res.text().catch(() => ''));
+    const outcome: PushOutcome = res.status === 404 || res.status === 410 ? 'gone' : 'failed';
+    return { outcome, status: res.status, ...(reason ? { reason } : {}) };
+  } catch (e) {
+    return { outcome: 'failed', reason: String(e instanceof Error ? e.message : e).slice(0, 200) };
   }
 }

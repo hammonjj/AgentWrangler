@@ -133,4 +133,10 @@ describe('relay parsing', () => {
     expect(parseSealedPart({ s: 0, n: '', c: '' })).toBeUndefined();
     expect(parseConnectRequest({ v: 1, d: 'x', t: 'short', n: '', c: '' })).toBeUndefined();
   });
+
+  it('carries the endpoint a browser replaced with its push subscription, and only a string', () => {
+    expect(parseRelayItems([{ k: 'push', sub: { endpoint: 'e' }, drop: 'old' }])).toEqual([{ k: 'push', sub: { endpoint: 'e' }, drop: 'old' }]);
+    expect(parseRelayItems([{ k: 'push', sub: null, drop: 42 }])).toEqual([{ k: 'push', sub: null }]);
+    expect(parseRelayItems([{ k: 'push' }])).toEqual([{ k: 'push', sub: null }]);
+  });
 });

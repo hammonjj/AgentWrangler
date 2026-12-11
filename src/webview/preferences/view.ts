@@ -458,6 +458,11 @@ const ACTIONS: Record<string, ActionSpec[]> = {
     },
     { id: 'clearRelayPassword', label: 'Turn off password sign-in', title: 'Stop new devices signing in with the password. Devices already set up keep working.' },
     { id: 'pairRelayDevice', label: 'Pair with QR code…', title: 'Show a QR code for a phone or another computer to scan. Only from a browser on this Mac.' },
+    {
+      id: 'testRelayPush',
+      label: 'Send test notification',
+      title: 'Send a notification to every browser that turned notifications on (an iPhone needs the site on its Home Screen), and show how each send went.',
+    },
     { id: 'disconnectRelay', label: 'Sign out', tone: 'danger', title: 'Forget this Mac’s sign-in and close every remote tab.' },
   ],
   // Mute (#211): under the channel order, which has no reveal, so the bar follows its row.

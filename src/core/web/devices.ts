@@ -57,8 +57,38 @@ interface StoredDevice extends WebDevice {
   recoveryHash?: string;
   /** A relay device's AES key, base64url (#174). The file is 0600, like the TLS keys beside it. */
   relayKey?: string;
-  /** A relay device's Web Push subscription (#177): where its notices go while no page is open. */
-  push?: { endpoint: string; p256dh: string; auth: string };
+  /**
+   * A relay device's Web Push subscriptions (#177): where its notices go while no page is open.
+   * Several, one per endpoint, newest first: one device id can be several browsers (every
+   * password sign-in shares the account device), and each subscribes on its own.
+   */
+  push?: StoredPush[];
+}
+
+/** One browser's push subscription, and when it was first told to us. */
+export interface StoredPush {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  addedAt: number;
+}
+
+/** The most push subscriptions one device keeps; the oldest goes first. */
+export const MAX_PUSH_PER_DEVICE = 5;
+
+function isStoredPushShape(v: unknown): v is { endpoint: string; p256dh: string; auth: string; addedAt?: unknown } {
+  if (!v || typeof v !== 'object') return false;
+  const p = v as Record<string, unknown>;
+  return typeof p.endpoint === 'string' && typeof p.p256dh === 'string' && typeof p.auth === 'string';
+}
+
+/** A stored `push` field as a list: files from before multi-browser push hold one object. */
+function loadPush(raw: unknown, fallbackAt: number): StoredPush[] | undefined {
+  const list = (Array.isArray(raw) ? raw : raw ? [raw] : []).filter(isStoredPushShape);
+  const out = list
+    .map((p) => ({ endpoint: p.endpoint, p256dh: p.p256dh, auth: p.auth, addedAt: typeof p.addedAt === 'number' ? p.addedAt : fallbackAt }))
+    .slice(0, MAX_PUSH_PER_DEVICE);
+  return out.length > 0 ? out : undefined;
 }
 
 interface DevicesFile {
@@ -146,18 +176,45 @@ export class WebDeviceStore {
     return d.relayKey;
   }
 
-  /** Keep, replace or (undefined) forget a relay device's push subscription (#177). */
-  setRelayPush(id: string, push: StoredDevice['push'] | undefined): void {
+  /**
+   * Keep a browser's push subscription for a relay device (#177): added newest first, or its
+   * keys refreshed when the endpoint is already known. The oldest past `MAX_PUSH_PER_DEVICE` go.
+   */
+  addRelayPush(id: string, sub: { endpoint: string; p256dh: string; auth: string }): void {
     const d = this.devices.find((x) => x.id === id && x.scope === 'relay');
-    if (!d || JSON.stringify(d.push) === JSON.stringify(push)) return;
-    if (push) d.push = push;
-    else delete d.push;
+    if (!d) return;
+    const list = d.push ?? [];
+    const known = list.find((p) => p.endpoint === sub.endpoint);
+    if (known && known.p256dh === sub.p256dh && known.auth === sub.auth) return;
+    const entry: StoredPush = { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, addedAt: known?.addedAt ?? this.now() };
+    d.push = [entry, ...list.filter((p) => p.endpoint !== sub.endpoint)].slice(0, MAX_PUSH_PER_DEVICE);
     this.save();
+    this.changed.fire();
   }
 
-  /** Current relay devices that can be sent a notice (#177). */
-  relayPushTargets(): { id: string; push: NonNullable<StoredDevice['push']> }[] {
-    return this.live().flatMap((d) => (d.scope === 'relay' && d.push ? [{ id: d.id, push: d.push }] : []));
+  /** Forget one push endpoint of a relay device (lapsed, or replaced by its browser). */
+  dropRelayPush(id: string, endpoint: string): void {
+    const d = this.devices.find((x) => x.id === id && x.scope === 'relay');
+    if (!d?.push?.some((p) => p.endpoint === endpoint)) return;
+    const rest = d.push.filter((p) => p.endpoint !== endpoint);
+    if (rest.length > 0) d.push = rest;
+    else delete d.push;
+    this.save();
+    this.changed.fire();
+  }
+
+  /** Forget every push subscription of a relay device. */
+  clearRelayPush(id: string): void {
+    const d = this.devices.find((x) => x.id === id && x.scope === 'relay');
+    if (!d?.push) return;
+    delete d.push;
+    this.save();
+    this.changed.fire();
+  }
+
+  /** Every push subscription of a current relay device: one target per browser (#177). */
+  relayPushTargets(): { id: string; name: string; push: StoredPush }[] {
+    return this.live().flatMap((d) => (d.scope === 'relay' && d.push ? d.push.map((push) => ({ id: d.id, name: d.name, push })) : []));
   }
 
   /**
@@ -266,7 +323,12 @@ export class WebDeviceStore {
         // Anything but an explicit 'lan' is loopback, the narrower of the two. A relay device
         // must have its key, or it is nothing.
         .filter((d) => d.scope !== 'relay' || typeof d.relayKey === 'string')
-        .map((d): StoredDevice => ({ ...d, scope: d.scope === 'lan' || d.scope === 'relay' ? d.scope : 'loopback' }));
+        .map((d): StoredDevice => {
+          const scope = d.scope === 'lan' || d.scope === 'relay' ? d.scope : 'loopback';
+          const { push: rawPush, ...rest } = d;
+          const push = scope === 'relay' ? loadPush(rawPush, typeof d.createdAt === 'number' ? d.createdAt : d.lastSeen) : undefined;
+          return { ...rest, scope, ...(push ? { push } : {}) };
+        });
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') this.log(`web: could not read ${path.basename(this.file)}; starting with no devices`);
       return [];

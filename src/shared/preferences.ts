@@ -224,9 +224,9 @@ export function isMuteActionId(id: SettingActionId): id is MuteActionId {
 }
 
 /** The actions remote control over the relay owns (#173, #187); the rest are the app's. */
-export type RelayActionId = 'connectRelay' | 'setRelayPassword' | 'clearRelayPassword' | 'pairRelayDevice' | 'disconnectRelay';
+export type RelayActionId = 'connectRelay' | 'setRelayPassword' | 'clearRelayPassword' | 'pairRelayDevice' | 'testRelayPush' | 'disconnectRelay';
 
-const RELAY_ACTION_IDS: RelayActionId[] = ['connectRelay', 'setRelayPassword', 'clearRelayPassword', 'pairRelayDevice', 'disconnectRelay'];
+const RELAY_ACTION_IDS: RelayActionId[] = ['connectRelay', 'setRelayPassword', 'clearRelayPassword', 'pairRelayDevice', 'testRelayPush', 'disconnectRelay'];
 
 export const SETTING_ACTION_IDS: SettingActionId[] = [
   'connectDiscord',

@@ -110,8 +110,9 @@ Node 22), and Claude Code or Codex, installed and signed in. Dictation also need
       [Trusting the CA on an iPhone or iPad](#lan-access).
    3. Pair it: run `aw web pair` on the Mac and scan the QR code with the phone. See
       [Pairing a device](#pairing-a-device).
-   4. On the phone, bookmark the page. Browser notifications do not reach an iPhone yet; see
-      [Notifications and dictation](#notifications-and-dictation-in-a-browser-141).
+   4. On the phone, bookmark the page. The LAN page does not get notifications on an iPhone;
+      the remote-control site on the Home Screen does, by Web Push. See
+      [Notifications on an iPhone](#notifications-on-an-iphone).
 9. **Discord** (optional, for answering from away from home): see
    [Remote control](#remote-control-experimental).
 
@@ -1380,7 +1381,42 @@ Which notices are sent, and where, is the notification policy below. A tab that 
 was refused, or cannot show notifications is not a channel. Browser notifications need a secure context:
 `http://127.0.0.1` on this Mac, or `https://` on the LAN. On plain http the page says so and
 offers nothing. iPhone Safari only shows web notifications for a page added to the Home Screen,
-and some Android browsers refuse `new Notification()` outside a service worker; neither is built.
+and some Android browsers refuse `new Notification()` outside a service worker; the loopback and
+LAN pages have no service worker, so on a phone use the remote-control site, which does (below).
+
+#### Notifications on an iPhone
+
+Web Push reaches an iPhone (iOS 16.4 or later) through the remote-control site, not the LAN
+page. Remote control must be on (*Remote control over the internet*).
+
+1. Open the remote-control site in Safari and sign in (password, or the pairing QR code).
+2. Share › **Add to Home Screen**. Close Safari and open Agent Wrangler from the Home Screen
+   icon: iOS only offers notifications to a Home Screen web app.
+3. Tap **Enable notifications** in the banner and allow.
+4. On the Mac, Preferences → Experimental → *Remote control over the internet*: the status lists *Notifications to N browsers*
+   with each push service (Apple for an iPhone). Press **Send test notification**; each browser
+   gets one, and the result per browser is shown (✓, or the push service's status and reason).
+
+Each browser keeps its own subscription, so an iPhone, an iPad and a desktop Chrome signed in
+with the same password all get notices (at most five per device; the oldest goes first). The Mac
+forgets a subscription the push service reports as lapsed (404/410), and a refused send is logged
+with the push service, status and reason (`relay: push to device … via Apple failed: 403
+BadJwtToken`).
+
+What an iPhone does not do:
+
+- **No buttons on the notification.** iOS shows no notification actions, so there is no Allow or
+  Deny (and no *Mute 1h*) on the lock screen. Tap the notification: the app opens on the Inbox at
+  that row, and Allow is one more tap.
+- **Every push is shown.** iOS revokes a subscription whose pushes show nothing, so the service
+  worker shows every one; never add a silent push.
+- **A subscription can vanish without notice** (iOS has no `pushsubscriptionchange`). The site
+  subscribes again each time it connects to the Mac, so opening the app heals it; *Send test
+  notification* shows whether it is there.
+- A notice waits at most an hour (`TTL`) for a phone that is off or out of signal.
+
+The push goes from the Mac straight to Apple's push service, encrypted to the phone
+(RFC 8291), so Apple carries ciphertext; nothing goes through Supabase.
 
 **The notification policy (#211).** Every notice the daemon sends goes through one policy
 (`src/shared/notifyPolicy.ts`, applied by `src/app/notifyCenter.ts`), whatever the channel:

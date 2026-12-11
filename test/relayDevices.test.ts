@@ -54,3 +54,66 @@ describe('relay devices (#174)', () => {
     expect(s.verify('anything', 'loopback')).toBeUndefined();
   });
 });
+
+describe('push subscriptions per browser', () => {
+  const sub = (n: number) => ({ endpoint: `https://web.push.apple.com/${n}`, p256dh: `p${n}`, auth: `a${n}` });
+  const endpoints = (s: WebDeviceStore) => s.relayPushTargets().map((t) => t.push.endpoint);
+
+  it('keeps one per browser on a shared device, newest first, and survives a reload', () => {
+    let now = 1_000_000;
+    const { s, file } = store(() => now);
+    const d = s.issueRelay('Signed-in browsers (password)', newRelayKey());
+    s.addRelayPush(d.id, sub(1));
+    now += 10;
+    s.addRelayPush(d.id, sub(2));
+    expect(endpoints(s)).toEqual([sub(2).endpoint, sub(1).endpoint]);
+    // The same browser again moves nothing and writes nothing new.
+    s.addRelayPush(d.id, sub(1));
+    expect(endpoints(s)).toEqual([sub(2).endpoint, sub(1).endpoint]);
+    // New keys for a known endpoint: refreshed, keeps its first date, moves to the front.
+    now += 10;
+    s.addRelayPush(d.id, { ...sub(1), p256dh: 'p1b' });
+    const first = s.relayPushTargets()[0];
+    expect(first.push).toEqual({ ...sub(1), p256dh: 'p1b', addedAt: 1_000_000 });
+    expect(first.name).toBe('Signed-in browsers (password)');
+    expect(new WebDeviceStore(file, () => now).relayPushTargets().map((t) => t.push.endpoint)).toEqual([sub(1).endpoint, sub(2).endpoint]);
+  });
+
+  it('keeps at most five, dropping the oldest', () => {
+    const { s } = store();
+    const d = s.issueRelay('Remote device', newRelayKey());
+    for (let n = 1; n <= 7; n++) s.addRelayPush(d.id, sub(n));
+    expect(endpoints(s)).toEqual([7, 6, 5, 4, 3].map((n) => sub(n).endpoint));
+  });
+
+  it('forgets one endpoint, or all of them', () => {
+    const { s } = store();
+    const d = s.issueRelay('Remote device', newRelayKey());
+    s.addRelayPush(d.id, sub(1));
+    s.addRelayPush(d.id, sub(2));
+    s.dropRelayPush(d.id, sub(1).endpoint);
+    expect(endpoints(s)).toEqual([sub(2).endpoint]);
+    s.dropRelayPush(d.id, 'https://web.push.apple.com/unknown');
+    expect(endpoints(s)).toEqual([sub(2).endpoint]);
+    s.addRelayPush(d.id, sub(3));
+    s.clearRelayPush(d.id);
+    expect(endpoints(s)).toEqual([]);
+  });
+
+  it('ignores push for a device that is not a relay device', () => {
+    const { s } = store();
+    const lan = s.issue('Phone', undefined, 'lan');
+    s.addRelayPush(lan.device.id, sub(1));
+    expect(endpoints(s)).toEqual([]);
+  });
+
+  it('reads a file from before, where a device held one subscription', () => {
+    const { s, file } = store();
+    const d = s.issueRelay('Remote device', newRelayKey());
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { devices: Record<string, unknown>[] };
+    raw.devices[0].push = sub(9);
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const reloaded = new WebDeviceStore(file, () => 1_000_000);
+    expect(reloaded.relayPushTargets()).toEqual([{ id: d.id, name: 'Remote device', push: { ...sub(9), addedAt: 1_000_000 } }]);
+  });
+});
