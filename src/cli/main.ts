@@ -322,14 +322,9 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
       // conversation this shell is, never as you. From your own terminal,
       // the Missions page is where you accept, finish or cancel.
       const origin = originOf(process.env);
-      // Cancel from your own terminal: you, not an agent, so no grant and no dialog. Refused in
-      // an agent's shell, which has the grant path above instead.
-      if (cmd.act === 'cancel' && !origin) {
-        const inside = agentEnvironment(process.env);
-        if (inside) {
-          process.stderr.write(`aw mission cancel: refused, because this shell looks like ${inside}. Run it from your own terminal, or cancel in Missions (aw web open).\n`);
-          return 2;
-        }
+      // Cancel runs as the owner from any shell, an agent's included (the owner chose that): no
+      // grant, no dialog, any mission. Sessions end; worktrees and branches stay.
+      if (cmd.act === 'cancel') {
         let code = 0;
         const results: ControlMissionCancelResult[] = [];
         for (const ref of [cmd.ref, ...(cmd.more ?? [])]) {
@@ -345,10 +340,6 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
         }
         if (cmd.json) process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
         return code;
-      }
-      if (cmd.more !== undefined) {
-        process.stderr.write('aw mission cancel: an agent cancels one mission at a time.\n');
-        return 2;
       }
       if (!origin) {
         process.stderr.write(`aw mission ${cmd.act}: run this inside a durable agent's conversation, under its mission grant. To act on a mission yourself, use Missions in the app (aw web open).\n`);
