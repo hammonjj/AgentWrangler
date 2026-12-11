@@ -304,6 +304,17 @@ describe('retries, cancellation and failure', () => {
     expect(toastAllowed(withDerivedState(row, [cancelled], T0 + 3))).toBe(true);
   });
 
+  it('a mission marked reviewed leaves the count until its phase changes', () => {
+    const failed = write(launch(approve(proposal('mA', T0, T0 + 1), T0 + 2), T0 + 3), T0 + 4, { state: 'failed', stateReason: 'could not commit' });
+    expect(attentionCount([], [failed])).toBe(1);
+    const phase = missionPhase(failed).phase;
+    expect(attentionCount([], [failed], { mA: phase })).toBe(0);
+    // Touched again but still the same phase: stays out.
+    expect(attentionCount([], [write(failed, T0 + 9, { stateReason: 'again' })], { mA: phase })).toBe(0);
+    // A review of another phase does not hide this one.
+    expect(attentionCount([], [failed], { mA: 'running' })).toBe(1);
+  });
+
   it('failure needs you once, on the mission; the origin\'s Waiting points at it', () => {
     const failed = write(launch(approve(proposal('mA', T0, T0 + 1), T0 + 2), T0 + 3), T0 + 4, { state: 'failed', stateReason: 'could not commit' });
     const d = derive(origin({ status: 'waiting', turnStartedAt: T0 }), [failed]);

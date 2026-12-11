@@ -209,8 +209,15 @@ function missionHtml(v: MissionView, snap: MissionsSnapshot, ui: MissionsUiState
     body += agentActivityHtml(v, ui);
     body += footerHtml(v, ui);
   }
+  // A mission that needs the person and is still counted: one click takes it out of the count until its phase changes.
+  const counted = v.phase?.needsYou === true && v.reviewed !== true;
+  const reviewBtn = counted
+    ? `<button class="mbtn mreview" data-mission-op="review" title="Take this out of the attention count until it changes">Mark reviewed</button>`
+    : v.reviewed
+      ? `<span class="mchip reviewed" title="Marked reviewed; it counts again if its phase changes">Reviewed</span>`
+      : '';
   return `<section class="mission m-${esc(v.state)}${open ? '' : ' shut'}" data-mission="${esc(v.id)}">
-<div class="mhdr" data-mission-toggle><span class="twist">${open ? '▾' : '▸'}</span><span class="mtitle" title="${esc(v.objective)}">${esc(v.title)}</span><span class="mchips">${chips}</span></div>${body}</section>`;
+<div class="mhdr" data-mission-toggle><span class="twist">${open ? '▾' : '▸'}</span><span class="mtitle" title="${esc(v.objective)}">${esc(v.title)}</span><span class="mchips">${chips}${reviewBtn}</span></div>${body}</section>`;
 }
 
 /**
@@ -479,6 +486,7 @@ export function clickIntent(target: HTMLElement, snap: MissionsSnapshot | undefi
   const missionOp = target.closest<HTMLElement>('[data-mission-op]')?.dataset.missionOp;
   if (missionOp === 'approve') return { kind: 'op', missionId, op: { kind: 'approve' } };
   if (missionOp === 'recheck-finish') return { kind: 'op', missionId, op: { kind: 'recheck-finish' } };
+  if (missionOp === 'review') return { kind: 'op', missionId, op: { kind: 'review' } };
   if (missionOp === 'cancel') return { kind: 'op', missionId, op: { kind: 'cancel' } };
   if (missionOp === 'pause' || missionOp === 'pause-now') return { kind: 'op', missionId, op: { kind: 'pause', ...(missionOp === 'pause-now' ? { now: true } : {}) } };
   if (missionOp === 'resume') return { kind: 'op', missionId, op: { kind: 'resume' } };

@@ -176,6 +176,8 @@ export interface MissionView {
    * the conversation's summary read (#101), so the three cannot disagree.
    */
   phase: MissionPhaseView;
+  /** The person marked it reviewed in this phase: it needs them but is out of the attention count. Set by the host. */
+  reviewed?: boolean;
   /** The conversation that delegated it, as a session key, when there is one. */
   originKey?: string;
   /**
@@ -208,6 +210,8 @@ export type MissionOp =
   | { kind: 'finish'; how: MissionFinish }
   /** Read a cut-off finish's outcome back from git again. */
   | { kind: 'recheck-finish' }
+  /** Mark a mission that needs the user as reviewed: out of the attention count until its phase changes. */
+  | { kind: 'review' }
   | { kind: 'task'; taskId: string; action: TaskViewAction }
   | { kind: 'open'; taskId: string }
   /** Ask the planner again (#44). The host asks what to do differently. */
