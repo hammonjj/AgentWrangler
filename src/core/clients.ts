@@ -10,7 +10,7 @@
  * `requestScope.ts`) goes to that client and no other.
  *
  * With no originating client, because the app is acting by itself
- * (notifications, startup checks, orchestration, `aw`, Discord) or because
+ * (notifications, startup checks, orchestration, `aw`) or because
  * the client that asked has gone:
  *
  * - a toast goes to every client;

@@ -124,7 +124,6 @@ const DASHBOARD: Samples<DashboardToHost> = {
   refresh: [{ type: 'refresh' }],
   installHooks: [{ type: 'installHooks' }],
   setColumns: [{ type: 'setColumns', prefs: {} as never }],
-  setDiscordNotifications: [{ type: 'setDiscordNotifications', value: false }],
   muteNotifications: [{ type: 'muteNotifications', ms: 3_600_000 }],
   newConversation: [{ type: 'newConversation', cwd: '/Users/test/proj', provider: 'claude' }],
   taskMenu: [{ type: 'taskMenu', cwd: '/Users/test/proj' }],
@@ -255,7 +254,7 @@ function conversationRig(authorizeFn: Authorizer) {
 
 describe('authorize: single-user policy', () => {
   it('allows the owner every action, through every channel', () => {
-    for (const via of ['browser', 'cli', 'discord', 'daemon'] as const) {
+    for (const via of ['browser', 'cli', 'daemon'] as const) {
       for (const action of Object.keys(ACTIONS) as ActionName[]) {
         expect(authorize(ownerContext(via), action)).toBe('allow');
       }
@@ -419,14 +418,14 @@ describe('guardSessionActions: the menu, the tray and the remote link', () => {
   it.each(Object.entries(SAMPLES))('%s: refused → nothing ran', async (_name, call) => {
     const calls: Calls = [];
     const auth = recordingAuthorizer('deny');
-    const guarded = guardSessionActions(recorder(calls, 'actions'), access(auth.fn, 'discord'));
+    const guarded = guardSessionActions(recorder(calls, 'actions'), access(auth.fn, 'cli'));
     const result = call(guarded);
     if (result instanceof Promise) {
       const settled = await result.then((v) => v, (e: unknown) => e);
       if (settled !== false) expect(settled).toBeInstanceOf(AccessDeniedError);
     }
     expect(auth.asked).toHaveLength(1);
-    expect(auth.asked[0].ctx.via).toBe('discord');
+    expect(auth.asked[0].ctx.via).toBe('cli');
     expect(calls).toEqual([]);
   });
 

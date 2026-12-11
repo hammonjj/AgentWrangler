@@ -9,12 +9,12 @@
  * own snapshot push. Anything that read the store directly got sessions with
  * neither, silently.
  *
- * That was not a hypothetical. `remoteAskFor` skips archived and paused
- * sessions, at length and for good reasons, and was handed raw store sessions
- * that never carried either flag — so pausing every agent on the machine left
- * their permission prompts live in Discord, offering buttons that resolve into
- * a stopped process. The fix is not to teach the remote layer about the archive;
- * it is to have one decorated view and give it to both.
+ * That was not a hypothetical. A consumer that skipped archived and paused
+ * sessions was once handed raw store sessions that never carried either flag — so
+ * pausing every agent on the machine left their permission prompts live on another
+ * surface, offering buttons that resolve into a stopped process. The fix is not to
+ * teach each consumer about the archive; it is to have one decorated view and give
+ * it to all of them.
  *
  * Deliberately not folded into `SessionStore.decorate`: the store is shared with
  * providers and knows nothing about services the app assembles. This is the app

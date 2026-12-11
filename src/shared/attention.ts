@@ -19,6 +19,7 @@ import type { SuppressReason } from './notifyPolicy';
 
 export const ATTENTION_VERSION = 1;
 
+/** `discord` is only in records written while Discord existed; nothing writes it now. */
 export type AttentionClient = 'loopback' | 'lan' | 'relay' | 'discord' | 'cli' | 'daemon';
 export type AskKind = 'permission' | 'question' | 'plan';
 export type AskAnswer = 'allow' | 'always' | 'deny' | 'answered' | 'approved' | 'changes';
@@ -41,7 +42,9 @@ export type LifecycleAction =
   | 'unassigned';
 export type StartedWhere = 'aw' | 'terminal' | 'editor' | 'other';
 export type NotifyKind = 'waiting' | 'done' | 'ask';
-export type NotifyChannel = 'tab' | 'mac' | 'discord' | 'push';
+export type NotifyChannel = 'tab' | 'mac' | 'push';
+/** A channel as a record names it: records written while Discord existed may still say `discord`. */
+export type RecordedNotifyChannel = NotifyChannel | 'discord';
 export type PaneVia = 'row' | 'notification' | 'keyboard' | 'deeplink' | 'auto-ask' | 'new-tab' | 'back' | 'other';
 export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'missions' | 'analytics' | 'preferences' | 'conversation' | 'inbox';
 export type TabState = 'visible' | 'hidden' | 'focus' | 'blur';
@@ -101,13 +104,13 @@ export type AttentionRecord = Base &
     | { kind: 'session.lifecycle'; action: LifecycleAction; where?: StartedWhere; how?: 'x' | 'menu' }
     /**
      * `group` (#202): one id shared by every channel that delivered the same event (tab, push and
-     * Discord for one finish), so deliveries and events can be told apart. Absent on v1 records.
+     * once Discord for one finish), so deliveries and events can be told apart. Absent on v1 records.
      */
     /**
      * `digestOf` (#211): the batched notice for finished work left unread, and how many sessions
      * it counted. A digest has no `session`; its `notify` is `done`.
      */
-    | { kind: 'notify.sent'; notify: NotifyKind; channel: NotifyChannel; group?: string; digestOf?: number }
+    | { kind: 'notify.sent'; notify: NotifyKind; channel: RecordedNotifyChannel; group?: string; digestOf?: number }
     /** A notice the policy did not send (#211), and why. `session` when it was about one. */
     | { kind: 'notify.suppressed'; reason: SuppressReason }
     /** *Mute* was turned on (#211) for `ms`. */

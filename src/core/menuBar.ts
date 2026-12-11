@@ -50,7 +50,7 @@ export interface MenuBarSession {
  * Whether to hold the daemon's power assertion (`caffeinate -i`, #130).
  *
  * Only while a session this app runs is working or holding a permission ask
- * (which Discord may answer, so the gateway heartbeat matters). The assertion
+ * (which `aw` or a paired phone may answer, so the relay heartbeat matters). The assertion
  * also stops idle system sleep (spike S2), so it is never held for an app
  * that is only watching.
  */

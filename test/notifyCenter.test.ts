@@ -7,7 +7,6 @@ import type { HostNotice, HostStorage } from '../src/host/hostServices';
 import { NotifyCenter, type NotifyChannels } from '../src/app/notifyCenter';
 import type { AgentSession } from '../src/shared/model';
 import type { PresenceState } from '../src/shared/attention';
-import type { RemoteNotice } from '../src/shared/remote';
 import { DEFAULT_NOTIFY_POLICY, type NotifyPolicySettings, type NotifySwitches } from '../src/shared/notifyPolicy';
 import { READ_STATE_STORAGE_KEY, ReadStateService } from '../src/core/readStateService';
 import { unreadSinceOf } from '../src/shared/readState';
@@ -37,11 +36,10 @@ interface Rig {
   sessions: AgentSession[];
   unread: Map<string, number>;
   sent: { channel: string; notice: HostNotice }[];
-  discord: RemoteNotice[];
   records: { kind: string; key?: string; reason?: string; channel?: string; notify?: string; count?: number; ms?: number }[];
   settings: NotifyPolicySettings;
   switches: NotifySwitches;
-  facts: { tab: boolean; push: boolean; discord: boolean; presence?: PresenceState };
+  facts: { tab: boolean; push: boolean; presence?: PresenceState };
   storage: ReturnType<typeof memoryStorage>;
 }
 
@@ -51,11 +49,10 @@ function rig(over: { settings?: Partial<NotifyPolicySettings>; storage?: ReturnT
     sessions: [] as AgentSession[],
     unread: new Map<string, number>(),
     sent: [] as Rig['sent'],
-    discord: [] as RemoteNotice[],
     records: [] as Rig['records'],
     settings: { ...DEFAULT_NOTIFY_POLICY, ...over.settings },
-    switches: { notifyOnWaiting: true, notifyWhenWindowClosed: true, discord: true, discordOnDone: true },
-    facts: { tab: true, push: true, discord: true } as Rig['facts'],
+    switches: { notifyOnWaiting: true, notifyWhenWindowClosed: true },
+    facts: { tab: true, push: true } as Rig['facts'],
     storage: over.storage ?? memoryStorage(),
   };
   const center = new NotifyCenter({
@@ -63,7 +60,6 @@ function rig(over: { settings?: Partial<NotifyPolicySettings>; storage?: ReturnT
     settings: () => r.settings,
     switches: () => r.switches,
     presence: () => r.facts.presence,
-    discord: { available: () => r.facts.discord, send: (n) => void r.discord.push(n) },
     record: {
       sent: (key, notify, channel) => void r.records.push({ kind: 'sent', key, notify, channel }),
       digest: (count, channel) => void r.records.push({ kind: 'digest', count, channel }),
@@ -96,10 +92,10 @@ function finish(t: Rig, id: string): AgentSession {
   return s;
 }
 
-const deliveries = (t: Rig) => t.sent.length + t.discord.length;
+const deliveries = (t: Rig) => t.sent.length;
 
 describe('NotifyCenter (#211)', () => {
-  it('W2: a finish while a tab is open produces no push, no Discord message and no pop-up', () => {
+  it('W2: a finish while a tab is open produces no push and no pop-up', () => {
     const t = rig();
     finish(t, 'b');
     expect(deliveries(t)).toBe(0);
@@ -204,9 +200,7 @@ describe('NotifyCenter (#211)', () => {
     const t = rig();
     t.center.ask(session('a', 'blocked'));
     expect(t.sent.map((s) => s.channel)).toEqual(['tab']);
-    expect(t.discord).toEqual([]);
     expect(t.records).toEqual([{ kind: 'sent', key: 'claude:a', notify: 'ask', channel: 'tab' }]);
-    expect(t.center.discordLoud('claude:a')).toBe(false);
   });
 
   it('the same ask again moments later is one event (channel-dedupe)', () => {
@@ -217,17 +211,15 @@ describe('NotifyCenter (#211)', () => {
     expect(t.records.at(-1)).toEqual({ kind: 'suppressed', key: 'claude:a', reason: 'channel-dedupe' });
   });
 
-  it('with no tab, an ask goes to push; with Discord first, the card itself is the delivery and pings', () => {
+  it('with no tab, an ask goes to push; the channel order decides which comes first', () => {
     const t = rig();
     t.facts.tab = false;
     t.center.ask(session('a', 'blocked'));
     expect(t.sent.map((s) => s.channel)).toEqual(['push']);
 
-    const d = rig({ settings: { channels: ['discord', 'push'] } });
-    d.center.ask(session('b', 'blocked'));
-    expect(deliveries(d)).toBe(0); // the remote service posts the card
-    expect(d.center.discordLoud('claude:b')).toBe(true);
-    expect(d.records).toEqual([{ kind: 'sent', key: 'claude:b', notify: 'ask', channel: 'discord' }]);
+    const p = rig({ settings: { channels: ['push', 'tab'] } });
+    p.center.ask(session('b', 'blocked'));
+    expect(p.sent.map((s) => s.channel)).toEqual(['push']);
   });
 
   it('the person away: a tab is skipped for push', () => {
@@ -296,14 +288,6 @@ describe('NotifyCenter (#211)', () => {
     expect(t.sent).toHaveLength(1);
   });
 
-  it('finishedImmediately with Discord chosen posts one Discord notice with Mute 1h', () => {
-    const t = rig({ settings: { finishedImmediately: true, channels: ['discord'] } });
-    finish(t, 'a');
-    expect(t.sent).toEqual([]);
-    expect(t.discord).toHaveLength(1);
-    expect(t.discord[0].mute).toBe(true);
-  });
-
   it('the old switches still turn their channel off', () => {
     const t = rig({ settings: { finishedImmediately: true } });
     t.switches.notifyOnWaiting = false; // no tab
@@ -311,22 +295,25 @@ describe('NotifyCenter (#211)', () => {
     expect(t.sent.map((s) => s.channel)).toEqual(['push']);
     t.switches.notifyWhenWindowClosed = false; // nothing local or push at all
     t.center.ask(session('b', 'blocked'));
-    expect(t.discord).toHaveLength(0);
-    expect(t.center.discordLoud('claude:b')).toBe(true); // Discord was next
-    t.switches.discord = false; // Post to Discord off
-    t.center.ask(session('c', 'blocked'));
-    expect(t.records.at(-1)).toEqual({ kind: 'suppressed', key: 'claude:c', reason: 'no-channel' });
-    // remote.notifyOnDone off: a finish never goes to Discord.
-    t.switches = { notifyOnWaiting: false, notifyWhenWindowClosed: false, discord: true, discordOnDone: false };
+    expect(t.sent).toHaveLength(1);
+    expect(t.records.at(-1)).toEqual({ kind: 'suppressed', key: 'claude:b', reason: 'no-channel' });
+    // A finish with nowhere to go says so differently from an ask.
     finish(t, 'd');
-    expect(t.discord).toHaveLength(0);
+    expect(t.sent).toHaveLength(1);
     expect(t.records.at(-1)).toEqual({ kind: 'suppressed', key: 'claude:d', reason: 'finished-off' });
   });
 
-  it('the app’s own notices go to one channel and never to Discord', () => {
-    const t = rig({ settings: { channels: ['discord', 'push', 'tab'] } });
+  it('the app’s own notices go to one channel', () => {
+    const t = rig({ settings: { channels: ['push', 'tab'] } });
     t.center.other({ title: 'Job ready', body: 'x', tag: 'job:1:2:done' });
     expect(t.sent.map((s) => s.channel)).toEqual(['push']);
-    expect(t.discord).toEqual([]);
+  });
+
+  it('auto-pause is announced as one of the app’s own notices, even with both session switches off', () => {
+    const t = rig();
+    t.switches.notifyOnWaiting = false;
+    t.switches.notifyWhenWindowClosed = false;
+    t.center.other({ title: '⏸️ Agents paused — usage limit', body: 'Paused 3 agents', tag: 'auto-pause' });
+    expect(t.sent.map((s) => [s.channel, s.notice.tag])).toEqual([['tab', 'auto-pause']]);
   });
 });

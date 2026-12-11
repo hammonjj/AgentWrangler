@@ -310,7 +310,7 @@ describe('the recorder', () => {
     expect(clientOf(undefined)).toBe('daemon');
     expect(clientOf(ownerContext('browser', { deviceScope: 'relay' }))).toBe('relay');
     expect(clientOf(ownerContext('browser'))).toBe('lan');
-    expect(clientOf(ownerContext('discord'))).toBe('discord');
+    expect(clientOf(ownerContext('cli'))).toBe('cli');
     expect(startedWhere({ entrypoint: 'cli' })).toBe('terminal');
     expect(startedWhere({ entrypoint: 'claude-vscode' })).toBe('editor');
     expect(startedWhere({ runnerOwned: true })).toBe('aw');

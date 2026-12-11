@@ -36,7 +36,7 @@ export function launchAgentPlistPath(label: string, home: string = os.homedir())
  *   it from "Open at login" and is otherwise started by `launchctl kickstart`;
  * - `KeepAlive.SuccessfulExit = false`: restarted after a crash, not after a
  *   clean exit (a second copy that found one already running, or a stop);
- * - `ProcessType = Interactive`: the Discord gateway's heartbeat must not be
+ * - `ProcessType = Interactive`: the relay link's heartbeat must not be
  *   throttled the way a `Background` job's timers are;
  * - `LimitLoadToSessionType = Aqua`: only in a logged-in GUI session, where
  *   the hosts and the login keychain it reads secrets from are.

@@ -715,7 +715,7 @@ export class ConversationHost {
         await source?.interrupt?.();
         return;
       // A live session's asks are answered through `SessionActions`, never
-      // straight at its handle: the table row, Discord and every other client's
+      // straight at its handle: the table row and every other client's
       // card answer the same ask, and the action is where "already answered" is
       // decided and told to the client that pressed (#132). A transcript's card
       // goes through it too, inside `TranscriptSource`.

@@ -24,7 +24,7 @@
  *   notifications, mission notices) run their bodies in `outsideRequest`,
  *   because an emitter calls its listeners in the context of whoever fired it;
  * - entry points that are not a pane message but are still somebody's click
- *   (Preferences, the control socket, a Discord press) say whose with an
+ *   (Preferences, the control socket) say whose with an
  *   explicit `runInRequest`.
  *
  * A request with no context, or whose client has gone, is treated as the app

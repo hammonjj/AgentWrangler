@@ -41,7 +41,7 @@
  * browser never asserts who it is; the daemon decides that from its credential.
  */
 
-/** Branded so a session id, device id or Discord user id cannot be passed where a principal is meant. */
+/** Branded so a session id or device id cannot be passed where a principal is meant. */
 export type PrincipalId = string & { readonly __principal: true };
 
 export interface Principal {
@@ -101,10 +101,9 @@ export function childTargetAllowed(agentId: string, action: ActionName, resource
  *
  * - `browser`: a workbench client: a browser tab, on this Mac or a paired device.
  * - `cli`: the `aw` command over the control socket.
- * - `discord`: a press on a remote-control card, from an allow-listed user.
  * - `daemon`: the app acting on its own (auto-pause), with nobody's click behind it.
  */
-export type Via = 'browser' | 'cli' | 'discord' | 'daemon';
+export type Via = 'browser' | 'cli' | 'daemon';
 
 export interface RequestContext {
   readonly principal: Principal;
@@ -190,9 +189,9 @@ export const ACTIONS = {
   'hooks.remove': 'mutate',
   /** Restart the background Codex server (#146). It confirms first when that would interrupt a turn. */
   'codex.restart': 'mutate',
-  /** Host-wide settings (runner defaults, Discord on/off). */
+  /** Host-wide settings (runner defaults, notification channels). */
   'settings.write': 'mutate',
-  /** Mute or unmute every notice for a while (#211): from the toolbar, Preferences, a push or Discord. */
+  /** Mute or unmute every notice for a while (#211): from the toolbar, Preferences or a push. */
   'notify.mute': 'mutate',
   /** Potentially user-owned preferences: columns, favourite and hidden projects. */
   'prefs.write': 'mutate',

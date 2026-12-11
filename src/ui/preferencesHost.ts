@@ -123,7 +123,7 @@ export function preferencesRequest(m: PreferencesToHost): AccessRequest {
     case 'reset':
       return { action: 'settings.write', resource: settingKeyRef(m.key) };
     case 'action':
-      // Mute (#211) is its own action, the same one the toolbar, a push and Discord pass.
+      // Mute (#211) is its own action, the same one the toolbar and a push pass.
       if (isSettingActionId(m.id) && isMuteActionId(m.id)) return { action: 'notify.mute', resource: setting('notify.mute') };
       // Connect and disconnect store and forget a credential; the test reaches out. All three are settings work.
       return { action: 'settings.write', resource: setting(isSettingActionId(m.id) ? `action.${m.id}` : 'action.unknown') };

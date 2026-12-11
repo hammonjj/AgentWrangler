@@ -8,7 +8,7 @@
  *   most one per `notify.digestIntervalMinutes`. `notify.finishedImmediately` brings back the
  *   old behaviour: a notice per finish.
  * - **Each event goes to one channel**: the first available one in `notify.channels` order
- *   (default open tab → Web Push → Discord → Mac banner), never to all of them.
+ *   (default open tab → Web Push → Mac banner), never to all of them.
  * - **Mute** silences every notice, asks included, until it ends. The in-app count is not a
  *   notice and keeps updating.
  *
@@ -24,7 +24,7 @@ export type { NotifyChannel };
 const MIN = 60_000;
 
 /** Every channel, in the default preference order. */
-export const NOTIFY_CHANNELS: readonly NotifyChannel[] = ['tab', 'push', 'discord', 'mac'];
+export const NOTIFY_CHANNELS: readonly NotifyChannel[] = ['tab', 'push', 'mac'];
 export const DEFAULT_NOTIFY_CHANNELS_SETTING = NOTIFY_CHANNELS.join(',');
 /** How long *Mute* lasts from every place that offers it. */
 export const MUTE_MS = 60 * MIN;
@@ -38,7 +38,7 @@ export const NOTICE_REPEAT_MS = 30_000;
  * - `ask`: a session is waiting on a permission, a question or a plan.
  * - `finished`: one session's turn ended (`waiting`/`done`); only with `finishedImmediately`.
  * - `digest`: the batched notice for finished work left unread.
- * - `other`: the app's own notices (missions, jobs, proposals, PR sweeps). Never to Discord.
+ * - `other`: the app's own notices (missions, jobs, proposals, PR sweeps).
  */
 export type NoticeEventKind = 'ask' | 'finished' | 'digest' | 'other';
 
@@ -119,10 +119,6 @@ export interface NotifySwitches {
   notifyOnWaiting: boolean;
   /** `notifyWhenWindowClosed`: notices when no tab would show one (the Mac banner, Web Push). */
   notifyWhenWindowClosed: boolean;
-  /** `remote.enabled` and `remote.notificationsEnabled`: Discord says anything at all. */
-  discord: boolean;
-  /** `remote.notifyOnDone`: Discord says when an agent finishes. */
-  discordOnDone: boolean;
 }
 
 /** What each channel can do right now, before the switches. */
@@ -137,8 +133,6 @@ export interface ChannelFacts {
   present?: boolean;
   /** Web Push: the relay is on and a paired device has a push subscription. */
   push: boolean;
-  /** Discord is connected. For asks, also that its cards can be published (allowlist set). */
-  discord: boolean;
   /** The host has a native banner. The daemon has none today (#161). */
   mac: boolean;
 }
@@ -150,8 +144,6 @@ export interface ChannelFacts {
  *   and the person not known to be away.
  * - `push`, `mac` ⇐ `notifyOnWaiting` or `notifyWhenWindowClosed` (both off: no session notice
  *   leaves the Mac, as before).
- * - `discord` ⇐ `remote.notificationsEnabled`, and for finished work `remote.notifyOnDone`.
- *   Never the app's own notices.
  */
 export function channelAvailability(kind: NoticeEventKind, sw: NotifySwitches, facts: ChannelFacts): Record<NotifyChannel, boolean> {
   const other = kind === 'other';
@@ -160,7 +152,6 @@ export function channelAvailability(kind: NoticeEventKind, sw: NotifySwitches, f
     tab: facts.tabNotifiable && facts.present !== false && (other || sw.notifyOnWaiting),
     push: facts.push && offMac,
     mac: facts.mac && offMac,
-    discord: !other && facts.discord && sw.discord && (kind === 'ask' || sw.discordOnDone),
   };
 }
 

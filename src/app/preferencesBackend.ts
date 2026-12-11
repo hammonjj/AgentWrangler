@@ -48,7 +48,7 @@ export function createPreferencesBackend(opts: PreferencesBackendOptions): Prefe
         app.notices.mute(id === 'muteNotifications' ? MUTE_MS : 0, clientOf(currentRequest()));
         return Promise.resolve({ ok: true, lines: [] });
       }
-      if (!isRelayActionId(id)) return app.runSettingAction(id);
+      if (!isRelayActionId(id)) return Promise.resolve({ ok: false, lines: ['Unknown action.'] });
       const relay = opts.relay?.();
       return relay ? relay.runAction(id) : Promise.resolve({ ok: false, lines: ['Remote control is not available here.'] });
     },

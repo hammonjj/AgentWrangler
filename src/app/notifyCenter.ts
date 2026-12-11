@@ -9,13 +9,11 @@
  *   unread after `notify.staleAfterMinutes` into one digest, at most one per
  *   `notify.digestIntervalMinutes`.
  * - `other(notice)`: the app's own notices (missions, jobs, proposals, PR sweeps), which
- *   reach it as `host.notify`. Right away, to one channel, never Discord.
+ *   reach it as `host.notify`. Right away, to one channel.
  * - `mute(ms)`: every notice is suppressed until it ends. Persisted, so a restart keeps it.
  *
  * Channels are attached by whoever owns them: browser tabs and Web Push by the daemon's
- * clients (`attachChannels`), Discord by the app. A Discord ask card is not sent from here: the
- * remote service mirrors every open ask, and asks `discordLoud` whether its new card should
- * ping a phone (it should only when Discord is the channel the policy chose).
+ * clients (`attachChannels`).
  *
  * The rules are pure (`src/shared/notifyPolicy.ts`); this keeps the state they need (mute, what
  * the digest has counted, recent tags) and the attention records (`notify.sent`,
@@ -25,7 +23,6 @@ import type { HostNotice, HostStorage } from '../host/hostServices';
 import { Emitter, type Disposable } from '../core/events';
 import type { AttentionClient, NotifyKind, PresenceState } from '../shared/attention';
 import type { AgentSession } from '../shared/model';
-import type { RemoteNotice } from '../shared/remote';
 import {
   NOTICE_REPEAT_MS,
   channelAvailability,
@@ -58,12 +55,6 @@ export interface NotifyChannels {
   mac?: LocalNoticeChannel;
 }
 
-export interface DiscordNoticeChannel {
-  /** Connected; for asks, also able to publish cards (an allowlist is set). */
-  available(kind: NoticeEventKind): boolean;
-  send(notice: RemoteNotice): void;
-}
-
 export interface NotifyRecorder {
   sent(key: string, notify: NotifyKind, channel: NotifyChannel, tag?: string): void;
   digest(count: number, channel: NotifyChannel, tag?: string): void;
@@ -76,7 +67,6 @@ export interface NotifyCenterOptions {
   settings: () => NotifyPolicySettings;
   switches: () => NotifySwitches;
   presence: () => PresenceState | undefined;
-  discord?: DiscordNoticeChannel;
   record: NotifyRecorder;
   /** Where mute and the digest's memory are kept across restarts (`state.json`). */
   storage: HostStorage;
@@ -86,8 +76,6 @@ export interface NotifyCenterOptions {
   unreadSince: (key: string) => number | undefined;
   /** Sessions whose notices someone else sends (an orchestrated attempt: its mission says it). */
   quiet?: (s: AgentSession) => boolean;
-  /** What a finish says on Discord, or undefined for the generic words. */
-  discordFinishNotice?: (s: AgentSession) => RemoteNotice | undefined;
   /** A session's notice, for tabs and push. */
   sessionNotice: (s: AgentSession) => { title: string; body: string } | undefined;
   /** Clicked on a host banner: bring the session forward. */
@@ -101,8 +89,6 @@ export const MUTE_KEY = 'agentWrangler.notify.mutedUntil';
 export const DIGEST_KEY = 'agentWrangler.notify.digest';
 /** How often the digest is looked at, besides on every store update. */
 export const DIGEST_CHECK_MS = 30_000;
-/** A Discord ask decision is still the one a new card belongs to for this long. */
-const LOUD_MS = 10 * 60_000;
 
 interface DigestMemory {
   lastAt?: number;
@@ -114,7 +100,6 @@ export class NotifyCenter implements Disposable {
   private readonly now: () => number;
   private channels: NotifyChannels = {};
   private readonly recent = new Map<string, number>();
-  private readonly askChannel = new Map<string, { channel: NotifyChannel; at: number }>();
   /** Stale sessions already logged as held by the digest window, by `unreadSince`. */
   private readonly held = new Map<string, number>();
   private memory: DigestMemory;
@@ -191,15 +176,8 @@ export class NotifyCenter implements Disposable {
     const tag = sessionNoticeTag(s);
     if (this.repeated(tag)) return this.opts.record.suppressed(s.key, 'channel-dedupe');
     const decision = decideNotice('ask', this.context('ask'));
-    if ('suppress' in decision) {
-      this.askChannel.delete(s.key);
-      return this.opts.record.suppressed(s.key, decision.suppress);
-    }
-    const channel = decision.deliver;
-    this.askChannel.set(s.key, { channel, at: this.now() });
-    // Discord: the ask's own card, which the remote service posts with a ping (`discordLoud`).
-    if (channel === 'discord') return this.opts.record.sent(s.key, 'ask', 'discord', tag);
-    this.deliverLocal(channel, s, 'ask', tag);
+    if ('suppress' in decision) return this.opts.record.suppressed(s.key, decision.suppress);
+    this.deliverLocal(decision.deliver, s, 'ask', tag);
   }
 
   /** A turn ended in `waiting` or `done`. */
@@ -210,14 +188,7 @@ export class NotifyCenter implements Disposable {
     if (this.repeated(tag)) return this.opts.record.suppressed(s.key, 'channel-dedupe');
     const decision = decideNotice('finished', this.context('finished'));
     if ('suppress' in decision) return this.opts.record.suppressed(s.key, decision.suppress);
-    const channel = decision.deliver;
-    if (channel === 'discord') {
-      const words = this.opts.discordFinishNotice?.(s) ?? this.genericDiscord(s);
-      if (!words) return;
-      this.opts.discord?.send({ ...words, mute: true });
-      return this.opts.record.sent(s.key, notify, 'discord', tag);
-    }
-    this.deliverLocal(channel, s, notify, tag);
+    this.deliverLocal(decision.deliver, s, notify, tag);
   }
 
   /** One of the app's own notices (`host.notify`). */
@@ -229,14 +200,7 @@ export class NotifyCenter implements Disposable {
       if (decision.suppress === 'muted') this.opts.record.suppressed(undefined, 'muted');
       return;
     }
-    const channel = decision.deliver;
-    if (channel !== 'discord') this.channels[channel]?.send(notice);
-  }
-
-  /** Should this session's new Discord card ping phones? Only when the policy chose Discord. */
-  discordLoud(key: string): boolean {
-    const d = this.askChannel.get(key);
-    return d !== undefined && d.channel === 'discord' && this.now() - d.at <= LOUD_MS;
+    this.channels[decision.deliver]?.send(notice);
   }
 
   /**
@@ -324,25 +288,15 @@ export class NotifyCenter implements Disposable {
   private sendDigest(channel: NotifyChannel, count: number, settings: NotifyPolicySettings, now: number): void {
     const words = digestNotice(count, settings);
     const tag = digestTag(now);
-    if (channel === 'discord') {
-      this.opts.discord?.send({ ...words, tone: 'info', mute: true });
-      this.opts.record.digest(count, 'discord');
-      return;
-    }
     const ok = this.channels[channel]?.send({ ...words, tag, onClick: () => this.opts.onClick?.(undefined) }) ?? false;
     if (ok) this.opts.record.digest(count, channel, tag);
   }
 
-  private deliverLocal(channel: Exclude<NotifyChannel, 'discord'>, s: AgentSession, notify: NotifyKind, tag: string): void {
+  private deliverLocal(channel: NotifyChannel, s: AgentSession, notify: NotifyKind, tag: string): void {
     const words = this.opts.sessionNotice(s);
     if (!words) return;
     const ok = this.channels[channel]?.send({ ...words, tag, sessionKey: s.key, onClick: () => this.opts.onClick?.(s.key) }) ?? false;
     if (ok) this.opts.record.sent(s.key, notify, channel, tag);
-  }
-
-  private genericDiscord(s: AgentSession): RemoteNotice | undefined {
-    const words = this.opts.sessionNotice(s);
-    return words ? { title: words.title, body: words.body, tone: 'info' } : undefined;
   }
 
   private context(kind: NoticeEventKind) {
@@ -360,7 +314,6 @@ export class NotifyCenter implements Disposable {
       tabNotifiable: this.channels.tab?.available() ?? false,
       ...(presence !== undefined ? { present: presence !== 'away' && presence !== 'asleep' } : {}),
       push: this.channels.push?.available() ?? false,
-      discord: this.opts.discord?.available(kind) ?? false,
       mac: this.channels.mac?.available() ?? false,
     };
   }

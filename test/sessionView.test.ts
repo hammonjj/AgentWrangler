@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { Emitter, type Disposable, type Listener } from '../src/core/events';
 import { DecoratedSessions, decorateSession, type SessionSource } from '../src/core/sessionView';
 import type { AgentSession } from '../src/shared/model';
-import { remoteAskFor } from '../src/shared/remote';
 
 function session(extra: Partial<AgentSession> = {}): AgentSession {
   return {
@@ -156,31 +155,5 @@ describe('DecoratedSessions', () => {
     source.fire();
     pause.fire();
     expect(fired).toBe(0);
-  });
-});
-
-/**
- * The defect this view exists for.
- *
- * `remoteAskFor` skips archived and paused sessions and always has; what it was
- * handed never carried either flag, so the skip never happened. These assert the
- * two halves together — the projection's rule, and the view that makes the rule
- * reachable — because passing either one alone is what the bug looked like.
- */
-describe('a paused or archived session presents no remote ask', () => {
-  it('mirrors an ordinary blocked session', () => {
-    expect(remoteAskFor(decorateSession(session(), none))).toBeDefined();
-  });
-
-  it('mirrors nothing once the process is frozen', () => {
-    const view = new DecoratedSessions(sourceOf(session()), { isArchived: () => false, isPaused: () => true });
-    expect(remoteAskFor(view.sessions[0])).toBeUndefined();
-    view.dispose();
-  });
-
-  it('mirrors nothing once the row is archived', () => {
-    const view = new DecoratedSessions(sourceOf(session()), { isArchived: () => true, isPaused: () => false });
-    expect(remoteAskFor(view.sessions[0])).toBeUndefined();
-    view.dispose();
   });
 });

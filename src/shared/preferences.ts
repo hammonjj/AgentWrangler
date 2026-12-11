@@ -214,7 +214,7 @@ export function revokeWebDeviceId(message: unknown): string | undefined {
 }
 
 /** The actions Preferences can invoke. A closed set: the host switches on it. */
-export type SettingActionId = 'connectDiscord' | 'testRemote' | 'disconnectDiscord' | RelayActionId | MuteActionId;
+export type SettingActionId = RelayActionId | MuteActionId;
 
 /** Mute every notification for an hour, or end a mute (#211). */
 export type MuteActionId = 'muteNotifications' | 'unmuteNotifications';
@@ -229,9 +229,6 @@ export type RelayActionId = 'connectRelay' | 'setRelayPassword' | 'clearRelayPas
 const RELAY_ACTION_IDS: RelayActionId[] = ['connectRelay', 'setRelayPassword', 'clearRelayPassword', 'pairRelayDevice', 'testRelayPush', 'disconnectRelay'];
 
 export const SETTING_ACTION_IDS: SettingActionId[] = [
-  'connectDiscord',
-  'testRemote',
-  'disconnectDiscord',
   ...RELAY_ACTION_IDS,
   'muteNotifications',
   'unmuteNotifications',

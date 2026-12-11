@@ -298,7 +298,7 @@ describe('RunnerView over ClaudeSdkSession', () => {
 
     it('settles its card when another client answered first, not leaving it pending', async () => {
       // Stage 3 shape: an async execution layer where a second client (another
-      // core, Discord through it) wins the race while our answer is in flight.
+      // core, a browser through it) wins the race while our answer is in flight.
       const fake = fakeQuery(MODELS);
       const inner = new ClaudeSdkSession({ cwd: '/Users/test/proj' }, { query: fake.query, binary: '/b', log: () => undefined });
       const exec: ClaudeExecution = {

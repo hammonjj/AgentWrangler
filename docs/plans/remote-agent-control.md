@@ -1,5 +1,10 @@
 # Remote Agent Control
 
+> **Retired (2026-12-11).** Discord, which this plan built, was removed in favour of Web Push to
+> the remote-control site on a phone (`remote-control-supabase.md`, README *Notifications on an
+> iPhone*). `src/remote/discord/`, the remote service, the mirror map and the toolbar's Discord
+> button are gone. This file is kept as history; nothing below describes the running app.
+
 > **Partly superseded by [browser-workbench.md](browser-workbench.md) (#121).** The separate
 > remote daemon (#74) and its two feeds (the app feed from the Electron app, and its own feed
 > while the app was quit) are gone: Discord runs inside the core daemon since #138, and

@@ -4,8 +4,8 @@
  * The Electron builds kept secrets in `safeStorage` ciphertext, which only
  * Electron could read; they moved them here (#124), and the daemon (epic
  * #121) reads them here. One generic-password item each: service
- * `Agent Wrangler`, account = the secret's key (`remote.discord.botToken`,
- * `localEndpoint:<id>`). Keychain Access shows them under that name.
+ * `Agent Wrangler`, account = the secret's key (`localEndpoint:<id>`,
+ * the relay's sign-in). Keychain Access shows them under that name.
  *
  * **A secret never appears in argv.** `ps` shows every process's arguments to
  * every user, so writes go through `security -i`, which reads the command line

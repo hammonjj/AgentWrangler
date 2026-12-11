@@ -9,7 +9,7 @@
  * - **Secrets**: the login Keychain (`KeychainSecrets`, #124). The Electron
  *   builds moved the old `safeStorage` file there; an install from before
  *   #124 must run one of those first.
- * - **Session hosts and Discord**: taken as options. Where they come from
+ * - **Session hosts**: taken as an option. Where they come from
  *   (which bundle, which runtime) is the daemon's decision (#130); a runtime
  *   is built with `createSessionHostRuntime` from
  *   `src/core/session/sessionHostRuntime.ts`.
@@ -40,8 +40,6 @@ export interface NodeHostOptions {
   dataDir: string;
   /** Where session hosts live and run from. Required (#122). */
   sessionHosts: HostServices['sessionHosts'];
-  /** Remote control in this process (the core daemon, #138); absent, it is unavailable. */
-  remoteInProcess?: HostServices['remoteInProcess'];
   /** Default: append to `<dataDir>/agent-wrangler.log` and echo to stdout. */
   log?: (message: string) => void;
   /** How `security` is run for the Keychain. Default: `/usr/bin/security`. */
@@ -114,7 +112,6 @@ export function createNodeHost(opts: NodeHostOptions): NodeHost {
     workspaceState: new JsonStore(path.join(dataDir, 'surface.json')),
     sessionState: new JsonStore(path.join(dataDir, 'sessions.json')),
     sessionHosts: opts.sessionHosts,
-    remoteInProcess: opts.remoteInProcess,
     storageDir,
     dataDir,
     dialogs,

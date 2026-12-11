@@ -170,13 +170,13 @@ describe('KeychainSecrets', () => {
   it('uses the service name and the key as the account, replacing an existing item', async () => {
     const fake = new FakeSecurity();
     const secrets = new KeychainSecrets(fake);
-    await secrets.store('remote.discord.botToken', 'one');
-    await secrets.store('remote.discord.botToken', 'two');
-    expect(fake.value('remote.discord.botToken')).toBe('two');
-    expect(tokenize(fake.stdins[0]).slice(0, 6)).toEqual(['add-generic-password', '-U', '-s', 'Agent Wrangler', '-a', 'remote.discord.botToken']);
+    await secrets.store('localEndpoint:abc', 'one');
+    await secrets.store('localEndpoint:abc', 'two');
+    expect(fake.value('localEndpoint:abc')).toBe('two');
+    expect(tokenize(fake.stdins[0]).slice(0, 6)).toEqual(['add-generic-password', '-U', '-s', 'Agent Wrangler', '-a', 'localEndpoint:abc']);
     expect(fake.argvs.at(-1)).toEqual(['-i']);
-    await secrets.get('remote.discord.botToken');
-    expect(fake.argvs.at(-1)).toEqual(['find-generic-password', '-s', 'Agent Wrangler', '-a', 'remote.discord.botToken', '-w']);
+    await secrets.get('localEndpoint:abc');
+    expect(fake.argvs.at(-1)).toEqual(['find-generic-password', '-s', 'Agent Wrangler', '-a', 'localEndpoint:abc', '-w']);
   });
 
   it('returns undefined for a missing key and deletes idempotently', async () => {

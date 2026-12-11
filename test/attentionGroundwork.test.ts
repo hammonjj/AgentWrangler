@@ -157,15 +157,15 @@ describe('the new records carry their §8.2 fields and nothing else', () => {
 });
 
 describe('notice groups', () => {
-  it('gives one event delivered to push and Discord two records sharing one group', () => {
+  it('gives one event delivered to push and a tab two records sharing one group', () => {
     const t = rig();
     t.rec.observe([session({ key: K1, status: 'done' }), session({ key: K2, status: 'done' })]);
     const push = t.rec.notifySent(K1, 'done', 'push', `attention:${K1}:done`);
     t.advance(5);
-    t.rec.notifySent(K1, 'done', 'discord');
+    t.rec.notifySent(K1, 'done', 'tab');
     t.rec.notifySent(K2, 'done', 'tab', `attention:${K2}:done`);
     const sent = t.written.filter((r): r is Extract<AttentionRecord, { kind: 'notify.sent' }> => r.kind === 'notify.sent');
-    expect(sent.map((r) => r.channel)).toEqual(['push', 'discord', 'tab']);
+    expect(sent.map((r) => r.channel)).toEqual(['push', 'tab', 'tab']);
     expect(sent[0]!.group).toBe(push);
     expect(sent[1]!.group).toBe(push);
     expect(sent[2]!.group).not.toBe(push);

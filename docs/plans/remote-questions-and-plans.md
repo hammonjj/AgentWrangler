@@ -1,5 +1,9 @@
 # Mirroring questions and plan approvals
 
+> **Retired (2026-12-11).** The Discord mirror this extended was removed (see
+> `remote-agent-control.md`); a question or plan is now answered in the workbench, reached by
+> tapping a Web Push notification. Kept as history.
+
 **Status:** built (2026-09-23), on `feat/remote-asks`. Sibling of `remote-agent-control.md`, which built the permission mirror and
 deferred this ("§6 — when questions and plan approvals are supported"). Read that first; this plan
 assumes its vocabulary (`RemoteAsk`, `remoteAskFor`, the reconciler, the mirror map) and changes

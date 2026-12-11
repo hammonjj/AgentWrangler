@@ -71,7 +71,7 @@ function rig(opts: { decision?: 'allow' | 'deny'; backend?: Partial<PreferencesB
     runAction: async (id) => {
       calls.push(`action:${id}`);
       contexts.push(currentRequest());
-      if (id === 'testRemote') throw new Error('network down');
+      if (id === 'testRelayPush') throw new Error('network down');
       return { ok: true, lines: [`✓  ${id}`] };
     },
     status: { read: () => ({ 'web.lan.enabled': { ok: true, lines: ['Listening on 192.168.1.5'] } }), onDidChange: statusChanged.event },
@@ -239,18 +239,18 @@ describe('PreferencesHost: changing a setting', () => {
 describe('PreferencesHost: setting actions', () => {
   it('runs a button as the connection that pressed it, and reports busy then the result', async () => {
     const r = rig();
-    r.send({ type: 'action', id: 'connectDiscord' });
+    r.send({ type: 'action', id: 'connectRelay' });
     await flush();
-    expect(r.calls).toEqual(['action:connectDiscord']);
+    expect(r.calls).toEqual(['action:connectRelay']);
     // The prompt it raises goes to this connection (#126), not to whoever is the "current" client.
     expect(r.contexts[0]?.connectionId).toBe('conn-1');
     expect(r.posted.map((m) => m.type)).toEqual(['actionBusy', 'actionResult']);
-    expect(r.ofType('actionResult')[0]).toMatchObject({ id: 'connectDiscord', ok: true, lines: ['✓  connectDiscord'] });
+    expect(r.ofType('actionResult')[0]).toMatchObject({ id: 'connectRelay', ok: true, lines: ['✓  connectRelay'] });
   });
 
   it('a failing action reports it in the page instead of throwing', async () => {
     const r = rig();
-    r.send({ type: 'action', id: 'testRemote' });
+    r.send({ type: 'action', id: 'testRelayPush' });
     await flush();
     expect(r.ofType('actionResult')[0]).toMatchObject({ ok: false, lines: ['✗  Error: network down'] });
   });
@@ -266,15 +266,15 @@ describe('PreferencesHost: setting actions', () => {
         },
       },
     });
-    r.send({ type: 'action', id: 'connectDiscord' });
-    r.send({ type: 'action', id: 'connectDiscord' });
-    r.send({ type: 'action', id: 'testRemote' });
+    r.send({ type: 'action', id: 'connectRelay' });
+    r.send({ type: 'action', id: 'connectRelay' });
+    r.send({ type: 'action', id: 'testRelayPush' });
     await flush();
     expect(runs).toBe(1);
     expect(r.ofType('actionBusy')).toHaveLength(1);
     release();
     await flush();
-    r.send({ type: 'action', id: 'testRemote' });
+    r.send({ type: 'action', id: 'testRelayPush' });
     await flush();
     expect(runs).toBe(2);
   });
@@ -285,7 +285,7 @@ describe('PreferencesHost: setting actions', () => {
     await flush();
     expect(r.calls).toEqual([]);
     expect(r.posted).toEqual([]);
-    expect(isSettingActionId('connectDiscord')).toBe(true);
+    expect(isSettingActionId('connectRelay')).toBe(true);
     expect(isSettingActionId('rm -rf')).toBe(false);
   });
 });
@@ -451,7 +451,7 @@ const SAMPLES: Samples<PreferencesToHost> = {
   ready: [{ type: 'ready' }],
   set: [{ type: 'set', key: 'pollIntervalSeconds', value: 7 }],
   reset: [{ type: 'reset', key: 'pollIntervalSeconds' }],
-  action: [{ type: 'action', id: 'connectDiscord' }, { type: 'action', id: 'testRemote' }, { type: 'action', id: 'disconnectDiscord' }],
+  action: [{ type: 'action', id: 'connectRelay' }, { type: 'action', id: 'testRelayPush' }, { type: 'action', id: 'disconnectRelay' }],
   modelPolicy: [{ type: 'modelPolicy', change: { key: 'known', tier: 'fast' } }],
   modelPrice: [{ type: 'modelPrice', change: { key: 'known', field: 'input', usdPerMTok: 1 } }],
   setTierList: [{ type: 'setTierList', tiers: 'default', renames: [] }],
@@ -497,11 +497,11 @@ describe('PreferencesHost: every message is authorised before it acts', () => {
     const r = rig();
     r.send({ type: 'ready' });
     r.send({ type: 'set', key: 'pollIntervalSeconds', value: 7 });
-    r.send({ type: 'action', id: 'connectDiscord' });
+    r.send({ type: 'action', id: 'connectRelay' });
     await flush();
     expect(r.audit.map((a) => [a.event, a.action, a.resource?.id, a.deviceId, a.connectionId])).toEqual([
       ['authorized', 'settings.write', 'pollIntervalSeconds', 'dev-1', 'conn-1'],
-      ['authorized', 'settings.write', 'action.connectDiscord', 'dev-1', 'conn-1'],
+      ['authorized', 'settings.write', 'action.connectRelay', 'dev-1', 'conn-1'],
     ]);
   });
 

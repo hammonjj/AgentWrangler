@@ -3,7 +3,7 @@
  * permission, a question or a plan (#132, plan §8 "Approvals").
  *
  * This is the one place an ask is answered from outside the agent. The table
- * row, the conversation card (either provider), Discord and `aw` all come
+ * row, the conversation card (either provider) and `aw` all come
  * through here, however many browsers are open, so the "is this still the ask
  * the button was drawn from?" check and what the user is told when it is not
  * are written once. A second client pressing a button the first already
@@ -55,7 +55,7 @@ export function pendingPermissions(handle: Pick<SessionHandle, 'blocks'>): strin
 export function createApprovalActions(deps: ApprovalDeps): ApprovalActions {
   /**
    * Feedback on an answer goes to the client that gave it, and only there. With
-   * no client behind the request (Discord, `aw`, the app itself) there is
+   * no client behind the request (`aw`, the app itself) there is
    * nobody to tell: the caller gets the outcome, and every other browser must
    * not be shown a toast about a button it never pressed.
    */
