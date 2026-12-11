@@ -364,6 +364,17 @@ function applyValue(spec: SettingSpec): void {
   if (spec.enum && control instanceof HTMLSelectElement) renderEnumHint(spec, control);
 }
 
+/**
+ * Scroll `.pf-main` to a section. Not `scrollIntoView`: that also scrolls every
+ * ancestor, and it pushed the workbench toolbar off the top of the page.
+ */
+function scrollToSection(section: HTMLElement | undefined, smooth: boolean): void {
+  const main = section?.closest<HTMLElement>('.pf-main');
+  if (!section || !main) return;
+  const top = section.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+  main.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+}
+
 /** The sidebar: one entry per group, in declaration order. */
 function renderNav(groups: { group: string }[]): HTMLElement {
   const nav = document.createElement('nav');
@@ -383,7 +394,7 @@ function renderNav(groups: { group: string }[]): HTMLElement {
     link.className = 'pf-navlink';
     link.textContent = group;
     link.addEventListener('click', () => {
-      sections.get(group)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      scrollToSection(sections.get(group), true);
       markCurrent(group);
     });
     navLinks.set(group, link);
@@ -671,7 +682,7 @@ function onHostMessage(message: HostToPreferences | undefined): void {
   const tabTarget = orchestrationTabTarget(message);
   if (tabTarget) {
     // The section only exists once its switch is on; scroll to it as well as switching tab.
-    sections.get(ORCHESTRATION_GROUP)?.scrollIntoView({ block: 'start' });
+    scrollToSection(sections.get(ORCHESTRATION_GROUP), false);
     openOrchestrationTab(tabTarget);
     return;
   }
