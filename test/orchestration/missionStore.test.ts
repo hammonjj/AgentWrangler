@@ -26,6 +26,19 @@ describe('MissionStore', () => {
     expect(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
+  it('delete removes the file, the .bak and the index entry, and only that mission', () => {
+    const store = new MissionStore(dir);
+    const other = '01J0000000000000000000000B';
+    store.save(mission({ id: ID, title: 'first' }));
+    store.save(mission({ id: ID, title: 'second' }));
+    store.save(mission({ id: other, title: 'kept' }));
+    store.delete(ID);
+    expect(fs.existsSync(path.join(dir, `${ID}.json`))).toBe(false);
+    expect(fs.existsSync(path.join(dir, `${ID}.json.bak`))).toBe(false);
+    expect(store.list().map((e) => e.id)).toEqual([other]);
+    expect(() => store.delete(ID)).not.toThrow();
+  });
+
   it('keeps the previous good version as .bak and falls back to it', () => {
     const store = new MissionStore(dir);
     store.save(mission({ id: ID, title: 'first' }));

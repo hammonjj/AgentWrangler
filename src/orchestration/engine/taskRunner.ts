@@ -292,7 +292,7 @@ interface LeaseSlot {
 export type TaskAction = 'show-session' | 'open-diff' | 'accept' | 'resume' | 'retry' | 'recreate-worktree' | 'skip' | 'edit-policy' | 'cancel';
 
 export interface TaskRunnerDeps {
-  store: Pick<MissionStore, 'save' | 'loadActive'>;
+  store: Pick<MissionStore, 'save' | 'loadActive' | 'delete'>;
   harnesses: ReadonlyMap<HarnessId, AgentHarness>;
   sessions: Pick<SessionExecutors, 'get' | 'onDidChange'>;
   registry: Pick<SessionRegistry, 'all' | 'get'> & Partial<Pick<SessionRegistry, 'restoreOrigin'>>;
@@ -1194,6 +1194,25 @@ export class TaskRunner implements Disposable {
       this.put(m);
       this.writeTaskFinal(m, task.id);
       await this.endSession(m, a);
+    });
+  }
+
+  /**
+   * Delete a finished mission's record, its diffs and its verification logs. Only a mission that
+   * is `cancelled`, `completed` or `failed`: anything else is stopped first. Worktrees and
+   * branches are not touched; they are the repository's, not the record's.
+   */
+  remove(missionId: string): Promise<void> {
+    return this.queue(missionId, async () => {
+      const m = this.need(missionId);
+      if (!['cancelled', 'completed', 'failed'].includes(m.state)) throw new TaskError(`Cancel the mission first: it is ${m.state}.`);
+      for (const a of m.attempts) {
+        fs.rmSync(path.join(this.deps.logsDir, a.id), { recursive: true, force: true });
+        fs.rmSync(path.join(this.deps.diffsDir, `${m.id}-a${a.n}.diff`), { force: true });
+      }
+      this.deps.store.delete(missionId);
+      this.missions.delete(missionId);
+      this.emitter.fire();
     });
   }
 

@@ -66,6 +66,11 @@ describe('parsing', () => {
     expect(parseArgs(['mission', 'cancel', 'ABCD'])).toEqual({ kind: 'missionAct', act: 'cancel', ref: 'ABCD', json: false });
   });
 
+  it('remove takes one or more ids', () => {
+    expect(parseArgs(['mission', 'remove', 'ABCD', 'EFGH'])).toEqual({ kind: 'missionRemove', refs: ['ABCD', 'EFGH'], json: false });
+    expect(parseArgs(['mission', 'remove'])).toMatchObject({ error: expect.stringContaining('which missions') });
+  });
+
   it('cancel takes several ids, for the owner\'s cleanup', () => {
     expect(parseArgs(['mission', 'cancel', 'ABCD', 'EFGH', 'IJKL'])).toEqual({ kind: 'missionAct', act: 'cancel', ref: 'ABCD', more: ['EFGH', 'IJKL'], json: false });
   });

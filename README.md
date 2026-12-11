@@ -1026,7 +1026,9 @@ if you let it, finish the ones it delegated itself. The design and its threat mo
   the principal.
 - `aw mission cancel <id…>` is the exception: it runs as you from any shell, an agent's
   included, on any mission, with no grant and no dialog. Sessions end; worktrees and branches
-  stay. It is audited as `mission.act`.
+  stay. It is audited as `mission.act`. `aw mission remove <id…>` is the same kind of owner
+  command: it deletes a cancelled, completed or failed mission's record, diffs and verification
+  logs for good (a running one is refused: cancel it first). Worktrees and branches stay.
 - `aw send`, `aw stop`, `aw web url`, `aw web pair` and `aw web devices revoke` still refuse in
   an agent's shell. The grant adds one action an agent may ask for (`mission.agent`) for accept
   and finish.

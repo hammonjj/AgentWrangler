@@ -48,6 +48,8 @@ export type Command =
    * conversation. `how`: the finish (required for `finish`, optional for
    * `accept`); `merge-local` only ever asks the user.
    */
+  /** `aw mission remove <id…>`: delete finished missions' records, from any shell. Irreversible. */
+  | { kind: 'missionRemove'; refs: string[]; json: boolean }
   | { kind: 'missionAct'; act: 'accept' | 'finish' | 'cancel'; ref: string; /** More ids after the first: `cancel` only, from the owner's terminal. */ more?: string[]; how?: 'merge-local' | 'pull-request' | 'keep' | 'discard'; task?: string; json: boolean }
   /**
    * A durable agent proposes a memory update for its user to approve (#180):
@@ -135,6 +137,8 @@ Usage:
                             agent: it asks you to confirm in Missions
   aw mission cancel <id…>   cancel missions from any shell, no grant and no dialog (sessions end;
                             worktrees and branches stay)
+  aw mission remove <id…>   delete finished (cancelled, completed, failed) missions' records,
+                            diffs and logs, from any shell. Irreversible; worktrees and branches stay
   aw remember <text…>       from inside a durable agent's conversation: propose a memory note;
                             stored only once the user approves it in the app ("-" reads stdin)
       --kind <kind>         decision (default), preference, question or work
@@ -457,6 +461,11 @@ function parseMission(tail: readonly string[]): Command | { error: string } {
     words.push(a);
   }
   const [first, ref, third, ...extra] = words;
+  if (first === 'remove') {
+    if (ref === undefined) return { error: 'aw mission remove: which missions? Give their ids (aw missions --all lists them).' };
+    if (task !== undefined || finish !== undefined) return { error: 'aw mission remove: --task and --finish go with accept.' };
+    return { kind: 'missionRemove', refs: words.slice(1), json };
+  }
   // The owner's cancel takes any number of ids: one cleanup, not one command per mission.
   if (first === 'cancel' && ref !== undefined && task === undefined && finish === undefined) {
     return { kind: 'missionAct', act: 'cancel', ref, ...(third !== undefined ? { more: [third, ...extra] } : {}), json };
