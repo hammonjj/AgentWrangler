@@ -661,8 +661,15 @@ export function toastAllowed(session: { status: SessionStatus; wait?: WaitInfo }
  * Attention (§10, A3): rows that need the user, plus missions that need the
  * user and are not already counted through a row keyed to them. Each ask
  * counts once.
+ *
+ * `reviewed` maps a mission id to the phase it was in when the person marked it reviewed. A
+ * mission still in that phase stays out of the count; a new phase brings it back.
  */
-export function attentionCount(sessions: readonly (SessionEvidence & { wait?: WaitInfo; archived?: boolean })[], missions: readonly Mission[]): number {
+export function attentionCount(
+  sessions: readonly (SessionEvidence & { wait?: WaitInfo; archived?: boolean })[],
+  missions: readonly Mission[],
+  reviewed: Readonly<Record<string, string>> = {},
+): number {
   let n = 0;
   const counted = new Set<string>();
   for (const s of sessions) {
@@ -673,7 +680,8 @@ export function attentionCount(sessions: readonly (SessionEvidence & { wait?: Wa
   }
   for (const m of latestMissions(missions)) {
     if (counted.has(m.id)) continue;
-    if (missionPhase(m).needsYou) n++;
+    const p = missionPhase(m);
+    if (p.needsYou && reviewed[m.id] !== p.phase) n++;
   }
   return n;
 }

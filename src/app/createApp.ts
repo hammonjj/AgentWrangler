@@ -87,7 +87,7 @@ import type { LearnedRule } from '../shared/orchestration/routingProposals';
 import { ASSESSOR_VERSION } from '../orchestration/policy/assessment';
 import type { Mission } from '../shared/orchestration/types';
 import { createMissionGrants, type MissionGrants } from './missionGrants';
-import { attentionCount, linkedNotices, originKeyOf } from '../shared/orchestration/delegatedState';
+import { attentionCount, linkedNotices, missionPhase, originKeyOf } from '../shared/orchestration/delegatedState';
 import type { DelegationAction, DelegationView, ProposalDecision, TaskProposalView, TaskView, TaskViewAction } from '../shared/orchestration/taskView';
 import { harnessLabel } from '../shared/harness';
 import { modelLabel } from '../shared/modelName';
@@ -1862,6 +1862,12 @@ export function createApp(host: HostServices): AgentWranglerApp {
 
   const showMissionRequests = new Emitter<string | undefined>();
 
+  // Missions marked reviewed: id → the phase it was in. A mission in that phase is out of the
+  // attention count; a new phase brings it back.
+  const MISSION_REVIEWED_KEY = 'agentWrangler.missionReviewed';
+  const missionReviewed: Record<string, string> = { ...host.globalState.get<Record<string, string>>(MISSION_REVIEWED_KEY, {}) };
+  const missionReviewedChanged = new Emitter<void>();
+
   // Durable agents' own record (#179), made here so mission control can ask whose a conversation is.
   const durableAgentStore = new DurableAgentStore(host.globalState);
 
@@ -1908,10 +1914,12 @@ export function createApp(host: HostServices): AgentWranglerApp {
               });
               // What granted agents asked and did here, and a merge waiting for the user's yes (agent mission control).
               const agentActivity = missionGrants.activityFor(m.id);
-              return agentActivity ? { ...view, agentActivity } : view;
+              const reviewed = missionReviewed[m.id] === view.phase.phase;
+              const withReview = reviewed ? { ...view, reviewed } : view;
+              return agentActivity ? { ...withReview, agentActivity } : withReview;
             }),
-          // A3: each ask once, over the same missions the list draws (#101).
-          attention: attentionCount([], tasks.list()),
+          // A3: each ask once, over the same missions the list draws (#101), less those marked reviewed.
+          attention: attentionCount([], tasks.list(), missionReviewed),
           tiers: models.catalog.tiers.map((t) => t.name),
           harnesses: [
             { id: 'claude-code', label: 'Claude Code' },
@@ -1972,6 +1980,17 @@ export function createApp(host: HostServices): AgentWranglerApp {
                 dialogs.flash(`Pull request opened: ${r.pullRequestUrl}`, 6000);
                 if (/^https:\/\//.test(r.pullRequestUrl)) host.shell.openExternal(r.pullRequestUrl);
               } else dialogs.flash(`Mission ${op.how === 'merge-local' ? 'merged' : op.how === 'keep' ? 'kept' : 'discarded'}${r?.note ? `: ${r.note}` : ''}.`);
+              return;
+            }
+            case 'review': {
+              const m = tasks.get(missionId);
+              if (!m) return;
+              missionReviewed[missionId] = missionPhase(m).phase;
+              // Forget missions that are gone, so the map does not grow for ever.
+              const live = new Set(tasks.list().map((x) => x.id));
+              for (const id of Object.keys(missionReviewed)) if (!live.has(id)) delete missionReviewed[id];
+              void host.globalState.update(MISSION_REVIEWED_KEY, { ...missionReviewed });
+              missionReviewedChanged.fire();
               return;
             }
             case 'recheck-finish': {
@@ -2058,7 +2077,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
           return m.id;
         },
         onDidChange: (listener) => {
-          const subs = [tasks.onDidChange(listener), missionGrants.onDidChange(listener)];
+          const subs = [tasks.onDidChange(listener), missionGrants.onDidChange(listener), missionReviewedChanged.event(listener)];
           return { dispose: () => subs.forEach((s) => s.dispose()) };
         },
         onDidRequestShow: (listener) => showMissionRequests.event(listener),
