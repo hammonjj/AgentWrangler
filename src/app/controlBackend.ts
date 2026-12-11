@@ -430,12 +430,18 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     // The owner deletes a finished mission's record (diffs and logs with it): `mission.act` as
     // `aw`, from any shell. Irreversible, so only a mission that has already ended.
     async missionRemove(params) {
-      const id = resolveMission(params.ref);
+      // Against everything on disk: a finished mission is not loaded after a restart.
+      const found = resolveMissionRef(app.storedMissions(), params.ref);
+      if (!('match' in found)) {
+        throw found.error === 'ambiguous'
+          ? new ControlError(RPC_AMBIGUOUS, `"${params.ref}" matches ${found.matches.length} missions`)
+          : new ControlError(RPC_NOT_FOUND, `no mission matches "${params.ref}"`);
+      }
+      const m = found.match;
+      const id = m.id;
       if (!deps.gate.admit(CLI_CONTEXT, 'mission.act', { kind: 'mission', id })) {
         throw new ControlError(RPC_UNAUTHORIZED, 'not permitted: mission.act');
       }
-      const m = app.taskMission(id);
-      if (!m) throw new ControlError(RPC_NOT_FOUND, `no mission matches "${params.ref}"`);
       if (!['completed', 'failed', 'cancelled'].includes(m.state)) {
         return { outcome: 'refused', missionId: id, title: m.title, message: `Still ${m.state}: cancel it first.` };
       }

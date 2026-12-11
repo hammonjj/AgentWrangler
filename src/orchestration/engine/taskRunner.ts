@@ -292,7 +292,7 @@ interface LeaseSlot {
 export type TaskAction = 'show-session' | 'open-diff' | 'accept' | 'resume' | 'retry' | 'recreate-worktree' | 'skip' | 'edit-policy' | 'cancel';
 
 export interface TaskRunnerDeps {
-  store: Pick<MissionStore, 'save' | 'loadActive' | 'delete'>;
+  store: Pick<MissionStore, 'save' | 'loadActive' | 'delete' | 'list' | 'load'>;
   harnesses: ReadonlyMap<HarnessId, AgentHarness>;
   sessions: Pick<SessionExecutors, 'get' | 'onDidChange'>;
   registry: Pick<SessionRegistry, 'all' | 'get'> & Partial<Pick<SessionRegistry, 'restoreOrigin'>>;
@@ -525,6 +525,11 @@ export class TaskRunner implements Disposable {
   /** Every mission this runner knows, newest first. */
   list(): Mission[] {
     return [...this.missions.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /** Every mission on disk, finished ones included, as the store's index has them: id, title, state. */
+  stored(): { id: string; title: string; state: string }[] {
+    return this.deps.store.list().map((e) => ({ id: e.id, title: e.title, state: e.state }));
   }
 
   get(missionId: string): Mission | undefined {
@@ -1204,7 +1209,14 @@ export class TaskRunner implements Disposable {
    */
   remove(missionId: string): Promise<void> {
     return this.queue(missionId, async () => {
-      const m = this.need(missionId);
+      // A finished mission is not loaded after a restart (recovery reads only the active ones), so
+      // it may exist on disk alone.
+      let m = this.missions.get(missionId);
+      if (!m) {
+        const stored = this.deps.store.load(missionId);
+        if (!('mission' in stored)) throw new TaskError('No such task.');
+        m = stored.mission;
+      }
       if (!['cancelled', 'completed', 'failed'].includes(m.state)) throw new TaskError(`Cancel the mission first: it is ${m.state}.`);
       for (const a of m.attempts) {
         fs.rmSync(path.join(this.deps.logsDir, a.id), { recursive: true, force: true });

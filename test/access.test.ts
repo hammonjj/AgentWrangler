@@ -480,6 +480,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
       taskMissions: () => [{ id: '01SYNTHETICMISSION0001', title: 'Synthetic' }],
       taskMission: (id: string) => (id === '01SYNTHETICMISSION0001' ? { id, title: 'Synthetic', state: 'running' } : undefined),
       cancelMission: spy('cancelMission', undefined),
+      storedMissions: () => [{ id: '01SYNTHETICMISSION0001', title: 'Synthetic', state: 'running' }],
       children: {
         callerOf: () => ({ agent: { id: 'agent-a', name: 'Synthetic PO' } }),
         resolve: () => ({ key: KEY, entry: kid }),
