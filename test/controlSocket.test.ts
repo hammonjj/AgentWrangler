@@ -142,6 +142,10 @@ function fakeBackend() {
       calls.push(`missionCancel ${p.ref}`);
       return { outcome: 'done', missionId: p.ref, title: 'Synthetic', message: 'Cancelled.' };
     },
+    missionRemove: async (p) => {
+      calls.push(`missionRemove ${p.ref}`);
+      return { outcome: 'done', missionId: p.ref, title: 'Synthetic', message: 'Removed.' };
+    },
     childSpawn: async (p) => {
       calls.push(`childSpawn ${p.provider ?? '-'} ${p.folder ?? '-'} ${p.name ?? '-'} ${p.prompt}`);
       origins.push(p.origin);

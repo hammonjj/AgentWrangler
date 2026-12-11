@@ -427,6 +427,28 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       return { outcome: 'done', missionId: id, title: m.title, message: 'Cancelled. Its session is ended; its worktrees and branches are kept.' };
     },
 
+    // The owner deletes a finished mission's record (diffs and logs with it): `mission.act` as
+    // `aw`, from any shell. Irreversible, so only a mission that has already ended.
+    async missionRemove(params) {
+      // Against everything on disk: a finished mission is not loaded after a restart.
+      const found = resolveMissionRef(app.storedMissions(), params.ref);
+      if (!('match' in found)) {
+        throw found.error === 'ambiguous'
+          ? new ControlError(RPC_AMBIGUOUS, `"${params.ref}" matches ${found.matches.length} missions`)
+          : new ControlError(RPC_NOT_FOUND, `no mission matches "${params.ref}"`);
+      }
+      const m = found.match;
+      const id = m.id;
+      if (!deps.gate.admit(CLI_CONTEXT, 'mission.act', { kind: 'mission', id })) {
+        throw new ControlError(RPC_UNAUTHORIZED, 'not permitted: mission.act');
+      }
+      if (!['completed', 'failed', 'cancelled'].includes(m.state)) {
+        return { outcome: 'refused', missionId: id, title: m.title, message: `Still ${m.state}: cancel it first.` };
+      }
+      await app.removeMission(id);
+      return { outcome: 'done', missionId: id, title: m.title, message: 'Removed. Its worktrees and branches were not touched.' };
+    },
+
     // ---- child conversations (#198, docs/plans/child-conversations.md) ----
 
     // Every one runs as the calling durable agent's own principal, never the

@@ -60,6 +60,8 @@ import {
   type ControlMissionActResult,
   type ControlMissionCancelParams,
   type ControlMissionCancelResult,
+  type ControlMissionRemoveParams,
+  type ControlMissionRemoveResult,
   type StopOutcome,
   type ControlChildSpawnParams,
   type ControlChildSpawnResult,
@@ -136,6 +138,8 @@ export interface ControlBackend {
   missionAct(params: ControlMissionActParams): Promise<ControlMissionActResult>;
   /** The owner cancels a mission from their own terminal: no grant, no dialog. */
   missionCancel(params: ControlMissionCancelParams): Promise<ControlMissionCancelResult>;
+  /** The owner deletes a finished mission's record. Irreversible. */
+  missionRemove(params: ControlMissionRemoveParams): Promise<ControlMissionRemoveResult>;
   /** Child conversations (#198): each runs as the calling durable agent, on its own children only. */
   childSpawn(params: ControlChildSpawnParams): Promise<ControlChildSpawnResult>;
   childList(params: ControlChildOriginParams): ControlChildListResult;
@@ -289,8 +293,8 @@ export class ControlServer implements Disposable {
             ? `memory ${p.op === 'forget' ? 'forget' : 'add'}`
             : method === 'mission.act'
               ? `${String(p.act)} ${String(p.ref)}`
-              : method === 'mission.cancel'
-                ? `cancel ${String(p.ref)}`
+              : method === 'mission.cancel' || method === 'mission.remove'
+                ? `${method.slice('mission.'.length)} ${String(p.ref)}`
               : method === 'child.spawn'
                 ? `${p.provider === 'codex' ? 'codex' : 'claude'} ${typeof p.name === 'string' ? p.name : ''}`
                 : String(p.ref);
@@ -364,6 +368,8 @@ export class ControlServer implements Disposable {
         return (await backend.missionAct(missionActParams(p))) satisfies ControlMissionActResult;
       case 'mission.cancel':
         return (await backend.missionCancel({ ref: ref(p) })) satisfies ControlMissionCancelResult;
+      case 'mission.remove':
+        return (await backend.missionRemove({ ref: ref(p) })) satisfies ControlMissionRemoveResult;
       case 'child.spawn':
         return (await backend.childSpawn(childSpawnParams(p))) satisfies ControlChildSpawnResult;
       case 'child.list':

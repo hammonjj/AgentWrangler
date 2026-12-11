@@ -40,6 +40,8 @@ import {
   type ControlMissionActParams,
   type ControlMissionCancelParams,
   type ControlMissionCancelResult,
+  type ControlMissionRemoveParams,
+  type ControlMissionRemoveResult,
   type ControlMissionActResult,
   type ControlChildSpawnParams,
   type ControlChildSpawnResult,
@@ -316,6 +318,23 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
       const r = await client.request<ControlMissionResult>('mission', { ref: cmd.ref, ...(origin ? { origin } : {}) } satisfies ControlMissionParams);
       print(r, () => formatMission(r, now), cmd.json);
       return 0;
+    }
+    case 'missionRemove': {
+      let code = 0;
+      const results: ControlMissionRemoveResult[] = [];
+      for (const ref of cmd.refs) {
+        try {
+          const r = await client.request<ControlMissionRemoveResult>('mission.remove', { ref } satisfies ControlMissionRemoveParams, { timeoutMs: 60_000 });
+          results.push(r);
+          if (r.outcome !== 'done') code = 1;
+          if (!cmd.json) process.stdout.write(`${r.missionId}: ${r.message} (${safe(r.title).slice(0, 60)})\n`);
+        } catch (e) {
+          code = 1;
+          process.stderr.write(`${ref}: ${e instanceof Error ? e.message : String(e)}\n`);
+        }
+      }
+      if (cmd.json) process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
+      return code;
     }
     case 'missionAct': {
       // The grant is a durable agent's, so this runs as the agent whose

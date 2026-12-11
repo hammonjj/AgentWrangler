@@ -55,10 +55,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read', 'park'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read', 'park'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read', 'park'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read', 'park'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -506,6 +506,23 @@ export interface ControlMissionCancelParams {
 
 export interface ControlMissionCancelResult {
   /** `done`, or `refused` when the mission is already finished. */
+  outcome: string;
+  missionId: string;
+  title: string;
+  message: string;
+}
+
+/**
+ * `aw mission remove <id…>`: delete a finished (cancelled, completed or failed) mission's record,
+ * diffs and verification logs. Irreversible. Worktrees and branches stay. The owner's
+ * `mission.act`, from any shell, like `mission.cancel`.
+ */
+export interface ControlMissionRemoveParams {
+  ref: string;
+}
+
+export interface ControlMissionRemoveResult {
+  /** `done`, or `refused` when the mission is not finished yet. */
   outcome: string;
   missionId: string;
   title: string;

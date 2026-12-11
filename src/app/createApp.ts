@@ -352,6 +352,10 @@ export interface AgentWranglerApp {
   taskMission(id: string): Mission | undefined;
   /** End a mission's session and mark it cancelled, with no dialog (`aw mission cancel` from the owner's terminal). Worktrees and branches stay. */
   cancelMission(id: string): Promise<void>;
+  /** Delete a finished mission's record, diffs and logs (`aw mission remove`). Worktrees and branches stay. */
+  removeMission(id: string): Promise<void>;
+  /** Every mission on disk, finished ones too (they are not loaded after a restart). Empty while orchestration is off. */
+  storedMissions(): { id: string; title: string; state: string }[];
   /**
    * Scoped agent mission control (`docs/plans/agent-mission-control.md`): the
    * per-agent grants, the read-only mission views agents get, and the one
@@ -3283,6 +3287,11 @@ export function createApp(host: HostServices): AgentWranglerApp {
     cancelMission: async (id) => {
       if (!tasks) throw new Error('orchestration is off');
       await tasks.cancel(id);
+    },
+    storedMissions: () => tasks?.stored() ?? [],
+    removeMission: async (id) => {
+      if (!tasks) throw new Error('orchestration is off');
+      await tasks.remove(id);
     },
     missionGrants,
     async stopAllForQuit(withinMs: number, opts: { includeHosted?: boolean } = {}) {

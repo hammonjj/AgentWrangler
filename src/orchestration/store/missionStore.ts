@@ -26,6 +26,7 @@ export interface StoreFs {
   mkdirSync(dir: string, opts: { recursive: true }): unknown;
   readdirSync(dir: string): string[];
   existsSync(file: string): boolean;
+  unlinkSync(file: string): void;
 }
 
 export interface MissionIndexEntry {
@@ -72,6 +73,13 @@ export class MissionStore {
     if (this.fs.existsSync(file) && this.readable(file)) this.fs.copyFileSync(file, `${file}.bak`);
     this.writeAtomic(file, record);
     this.updateIndex((entries) => [...entries.filter((e) => e.id !== record.id), entry(record)]);
+  }
+
+  /** Forget a mission for good: its file, its `.bak` and its index entry. Nothing here checks its state; the runner does. */
+  delete(id: string): void {
+    const file = this.file(id);
+    for (const f of [file, `${file}.bak`]) if (this.fs.existsSync(f)) this.fs.unlinkSync(f);
+    this.updateIndex((entries) => entries.filter((e) => e.id !== id));
   }
 
   /** One mission, falling back to its `.bak`. */
