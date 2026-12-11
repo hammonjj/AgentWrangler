@@ -410,6 +410,23 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       return app.missionGrants.act(caller, id, act);
     },
 
+    // The owner's own cancel, from their terminal: `mission.act` as `aw`, on any mission. The
+    // CLI refuses it in an agent's shell; an agent uses `missionAct` under its grant instead.
+    async missionCancel(params) {
+      const id = resolveMission(params.ref);
+      if (!deps.gate.admit(CLI_CONTEXT, 'mission.act', { kind: 'mission', id })) {
+        throw new ControlError(RPC_UNAUTHORIZED, 'not permitted: mission.act');
+      }
+      const m = app.taskMission(id);
+      if (!m) throw new ControlError(RPC_NOT_FOUND, `no mission matches "${params.ref}"`);
+      if (['completed', 'failed', 'cancelled'].includes(m.state)) {
+        return { outcome: 'refused', missionId: id, title: m.title, message: `Already ${m.state}.` };
+      }
+      await app.cancelMission(id);
+      deps.flash?.(`aw cancelled the mission “${m.title.slice(0, 60)}”`);
+      return { outcome: 'done', missionId: id, title: m.title, message: 'Cancelled. Its session is ended; its worktrees and branches are kept.' };
+    },
+
     // ---- child conversations (#198, docs/plans/child-conversations.md) ----
 
     // Every one runs as the calling durable agent's own principal, never the

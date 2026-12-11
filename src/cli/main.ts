@@ -38,6 +38,8 @@ import {
   type ControlMissionParams,
   type ControlMissionResult,
   type ControlMissionActParams,
+  type ControlMissionCancelParams,
+  type ControlMissionCancelResult,
   type ControlMissionActResult,
   type ControlChildSpawnParams,
   type ControlChildSpawnResult,
@@ -320,6 +322,34 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
       // conversation this shell is, never as you. From your own terminal,
       // the Missions page is where you accept, finish or cancel.
       const origin = originOf(process.env);
+      // Cancel from your own terminal: you, not an agent, so no grant and no dialog. Refused in
+      // an agent's shell, which has the grant path above instead.
+      if (cmd.act === 'cancel' && !origin) {
+        const inside = agentEnvironment(process.env);
+        if (inside) {
+          process.stderr.write(`aw mission cancel: refused, because this shell looks like ${inside}. Run it from your own terminal, or cancel in Missions (aw web open).\n`);
+          return 2;
+        }
+        let code = 0;
+        const results: ControlMissionCancelResult[] = [];
+        for (const ref of [cmd.ref, ...(cmd.more ?? [])]) {
+          try {
+            const r = await client.request<ControlMissionCancelResult>('mission.cancel', { ref } satisfies ControlMissionCancelParams, { timeoutMs: 60_000 });
+            results.push(r);
+            if (r.outcome !== 'done') code = 1;
+            if (!cmd.json) process.stdout.write(`${r.missionId}: ${r.message} (${safe(r.title).slice(0, 60)})\n`);
+          } catch (e) {
+            code = 1;
+            process.stderr.write(`${ref}: ${e instanceof Error ? e.message : String(e)}\n`);
+          }
+        }
+        if (cmd.json) process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
+        return code;
+      }
+      if (cmd.more !== undefined) {
+        process.stderr.write('aw mission cancel: an agent cancels one mission at a time.\n');
+        return 2;
+      }
       if (!origin) {
         process.stderr.write(`aw mission ${cmd.act}: run this inside a durable agent's conversation, under its mission grant. To act on a mission yourself, use Missions in the app (aw web open).\n`);
         return 2;

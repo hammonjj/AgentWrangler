@@ -138,6 +138,10 @@ function fakeBackend() {
       origins.push(p.origin);
       return { outcome: 'requested', message: 'Asked the user.' };
     },
+    missionCancel: async (p) => {
+      calls.push(`missionCancel ${p.ref}`);
+      return { outcome: 'done', missionId: p.ref, title: 'Synthetic', message: 'Cancelled.' };
+    },
     childSpawn: async (p) => {
       calls.push(`childSpawn ${p.provider ?? '-'} ${p.folder ?? '-'} ${p.name ?? '-'} ${p.prompt}`);
       origins.push(p.origin);
