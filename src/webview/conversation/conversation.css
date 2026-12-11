@@ -2703,7 +2703,7 @@ body,
 }
 /* The on-screen keyboard leaves little height: the composer and the last lines of the transcript
    come first, and the strips above come back when it closes (`aw-kbd`, common/phone.ts). */
-body.aw-kbd #convApp.narrow :is(#handoff, #taskStrip, #agentMemory, #delegated, .upnext, .keys) {
+body.aw-kbd #convApp.narrow :is(#handoff, #taskStrip, #agentMemory, #delegated, .keys) {
   display: none;
 }
 #convApp.touch .ibtn,
@@ -2716,52 +2716,7 @@ body.aw-kbd #convApp.narrow :is(#handoff, #taskStrip, #agentMemory, #delegated, 
   min-height: 44px;
 }
 
-/* ---- the up-next bar and the shortcut strip (#209, §5.3, §6.2) ---- */
-#convApp .upnext {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 6px 12px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--aw-unread-bg);
-  border: 1px solid var(--aw-unread-border);
-  min-width: 0;
-}
-#convApp .upnext[hidden] {
-  display: none;
-}
-#convApp .upnext .upnext-text,
-#convApp .upnext .upnext-hint {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#convApp .upnext .grow {
-  flex: 1 1 auto;
-}
-#convApp .upnext .asks {
-  color: var(--aw-ask);
-  font-weight: 700;
-}
-#convApp .upnext .turns {
-  color: var(--aw-unread);
-  font-weight: 700;
-}
-#convApp .upnext.caughtup {
-  background: transparent;
-  border-color: var(--vscode-panel-border, var(--aw-rule));
-}
-#convApp .upnext.caughtup .upnext-text::before {
-  content: '✓ ';
-  color: var(--aw-reviewed);
-  font-weight: 700;
-}
-#convApp .upnext .upnext-hint {
-  color: var(--vscode-descriptionForeground);
-}
+/* ---- the shortcut strip (#209, §5.3, §6.2) ---- */
 #convApp .keys {
   flex: 0 0 auto;
   display: flex;

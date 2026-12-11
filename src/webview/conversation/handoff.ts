@@ -256,8 +256,9 @@ export function createHandoffCard(root: HTMLElement, deps: HandoffDeps): Handoff
     // ---- actions ----
     const actions = el('div', 'handoff-actions');
     if (v.read !== 'reviewed') {
-      actions.appendChild(btn('Mark reviewed → next', 'primary', 'Mark this turn reviewed on every device, then go to the next item', () => review(true), 'R', 'handoff:review'));
+      actions.appendChild(btn('Mark reviewed', 'primary', 'Mark this turn reviewed on every device and stay here', () => review(false), undefined, 'handoff:review'));
     }
+    actions.appendChild(btn('Next', 'secondary', 'Open the next item: the oldest decision, else the oldest unread turn', () => requestInboxNext({ via: 'button' }), 'N', 'handoff:next'));
     const diff = btn('Open diff', 'secondary', "Show the turn's changes in the diff viewer", () => openDiff(v!), undefined, 'handoff:diff');
     if (v.files?.count === 0) {
       diff.disabled = true;
