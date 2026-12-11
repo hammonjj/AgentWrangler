@@ -17,7 +17,7 @@ Status comes from Claude Code's own hooks when they're installed, so a row that 
 | Part | What it is | Where it runs |
 |---|---|---|
 | **Execution host** | The Mac that runs the agents and everything they touch: repositories, worktrees, builds, tests, and any app an agent drives (Unity, an automation browser) | One Mac |
-| **Core daemon** | The background service that owns all of Agent Wrangler's state: sessions, the conversations it runs, missions, Discord, `aw` and the web server. A LaunchAgent, `com.hammonjj.agentwrangler.core` | The execution host |
+| **Core daemon** | The background service that owns all of Agent Wrangler's state: sessions, the conversations it runs, missions, the remote-control link, `aw` and the web server. A LaunchAgent, `com.hammonjj.agentwrangler.core` | The execution host |
 | **Session hosts** | One small process per Claude conversation, so restarting or updating the daemon never ends one. Codex threads run in a background Codex server the same way | The execution host |
 | **Browser clients** | Any browser showing the workbench. A client renders and sends commands; it never runs agent work | The Mac itself, or a paired phone, tablet or computer on your home network |
 
@@ -33,15 +33,16 @@ What follows from that:
 - **Your home network is opt-in.** *Allow devices on my home network* adds an HTTPS listener on
   the Mac's private addresses, with a certificate from a local CA you trust once per device, and
   each device is paired one by one. See [LAN access](#lan-access).
-- **Never the internet.** No public URL, no port forwarding, no relay, no cloud account. Away
-  from home, Discord is the channel (see [Remote control](#remote-control-experimental)), and it
-  only ever makes outbound connections.
+- **Never the internet.** No public URL, no port forwarding, no inbound connection. Away from
+  home, the optional, off-by-default remote-control link (see
+  [Remote control](#remote-control-experimental)) only ever makes outbound connections, to your
+  own Supabase project, with every message encrypted to a device you paired.
 - **One approval path.** Allowing a tool, answering a question and approving a plan go through
-  the same server-side actions whether the press came from a browser on the Mac, a phone,
-  Discord or `aw`. The first answer wins; a client that answers late is told it was already
+  the same server-side actions whether the press came from a browser on the Mac, a phone
+  or `aw`. The first answer wins; a client that answers late is told it was already
   answered. Nothing can be approved remotely that the table is not already offering.
 - **One user.** Every client acts as the Mac account's owner, the single `local-owner`
-  principal. Each request still says who is acting and how (`browser`, `cli`, `discord`, or the
+  principal. Each request still says who is acting and how (`browser`, `cli`, or the
   daemon acting by itself), passes one `authorize()` check, and is written to the access log by
   id. There are no accounts. Adding them later would mean a principal store and sign-in,
   per-user preferences (columns, favourite projects, notification choices, drafts), an owner on
@@ -56,7 +57,7 @@ retired in #142. A few things went with it:
 | Gone | What there is instead |
 |---|---|
 | A window of its own, a Dock icon, a menu-bar item with the attention count | A browser tab. The count is in the tab's title and on its favicon (#144; since #204 it includes unread finished work) |
-| Clickable Mac notifications while no tab is open | A plain Mac notification from the daemon (clicking it does nothing), plus Discord when it is on. See [Notifications and dictation](#notifications-and-dictation-in-a-browser-141) |
+| Clickable Mac notifications while no tab is open | Web Push to a paired phone, and the tab's own notification while a tab is open. See [Notifications and dictation](#notifications-and-dictation-in-a-browser-141) |
 | A live preview of the words while dictating | The browser records; the Mac transcribes when you stop |
 | *Resume in Terminal* and *Release* into a new Terminal window | The `claude --resume` command, shown to copy and run yourself |
 | *Open in its own tab* | Still there: it opens the conversation's route (`#/c/<key>`) in a new browser tab. A browser that blocks pop-ups says so |
@@ -97,8 +98,8 @@ Node 22), and Claude Code or Codex, installed and signed in. Dictation also need
    restart the ones already running when convenient. See
    [How status is detected](#how-status-is-detected).
 7. **Preferences** (the *Preferences* link in the page's bar, `#/preferences`):
-   - *Open at login* starts the daemon when you log in, with no browser, so Discord and running
-     agents are covered after a reboot.
+   - *Open at login* starts the daemon when you log in, with no browser, so running
+     agents and remote control are covered after a reboot.
    - To be told when an agent needs you while the tab is in the background, turn on *Notify
      when an agent needs you* (off by default), then press **Enable notifications** in the
      page's banner and allow them. With no tab open, the Mac notifies by itself (*Notify while
@@ -113,7 +114,7 @@ Node 22), and Claude Code or Codex, installed and signed in. Dictation also need
    4. On the phone, bookmark the page. The LAN page does not get notifications on an iPhone;
       the remote-control site on the Home Screen does, by Web Push. See
       [Notifications on an iPhone](#notifications-on-an-iphone).
-9. **Discord** (optional, for answering from away from home): see
+9. **Remote control** (optional, for using the workbench from away from home): see
    [Remote control](#remote-control-experimental).
 
 If something does not come up, see [Troubleshooting](#troubleshooting).
@@ -234,7 +235,7 @@ at startup. Codex has its own background server (below).
   permission mode), just as it could already edit the hook script or `settings.json`. That
   includes an agent with a free shell. See `docs/plans/session-lifecycle-architecture.md` §12.
 - **A hosted conversation's permission prompts are answered only through its host**: from the
-  pane, the row's Allow/Deny, or Discord. The host sets `AGENTWRANGLER_HOSTED=1` for `claude`,
+  pane, the row's Allow/Deny, or `aw`. The host sets `AGENTWRANGLER_HOSTED=1` for `claude`,
   and the permission hook then logs the prompt (so the row shows it waiting) without waiting
   for a decision file, so writing one cannot approve anything. Conversations outside a host (ones
   started in a terminal) keep the file path. The app updates the hook script by itself; `settings.json` is not touched.
@@ -255,7 +256,7 @@ at startup. Codex has its own background server (below).
   servers (several hundred MB); before this rule applied with the daemon running, they piled up
   until macOS ran out of memory.
 - While a conversation is working, the Mac is kept from *idle* sleep (a lid close still sleeps).
-  On wake, the core daemon rechecks its hosts and reconnects Discord at once.
+  On wake, the core daemon rechecks its hosts and the remote-control link at once.
 - A logout or reboot ends hosts too (macOS ends every process of yours). Each host ends its
   conversation gracefully, and it comes back as **interrupted**, resumable as above.
 
@@ -353,7 +354,7 @@ including streaming replies, interruption, and approval decisions.
   - **And it brings back what was *said*, not just the session.** A resumed session streams nothing of its past — the SDK picks the conversation up and carries on — so a pane showing one used to come back empty while the model still held every word of it, and the only way to see where you had got to was to ask the agent to repeat itself. The pane now reads the session's transcript for the half that happened before the resume and puts it above the live half, so a restart, a *Take over* and a *Resume here* all land you at the bottom of the conversation you were already having. The two halves can never overlap or double up: the transcript is read once, before the resumed process is started, so it holds strictly the past. The same 512 KB / 300-block window the read-only pane uses applies, with the same notch at the top when there is more above it.
   - Rows Agent Wrangler runs carry no badge of their own. They used to be marked **here**, which marked the rule instead of the exception — it appeared on nearly every row — so it went. A row's tooltip still says where clicking it will open the session.
   - It runs the `claude` bundled inside your installed Claude Code VSCode extension when there is one, which is usually a far newer build than whatever `claude` is on `PATH`. `claudeBinaryPath` overrides that.
-- **Pause the agents when the tokens run low.** The bar above the table has a controls group pushed to its right, opposite the launcher, and the first thing in it is one button that freezes **every** running agent on the Mac — not just the ones Agent Wrangler runs. Pressing it sends `SIGSTOP` to each session's process: a stopped `claude` makes no further API requests, so it spends nothing, and `SIGCONT` puts it back exactly where it was. Anything paused turns the button into **▶ N**, so a half-frozen fleet is one click from running again. Pausing asks first: the button sits beside the Discord toggle, and a stray click used to freeze everything. The confirmation names how many agents it will stop, and Cancel is the default, so Return, Escape and Cancel all leave them running. Resuming never asks, and auto-pause (below) never waits on a dialog.
+- **Pause the agents when the tokens run low.** The bar above the table has a controls group pushed to its right, opposite the launcher, and the first thing in it is one button that freezes **every** running agent on the Mac — not just the ones Agent Wrangler runs. Pressing it sends `SIGSTOP` to each session's process: a stopped `claude` makes no further API requests, so it spends nothing, and `SIGCONT` puts it back exactly where it was. Anything paused turns the button into **▶ N**, so a half-frozen fleet is one click from running again. Pausing asks first: the button sits among the bar's other controls, and a stray click used to freeze everything. The confirmation names how many agents it will stop, and Cancel is the default, so Return, Escape and Cancel all leave them running. Resuming never asks, and auto-pause (below) never waits on a dialog.
   - **Per session, from the row's right-click menu** — *Pause agent* / *Resume agent*. Neither asks for confirmation, unlike *Close session*: pausing is undone by the same menu item, and a dialog in front of the button you reach for while watching the last of your tokens disappear is friction in the wrong place.
   - **Paused rows move to their own *Paused* section**, above *Ended*, with a purple dot and a `paused` chip — a frozen agent is a live process you are coming back to, not one of the two sections that hold what you are finished with. The section exists because a frozen session's status stops being about the session: status is read from transcript activity, and a stopped process makes none, so a paused row left in Busy would read as work in progress and then relabel itself *Possibly stuck* — which is why the row's tooltip says it is paused rather than naming a status that is no longer moving. They stop counting as needing you for the same reason: a frozen session stopped at a permission prompt is asking something that nothing can answer until it is resumed.
   - **What it costs.** Nothing at all for an idle agent. A turn *in flight* is the exception: its HTTPS request is held open by a process that has stopped reading it, so a long pause can have the far end drop the connection and that turn fails on resume. Everything already written to the transcript is kept, so the cost is one turn, never the conversation. This is also why pausing is not `SIGKILL`: a stopped process finishes its partial writes when it resumes, so the transcript is never truncated.
@@ -369,7 +370,7 @@ including streaming replies, interruption, and approval decisions.
   - **Every provider, not just Claude.** It used to be Claude-only, which left *Archive* — a hide, not a stop — as the only thing you could do to a Codex row you were finished with. The two real conditions are the ones above and they answer for any provider: a Codex thread Agent Wrangler runs has no pid of its own (one app-server serves every thread) and is closed by releasing it, and a Codex conversation running somewhere else has neither a pid nor a handle and correctly does not offer the item.
 - **The × on a hovered row means "I'm done with this agent".** It appears in the last column when the pointer is over the row, and it does what *Close session…* does: the process running it ends, the transcript is kept, and the row drops to *Ended*, which ages out of the table on its own. It asks first **only** when a turn is in flight — the case the confirm exists for — so retiring an idle agent costs one click. On a row with nothing left to stop (already ended, or a live session with no known pid) the same button archives instead, since that is what "off my table" can mean there; on an archived row it unarchives.
   - **On the Project tab it also takes the row away.** That tab groups by *where* a session ran, which stays true after it is closed, so there is no Ended section for the row to fall into and it would sit in its project for ever. There the × archives as well as closing — and the Project tab renders no archived rows, so the row goes. Only after the close actually happened: decline the confirm on a working agent and nothing is hidden. The session is still in the Status tab under *Archived*, and a project whose rows have all gone takes its heading with it.
-- **There is no app menu.** What it held lives where it is used: new conversation and pause all in the bar above the table, per-session actions in the row menu, installing hooks in the table's banner, connecting or disconnecting Discord in Preferences. The few with no browser control yet are listed under [What the browser does not do](#how-it-fits-together).
+- **There is no app menu.** What it held lives where it is used: new conversation and pause all in the bar above the table, per-session actions in the row menu, installing hooks in the table's banner, signing in for remote control in Preferences. The few with no browser control yet are listed under [What the browser does not do](#how-it-fits-together).
 
 ## Usage records (telemetry)
 
@@ -431,7 +432,7 @@ view can be redesigned from numbers rather than guesses (#201, `docs/plans/atten
 
 - **What's recorded.** The core daemon records status changes (with which rule filed an idle
   turn as Waiting or Done), asks opened and answered (latency, and which client answered:
-  this Mac's browser, a LAN or remote device, Discord or `aw`), session lifecycle actions
+  this Mac's browser, a LAN or remote device, or `aw`), session lifecycle actions
   (started, ended, closed, archived, paused, taken over, assigned), "needs you" notices sent
   and on which channel, and a load sample every minute while anything is live (how many are
   busy, waiting or asking). The browser reports which conversation it showed and why (row,
@@ -448,7 +449,7 @@ view can be redesigned from numbers rather than guesses (#201, `docs/plans/atten
   session titles or nicknames, file paths, tool inputs or hook payloads. A session is its key;
   a project is the repo name the Project column shows.
 - **Where.** `attention/YYYY-MM.jsonl` under the app's support folder. Nothing leaves the
-  machine: not to the relay, not to Discord. Files older than 90 days are deleted when the
+  machine: not to the relay, not to a push service. Files older than 90 days are deleted when the
   daemon starts; delete the folder to remove everything.
 - **Turning it off.** *Record how sessions get noticed* (`telemetry.attention`, on by default)
   in Preferences › Telemetry. Off writes nothing.
@@ -468,11 +469,11 @@ view can be redesigned from numbers rather than guesses (#201, `docs/plans/atten
   `ioreg`'s `HIDIdleTime`, or a tab on another device is showing the workbench; away after 30
   minutes of neither; asleep from the sleep watcher, dated to when the sleep began; if the idle
   time cannot be read, tabs alone decide and there is no `away`), and a `group` on
-  `notify.sent` that every channel's copy of one event shares (tab, push and Discord for one
-  finish). A tapped Web Push notice now reports `notify.clicked` with the notice it answers,
+  `notify.sent` that every channel's copy of one event shares (tab and push for one
+  finish; Discord too, in records from before it was retired). A tapped Web Push notice now reports `notify.clicked` with the notice it answers,
   both when the app is open (the service worker tells the page) and when the tap opens a new
-  window (the tag rides in the address as `?awNotice=`, read once and removed). Discord cannot
-  report a tap: a message has no click event, so its notices have no `notify.clicked`. Done
+  window (the tag rides in the address as `?awNotice=`, read once and removed). A tab's own
+  notification reports no tap of its own. Done
   turns already recorded their reason (`idle: none`, nothing asked); it is now printed. A
   conversation opened before the store lists it now records its project instead of none.
 - **The v1 report is frozen.** The sections above keep their definitions, and their figures
@@ -487,7 +488,7 @@ view can be redesigned from numbers rather than guesses (#201, `docs/plans/atten
   asked and what it found, per active hour; reviews (marked reviewed by button, key or swipe)
   followed by R / *Mark reviewed → next*; and *All caught up* reached, in all and per day. And
   *Where actions happen*: `inbox.action` by place and by action, and asks answered from an
-  Inbox row or key, in the conversation or the table, from Discord or `aw`, or outside Agent
+  Inbox row or key, in the conversation or the table, from `aw` (or Discord, in older records), or outside Agent
   Wrangler. *Notifications (v2)* (#211) counts deliveries against events (groups), by kind and
   channel, digests, notices held back by reason, and mutes. Last (#213): *Time to review* (a
   turn ending → the next `session.read: reviewed`, median, p75, p90, overall and by how it was
@@ -1231,7 +1232,7 @@ another browser on the Mac. Phones and other computers need [LAN access](#lan-ac
   "not signed in" (401).
 - **Settings:** *Open in a browser* (`web.enabled`, on) and its *Port* (`web.port`, 7391), in
   Preferences under Browser. Off closes the listener and every open tab, which leaves only
-  `aw` and Discord: turn it back on by stopping the daemon, setting `"web.enabled": true` in
+  `aw` and remote control: turn it back on by stopping the daemon, setting `"web.enabled": true` in
   `settings.json` in the support folder, and starting it again.
 - Confirmations and pickers appear in the tab whose click asked (#126); one nobody's click
   caused is shown to every tab as a notice and answered "cancel".
@@ -1428,16 +1429,16 @@ The push goes from the Mac straight to Apple's push service, encrypted to the ph
   30), however much finishes in between. Reviewing a session (or replying, or snoozing it) takes
   it out. `notify.finishedImmediately` brings the old behaviour back: one notice per finish.
 - **One channel per event.** Each notice goes to the first channel in `notify.channels` (default
-  `tab,push,discord,mac`) that can take it now, never to all of them. *tab*: a connected tab that
+  `tab,push,mac`) that can take it now, never to all of them. *tab*: a connected tab that
   allows notifications, while you are around (the attention records' presence; when you are
   away or the Mac slept, the tab is skipped). *push*: Web Push to a paired phone, with remote
-  control on. *discord*: connected. *mac*: the core daemon has no banner of its own (#161), so
+  control on. *mac*: the core daemon has no banner of its own (#161), so
   this is never available today. The app's own notices (missions, jobs, task proposals, PR
-  sweeps) follow the same order but never go to Discord.
+  sweeps, and the auto-pause announcement) follow the same order.
 - **Mute 1h** silences every notice, asks included, for an hour: the bell in the toolbar (click
-  it again to unmute), *Mute 1 hour* under Preferences → Notifications, *Mute 1h* on a Web Push
-  notice (where the browser shows notification actions; iPhone does not), and the *Mute 1h*
-  button on Discord notices and ask cards. The counts in Agent Wrangler keep updating. A mute
+  it again to unmute), *Mute 1 hour* under Preferences → Notifications, and *Mute 1h* on a Web
+  Push notice (where the browser shows notification actions; iPhone does not). The counts in
+  Agent Wrangler keep updating. A mute
   survives a daemon restart. When the push notice's *Mute 1h* has to open a new window, the page
   asks *Mute notifications for 1 hour?* (Mute / Cancel) rather than muting by itself, since any
   link could carry the address it uses. A paused session's finished work is not in the digest.
@@ -1448,14 +1449,8 @@ How the older switches combine with it: each still turns its own channel off.
 |---|---|
 | `notifyOnWaiting` (*Notify when an agent needs you*) | No session notices in browser tabs. The app's own notices still use a tab |
 | `notifyWhenWindowClosed` (*Notify while no tab is open*) | With `notifyOnWaiting` also off, no session notice leaves the Mac by push or banner. Either one on keeps push |
-| `remote.notificationsEnabled` (*Post to Discord*, the toolbar's Discord button) | Nothing to Discord: no cards, no notices |
-| `remote.notifyOnDone` (*Say when an agent finishes*) | Discord never carries finished work; asks still can |
 
-Discord's ask cards keep mirroring every open ask as before, so they can be answered from the
-channel. A card only pings phones when Discord was the channel the policy chose for that ask;
-otherwise it is posted silently (Discord's `@silent`), so Discord is no longer a second copy of
-a push. Auto-pause announcements to Discord are outside the policy: everything stopping is
-always news. Tapping a notice lands on the Inbox at its row (#212): on a phone a decision stays
+Tapping a notice lands on the Inbox at its row (#212): on a phone a decision stays
 on the list, outlined, so Allow is the second tap, and a finished turn opens its conversation;
 side by side, the conversation opens with the row revealed. A digest opens the Inbox. With
 `inbox.enabled` off, a tap opens its conversation (`#/c/<key>`) as before and a digest opens
@@ -1476,7 +1471,7 @@ microphone needs a secure context too: `http://127.0.0.1` on the Mac, `https://`
 
 ## The core daemon
 
-Agent Wrangler's core (session tracking, the conversations it runs, Discord, `aw`, the web
+Agent Wrangler's core (session tracking, the conversations it runs, remote control, `aw`, the web
 workbench) runs as a background service, the **core daemon**: a LaunchAgent,
 `com.hammonjj.agentwrangler.core`, on the app bundle's own Node. It keeps running with no
 browser open. Opening the app starts it if it is not running. Plan:
@@ -1498,180 +1493,64 @@ aw daemon stop --all     # stop it and end them too
   launchd restarts a daemon that crashes, but not one that was stopped.
 - **Login:** it starts at login only when *Open at login* is on. Otherwise opening the app,
   `aw daemon start` or `aw web open`'s first run starts it.
-- **Discord runs inside it** (#138), with the bot token read from the Keychain, so it works after
-  a reboot with no browser open. The old remote daemon of Electron-era builds and its
-  LaunchAgent (`com.hammonjj.agentwrangler.remote`) are stopped and removed the first time it
-  starts. See [Remote control](#remote-control-experimental).
+- **Remote control runs inside it**, with its sign-in read from the Keychain, so it works after
+  a reboot with no browser open. See [Remote control](#remote-control-experimental).
 - **Files:** `run/core-daemon.json` (its pid, build and start time) and `logs/core-daemon.log`
   in the app's support folder; it writes the usual `agent-wrangler.log` too. While agents work
   it holds `caffeinate -i -w <pid>`.
 - **Browser workbench:** the daemon serves it (#131), from the bundle's
   `Contents/Resources/app/dist/webview`. A question the core asks goes to the tab whose click
-  caused it; one nobody caused (a startup check, Discord, `aw`) is shown to every open tab as a
+  caused it; one nobody caused (a startup check, `aw`) is shown to every open tab as a
   notice and answered "cancel".
 
 ## Remote control (experimental)
 
-Answer a permission prompt from your phone when you are away from home, through
-Discord. (At home, a [paired phone](#pairing-a-device) has the whole workbench.)
-Off by default, and under **Preferences → Experimental** because it is the only
-thing here that sends anything off your own devices. It needs no inbound
-connection: the daemon connects out to Discord.
+Use the whole workbench from a phone or another computer away from home, through your own
+Supabase project (#112): setup is in `docs/remote-control-setup.md`, the design and threat
+model in `docs/plans/remote-control-supabase.md`. Off by default, and under **Preferences →
+Experimental** (*Remote control over the internet*) because it is the only thing here that
+sends anything off your own devices. It needs no inbound connection: the daemon connects out,
+and everything it sends is encrypted to a device you paired, so Supabase relays ciphertext.
 
-Agent Wrangler stays in charge throughout. Discord shows the same choices the
-table row shows, and pressing one runs the same action — the agent never
-learns Discord exists, and nothing can be approved remotely that the local UI is
-not already offering.
+Away from home, a phone is told by Web Push ([Notifications on an
+iPhone](#notifications-on-an-iphone)); tapping the notification opens the workbench on that
+ask, and Allow, Deny or an answer is one more tap. It is the same workbench a paired phone
+has at home, and every answer goes through the one approval path, whichever client gave it.
 
-**Setting it up.** At [discord.com/developers](https://discord.com/developers/applications):
+**Discord was retired.** Earlier builds mirrored every ask to a Discord channel with buttons.
+Web Push to the remote-control site replaced it, and the buttons went with it (iOS shows none
+on a notification). The first start on a build without it removes the bot token from the
+Keychain. Leftover `remote.enabled`, `remote.discord.*`, `remote.notificationsEnabled` and
+`remote.notifyOnDone` values in `settings.json` are ignored, as is a `discord` entry in
+`notify.channels`. Attention records written while Discord existed are still read.
 
-1. **New Application** → **Bot** → **Reset Token**, and copy it.
-2. **Leave the Interactions Endpoint URL empty.** This is the one that matters.
-   Filling it in tells Discord to deliver button presses to that URL over HTTPS
-   instead of down the connection the bot opens itself — which is exactly what
-   would require a public address, and the feature is built to avoid.
-3. **OAuth2 → URL Generator** → scope `bot`, permissions *View Channel*,
-   *Send Messages*, *Embed Links*. Open the URL and add it to your server.
-4. If the channel is private — a good idea — add the bot to **that channel**
-   explicitly. Being in the server is not enough, and the failure looks like the
-   bot simply ignoring you.
-5. **Connect Discord…** in **Preferences → Experimental**, and paste the token. It is checked
-   against Discord before it is saved, so a typo fails there rather than later
-   as a connection error. It goes to the **macOS login Keychain**, never to
-   `settings.json`.
-6. In **Preferences → Experimental**, fill in the server ID, the channel ID and
-   the Discord user IDs allowed to answer. Turn Developer Mode on in Discord
-   (User Settings → Advanced) to copy IDs. An empty allowlist means **nobody**,
-   and nothing is published at all.
+**Auto-pause tells you too.** When the usage guard stops every agent, one of the app's own
+notices goes out through the notification policy (no buttons, just the threshold it crossed,
+how many agents were paused and on which machine). It is the one thing worth knowing from away
+from the desk that nobody is waiting on you for: everything has stopped and stays stopped until
+you resume it in the app. It is sent once, when it happens. A pause *you* pressed sends
+nothing: you are sitting in front of the machine that did it. *Mute 1h* silences it like any
+other notice.
 
-**It keeps working with no browser open.** Discord runs inside the core daemon
-(#138; see [The core daemon](#the-core-daemon)), fed the core's own session list,
-with presses applied by the core directly, as they are from the table. It reads
-the bot token from the Keychain itself, so **after a reboot Discord works without
-opening a browser** when *Open at login* is on.
+**What leaves the machine.** Only what a paired device is shown, encrypted to it: the
+workbench's own messages over the relay, and a short notice over Web Push (a title of up to 80
+characters and a body of up to 160, naming the agent and what it needs, never what it said).
+There is no chat and no way to start or stop an agent from a notification.
 
-- When the daemon starts it stops the old remote daemon of Electron-era builds
-  (#74) and removes its LaunchAgent before it connects, so only one process ever
-  holds the bot, and the cards that daemon posted are taken over rather than
-  posted again. A daemon restart or update hands its cards to the next one the
-  same way.
-- Its log lines are in `logs/core-daemon.log`, and **Test connection** in Preferences says
-  whether it is running and connected.
+**Security.** The relay's sign-in and the local-endpoint API keys are in the macOS login
+Keychain (see [Where secrets are kept](#where-secrets-are-kept)), never in settings and never
+logged. Every mutating action, from any client, goes through `authorize()` and is appended to
+`~/.cache/agent-wrangler/access.log`, which records ids and tool names but not command text.
 
-**What you get.** When an agent hits a permission prompt, one message appears
-naming the agent, repository, branch, worktree and tool, with the command in a
-code block and Claude's own reason. It carries **Allow once**, **Deny**, and
-**Always allow ‹rule›** when — and only when — Agent Wrangler itself is offering
-that (the prompt has to have suggested a rule). Press one and the agent
-continues; the message is edited to say who answered and when, and the buttons
-are removed.
-
-Answer at the machine instead and the message closes itself, saying it was
-answered in Agent Wrangler. It does not claim which way: there is no
-`PermissionGranted` hook, so after the fact that genuinely cannot be known, and
-a guess would be worse than the blank.
-
-**It also says when an agent finishes** (`remote.notifyOnDone`, on once Discord
-is connected). A buttonless message naming the agent, repository and branch —
-never a word of what it said, which is the news being on the machine where it is
-safe. It rides the same working→finished edge the local notifications do, so it fires
-once per finish rather than repeatedly while a session sits there done, and an
-archived session stays quiet. Codex sessions are included: nothing is being
-offered, so nothing has to be answerable.
-
-**Auto-pause tells you too.** When the usage guard stops every agent, a second
-kind of message appears: no buttons, just the threshold it crossed, how many
-agents were paused and on which machine. It is the one thing worth knowing from
-away from the desk that nobody is waiting on you for — everything has stopped and
-will stay stopped until you resume it in the app. It is sent once, when it
-happens; if Discord is disconnected at that moment it is dropped rather than
-delivered late, since by the time a reconnect lands it is no longer news. A pause
-*you* pressed sends nothing: you are sitting in front of the machine that did it.
-
-**The toolbar's Discord button is all of it, not some of it.** Lit, everything
-above goes to the channel; unlit, nothing does — permission cards included, and
-any card still open in the channel is closed as cancelled when you press it. It
-used to exempt permission prompts, on the reasoning that muting one could strand
-an agent you are away from; in practice a button reading *off* while the channel
-keeps filling up reads as broken, and the prompt is not lost either way — it is
-still waiting in Agent Wrangler, and switching the button back on republishes
-whatever is still being asked. It is the same thing as `remote.notificationsEnabled`
-in Preferences, and appears in the toolbar only once Discord is configured.
-
-**Questions and plans are mirrored too, for conversations Agent Wrangler runs.**
-A permission prompt is answerable from anywhere because answering one is a file
-write into a directory every process shares. An `AskUserQuestion` and an
-`ExitPlanMode` are not: they are settled by resolving a callback that exists
-only inside the process running the session. For a conversation in a session
-host, that callback is reachable over the host's socket by the core daemon; for a
-Codex thread, through the core's link to the Codex server. A session
-running in a terminal still mirrors permissions only: there is no callback
-anywhere to resolve.
-
-A question posts one button per option, and the card lists each option with its
-description, since a button label cannot carry one. A plan posts with **Approve**
-and nothing else: rejecting a plan carries your feedback back to the model, and a
-rejection with no feedback is a worse thing to send than none at all, so *Request
-changes* stays in the app. The same goes for anything else that needs typing —
-the *Other* box, a multi-select, more than five options, or several questions in
-a row. Those still post, so you know an agent is waiting on you, but they say to
-answer at the machine rather than offering a button that cannot say what you mean.
-
-**What that means for what leaves the machine.** Until now a card carried a
-command and Claude's one-line reason for wanting to run it. A question carries
-the model's question and its options; a plan carries the model's prose about your
-codebase. Both go through the same scrubbing as a command — home folded to `~`,
-secret-looking values masked, length capped — but they are closer to transcript
-content than anything sent before, so it is worth knowing before you switch it
-on. A plan is capped at 1,200 characters and the card says how many it is not
-showing: approving a plan is the one remote action that depends on having read
-the thing, and a plan you have read half of is exactly the mistake to avoid.
-
-**What it does not do yet.** There is no Slack transport, no chat, and no way to
-start or stop an agent remotely.
-
-**Security.** The token is in the macOS login Keychain (see
-[Where secrets are kept](#where-secrets-are-kept)) — never in settings, never
-logged, and stripped from error messages. Presses are accepted only from the configured server and channel, only
-from a listed user ID (never a username: those can be changed and reused), and
-only for a prompt Agent Wrangler still has open — a press on a card whose prompt
-has since been answered cannot land on whatever replaced it. Commands are
-redacted before they are sent: assignments to secret-looking names, vendor
-tokens, bearer headers, PEM blocks and `--password`-style flags are masked, and
-your home directory is folded to `~`. Every publish, press, refusal and
-resolution is appended to `~/.cache/agent-wrangler/remote/audit.log`, which
-records IDs and tool names but not command text — the channel already has that.
-
-**Exactly one gateway socket, always.** Only one process connects: the core
-daemon. There is only ever one (launchd runs one per label, and a second copy
-that finds the socket answering exits), and it retires the old remote daemon of
-Electron-era builds, and waits for it to exit, before it connects. Discord will happily let one bot hold
-several connections at once, and they are not redundancy: every socket receives
-every interaction, all of them race to acknowledge the press, and the losers get
-`404 Unknown interaction` — which the card renders as *"The application didn't
-respond in time."* They also breed. Each socket that dies asks for a replacement,
-so a gateway that can be holding two is a gateway that will be holding two
-hundred by morning, blowing Discord's identify limit and going silent.
-`DiscordGateway` therefore keeps its per-connection state (the socket, its
-heartbeat timer, whether the last beat was acknowledged) on a `Connection`
-record, not on the instance, and every callback checks it is still the current
-one before acting. A superseded connection is inert: its close event asks for
-nothing, its heartbeat sends nothing. There is one reconnect chain, single-flight
-and epoch-stamped, so closes arriving during a backoff cannot start chains of
-their own. The test fake fires a close event when closed locally, exactly as a
-real `WebSocket` does — a fake that stayed quiet is what let this through the
-first time.
-
-**One known race.** If you answer at the machine and in Discord within the same
-half-second, whichever decision file lands last wins. This is the same race
-Claude Code's own dialog already has with Agent Wrangler's buttons, and it is
-documented rather than arbitrated.
+**One known race.** If you answer at the machine and from a phone within the same half-second,
+whichever decision file lands last wins. This is the same race Claude Code's own dialog already
+has with Agent Wrangler's buttons, and it is documented rather than arbitrated.
 
 ## Where secrets are kept
 
-The Discord bot token and local-endpoint API keys are items in the macOS **login Keychain**:
+The relay's sign-in and local-endpoint API keys are items in the macOS **login Keychain**:
 service **Agent Wrangler**, one item per secret, with the secret's key as the account
-(`remote.discord.botToken`, `localEndpoint:<id>`). Keychain Access lists them under
+(`remote.relay.refreshToken`, `localEndpoint:<id>`). Keychain Access lists them under
 *Agent Wrangler*.
 
 They are written and read with `/usr/bin/security`. A write sends the command on stdin
@@ -1722,7 +1601,7 @@ Click *Install hooks* in the banner above the table (it shows while status is on
 
 *Possibly stuck* is deliberately slow to trigger. Hooks fire on tool calls and prompts, not while the model is generating, so a long think or a large `Write` is silent for minutes (measured in one ordinary turn: 121s, 388s, 79s, 104s). The ETA column is what says "running long"; *stuck* means nothing at all for ten minutes.
 
-**Background work is not Done.** A turn can end with work still running: a background subagent, a background shell (`run_in_background`, or a foreground command Claude Code moved to the background when it hit its timeout), a Monitor. When that work finishes, Claude Code queues a `<task-notification>` as a new turn and the agent carries on, so a report like "I'll get back to you when the review finishes" is not the end. Every `Stop` payload says what is still running: `background_tasks`, a list of `{id, type: "subagent" | "shell" | …, status: "running", …}` (checked on Claude Code 2.1.281–2.1.283; `session_crons` alongside it is not counted). While that list is not empty, a reply that would read as **Done** stays **Busy**, with a dashed *N in background* chip and the kinds in its tooltip. It is never *Possibly stuck*, however quiet the wait, and it sends no "is done" toast or Discord done notice. The turn the notification starts fires `UserPromptSubmit` like any other, and its own `Stop` reports the list again, so the row goes to Waiting or Done on that reply, as usual. A reply that asks something stays **Waiting** whatever is running: the human is still the one being waited on. A background shell that never ends (a dev server) keeps its row Busy for as long as it runs.
+**Background work is not Done.** A turn can end with work still running: a background subagent, a background shell (`run_in_background`, or a foreground command Claude Code moved to the background when it hit its timeout), a Monitor. When that work finishes, Claude Code queues a `<task-notification>` as a new turn and the agent carries on, so a report like "I'll get back to you when the review finishes" is not the end. Every `Stop` payload says what is still running: `background_tasks`, a list of `{id, type: "subagent" | "shell" | …, status: "running", …}` (checked on Claude Code 2.1.281–2.1.283; `session_crons` alongside it is not counted). While that list is not empty, a reply that would read as **Done** stays **Busy**, with a dashed *N in background* chip and the kinds in its tooltip. It is never *Possibly stuck*, however quiet the wait, and it sends no "is done" toast or notice. The turn the notification starts fires `UserPromptSubmit` like any other, and its own `Stop` reports the list again, so the row goes to Waiting or Done on that reply, as usual. A reply that asks something stays **Waiting** whatever is running: the human is still the one being waited on. A background shell that never ends (a dev server) keeps its row Busy for as long as it runs.
 
 A **paused** session is silent by construction — its process is stopped, so it writes no transcript and fires no hooks — and both tables above would eventually call it *Possibly stuck*. Pausing is tracked separately from status for exactly that reason: the row moves to the *Paused* section, keeps the status it was stopped at, and is left out of the bell and the toasts until it is resumed.
 
@@ -1823,7 +1702,7 @@ There is no Done toast while delegated work is still going, and none for attempt
 
 All of them are in Preferences (`#/preferences`) and stored in `settings.json` in the app's support folder (`~/Library/Application Support/Agent Wrangler/`), keyed by the names below. Edit the file by hand only with the core daemon stopped.
 
-`runner.defaultPermissionMode` (`acceptEdits` — or `default` to be asked every time, `plan` to plan first) · `runner.model` (empty — Claude Code's own default) · `runner.autoResumeLastOnStartup` (true) · `claudeBinaryPath` · `stuckThresholdSeconds` (600 — generation is silent for minutes; see above) · `endedWindowHours` (48) · `maxEndedSessions` (50) · `notifyOnWaiting` (true — session notices may use an open tab; which notices go out is the notification policy) · `notifyWhenWindowClosed` (true — session notices may leave the Mac by push when no tab takes them; see the table under *The notification policy*) · `notify.channels` (`tab,push,discord,mac` — comma-separated preference order; each notice goes to the first that can take it) · `notify.staleAfterMinutes` (30 — finished work is announced only once unread this long) · `notify.digestIntervalMinutes` (30 — at most one finished-work notice per interval) · `notify.finishedImmediately` (false — the old one-notice-per-finish behaviour) · `openAtLogin` (false — start the daemon at login) · `lifecycle.orphanIdleHours` (24) · `pollIntervalSeconds` (5) · `showUsage` (true) · `usagePollIntervalSeconds` (60, and 20 by itself near a limit) · `autoPause.enabled` (false) · `autoPause.percent` (98) · `inbox.enabled` (true — the Inbox is the default route) · `inbox.parkAfterMinutes` (120 — reviewed and idle this long parks a session; 0 never) · `leases.enabled` (false — see *Exclusive resource leases*) · `leases.resources` (list; absent means `aw-app` only) · `web.enabled` (true — the browser workbench on 127.0.0.1) · `web.port` (7391) · `web.lan.enabled` (false) · `web.lan.port` (7392) · `web.lan.certFile` / `web.lan.keyFile` (your own certificate)
+`runner.defaultPermissionMode` (`acceptEdits` — or `default` to be asked every time, `plan` to plan first) · `runner.model` (empty — Claude Code's own default) · `runner.autoResumeLastOnStartup` (true) · `claudeBinaryPath` · `stuckThresholdSeconds` (600 — generation is silent for minutes; see above) · `endedWindowHours` (48) · `maxEndedSessions` (50) · `notifyOnWaiting` (true — session notices may use an open tab; which notices go out is the notification policy) · `notifyWhenWindowClosed` (true — session notices may leave the Mac by push when no tab takes them; see the table under *The notification policy*) · `notify.channels` (`tab,push,mac` — comma-separated preference order; each notice goes to the first that can take it) · `notify.staleAfterMinutes` (30 — finished work is announced only once unread this long) · `notify.digestIntervalMinutes` (30 — at most one finished-work notice per interval) · `notify.finishedImmediately` (false — the old one-notice-per-finish behaviour) · `openAtLogin` (false — start the daemon at login) · `lifecycle.orphanIdleHours` (24) · `pollIntervalSeconds` (5) · `showUsage` (true) · `usagePollIntervalSeconds` (60, and 20 by itself near a limit) · `autoPause.enabled` (false) · `autoPause.percent` (98) · `inbox.enabled` (true — the Inbox is the default route) · `inbox.parkAfterMinutes` (120 — reviewed and idle this long parks a session; 0 never) · `leases.enabled` (false — see *Exclusive resource leases*) · `leases.resources` (list; absent means `aw-app` only) · `web.enabled` (true — the browser workbench on 127.0.0.1) · `web.port` (7391) · `web.lan.enabled` (false) · `web.lan.port` (7392) · `web.lan.certFile` / `web.lan.keyFile` (your own certificate)
 
 **Preferences → Orchestration** lists every model Claude Code and Codex have reported. For each one it shows the capability tier Agent Wrangler assigns it (`basic < standard < expert < frontier`; `frontier` is reached only by escalation), whether it is enabled, how AW's effort levels map onto the model's own, what is known about it and where each fact came from, and how its cost is worked out. Unassigned models are listed first, and routing never picks one automatically. Your choices go into `settings.json` under `orchestration.models`; anything left at its default is not written.
 
@@ -1878,7 +1757,7 @@ will not load at all:
   `https://<your-mac>.local:7392/`. The server certificate covers those names and is re-issued
   when an address changes;
 - the phone is on another network (cellular, a guest Wi-Fi): it cannot reach the Mac at all.
-  That is by design; use Discord away from home.
+  That is by design; use [remote control](#remote-control-experimental) away from home.
 
 Never accept the warning and carry on: the device credential would then travel to whoever
 answered.
@@ -1888,7 +1767,7 @@ twice), or `aw web devices` to list and `aw web devices revoke <id>`. Its open t
 once and it cannot sign in again until it is paired again. To lock every LAN device out at
 once, turn *Allow devices on my home network* off.
 
-**A Keychain prompt the first time a secret is used.** Secrets (the Discord token, local
+**A Keychain prompt the first time a secret is used.** Secrets (the relay sign-in, local
 endpoint keys) are read with `/usr/bin/security`. If macOS asks whether `security` may use the
 *Agent Wrangler* item, the item was created or last changed by another program (Keychain Access,
 for example); choose **Always Allow** and it will not ask again. If it never stops asking, or

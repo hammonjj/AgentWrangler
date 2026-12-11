@@ -147,7 +147,7 @@ Status options: In Progress `d486ef89` · Blocked `4303ea8c` · Done `0bacc5d9`
   it (no clear-text payloads, no second relay, no inbound port), and keep its threat model
   in that plan current.
 - **One approval path.** Permission, question and plan answers from every client (browser,
-  Discord, `aw`) go through `src/app/approvals.ts`, and every mutating action through
+  `aw`) go through `src/app/approvals.ts`, and every mutating action through
   `authorize()` (`src/core/access.ts`). No client-specific shortcut.
 - `src/webview/**` imports only from `src/shared/**` and `src/webview/common/**`.
   `src/shared/**` has no Node or DOM imports (it is bundled into both the daemon and the
@@ -173,8 +173,8 @@ Status options: In Progress `d486ef89` · Blocked `4303ea8c` · Done `0bacc5d9`
 
 `src/claude/*` Claude Code provider (registry, transcript tail/index, hook events + log +
 installer, status) · `src/codex/*` Codex provider and runner · `src/core/*` provider-agnostic
-store, config, services · `src/remote/*` remote control, with `discord/` below the transport
-boundary · `src/app/createApp.ts` the application (`src/app/webWorkbench.ts` is the browser
+store, config, services · `src/remote/*` remote control (`relay/` is the Supabase link and Web Push;
+`audit.ts` is the access log) · `src/app/createApp.ts` the application (`src/app/webWorkbench.ts` is the browser
 workbench the daemon serves) · `src/daemon/*` the core daemon · `src/launcher/*` what opening
 the app runs (`launcher.c` is the bundle's executable, which execs Node on `main.ts`) ·
 `src/core/web/*` the web server: loopback and LAN listeners, sign-in, devices and pairing, TLS,

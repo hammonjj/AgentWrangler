@@ -18,7 +18,7 @@
  * - **The webview.** `PaneChannel` (`src/ui/paneChannel.ts`) already is that
  *   seam, and `createWebviewBridge` is its renderer-side mirror. Each browser
  *   connection hands the two pane hosts a channel each.
- * - **Commands.** The browser workbench, `aw` and Discord call the same
+ * - **Commands.** The browser workbench and `aw` call the same
  *   methods on the object `createApp` returns.
  * - **Anything with no honest desktop equivalent** — the diff editor, the
  *   status bar item, the integrated terminal. Those are capabilities, so they
@@ -29,8 +29,6 @@
 import type { Disposable } from '../core/events';
 import type { SessionHandle } from '../core/session/sessionHandle';
 import type { SessionHostRuntime } from '../core/session/hostSupervisor';
-import type { RemoteConfig } from '../remote/service';
-import type { RemoteTransport } from '../remote/transport';
 import type { AnalyticsDetail } from '../shared/orchestration/analyticsView';
 
 /**
@@ -219,23 +217,6 @@ export interface HostServices {
     /** For sockets when `runDir`'s path is too long for macOS (`~/.agentwrangler/run`). */
     fallbackRunDir: string;
     logDir: string;
-  };
-  /**
-   * Remote control (#138): Discord in the core daemon, fed the core's own
-   * list, presses going through its own actions. Absent means remote control
-   * is not available here.
-   */
-  remoteInProcess?: {
-    /**
-     * Stop the old remote daemon an Electron-era build may have left (#74) and
-     * remove its LaunchAgent, resolving once it has exited. Awaited before
-     * this process builds its connector, every start: the two share the
-     * mirror map, and only one may run.
-     */
-    retireDaemon(): Promise<void>;
-    /** Tests: a fake Discord, and a private mirror map. */
-    makeTransport?: (token: string, cfg: RemoteConfig) => RemoteTransport;
-    mirrorFile?: string;
   };
   /** Directory for caches this host owns, e.g. the shared usage read. Must exist. */
   storageDir: string;

@@ -238,7 +238,7 @@ export const SETTINGS: SettingSpec[] = [
     type: 'boolean',
     default: true,
     description:
-      'With no Agent Wrangler tab open, it keeps running in the background. Show a macOS notification on this Mac when a session needs permission, is waiting on you, or is done. Discord integration, when it is on, posts to Discord as well.',
+      'With no Agent Wrangler tab open, it keeps running in the background. Show a macOS notification on this Mac when a session needs permission, is waiting on you, or is done.',
   },
   {
     // #68: the lease hook is installed with the status hooks either way; off,
@@ -288,9 +288,9 @@ export const SETTINGS: SettingSpec[] = [
     label: 'Where notifications go',
     group: 'Notifications',
     type: 'string',
-    default: 'tab,push,discord,mac',
+    default: 'tab,push,mac',
     description:
-      'Comma-separated, in order of preference: tab (an open Agent Wrangler tab), push (a paired phone, by Web Push), discord, mac. Each notification goes to the first one that can take it right now, never to all of them. A tab counts only while you are around; a channel left out is never used. Each channel’s own switch still turns it off: the two notify switches under Agents and status, Post to Discord under Experimental.',
+      'Comma-separated, in order of preference: tab (an open Agent Wrangler tab), push (a paired phone, by Web Push), mac. Each notification goes to the first one that can take it right now, never to all of them. A tab counts only while you are around; a channel left out is never used. Each channel’s own switch still turns it off: the two notify switches under Agents and status.',
   },
   {
     key: 'notify.staleAfterMinutes',
@@ -503,65 +503,6 @@ export const SETTINGS: SettingSpec[] = [
   // Off by default and grouped apart on purpose: everything here can reach
   // outside the machine, and none of it has been lived with long enough to be
   // switched on for someone who did not go looking for it.
-  {
-    key: 'remote.enabled',
-    label: 'Discord integration',
-    group: 'Experimental',
-    type: 'boolean',
-    default: false,
-    description:
-      'Mirror permission prompts to a Discord channel, so you can answer them while away from the machine. Agent Wrangler stays in charge: Discord shows the same choices the dashboard does, and pressing one runs the same action. Connect a bot from the Agent Wrangler menu — the token is kept in the keychain, not here. Nothing is published until that is done and at least one user below is authorised.',
-  },
-  {
-    key: 'remote.discord.guildId',
-    dependsOn: 'remote.enabled',
-    label: 'Discord server ID',
-    group: 'Experimental',
-    type: 'string',
-    default: '',
-    description:
-      'The server the channel belongs to. A press from anywhere else is ignored. Turn on Developer Mode in Discord, then right-click the server and Copy Server ID.',
-  },
-  {
-    key: 'remote.discord.channelId',
-    dependsOn: 'remote.enabled',
-    label: 'Discord channel ID',
-    group: 'Experimental',
-    type: 'string',
-    default: '',
-    description:
-      'The channel prompts are posted to. A private channel is the sensible choice, in which case the bot must be given access to it explicitly — being in the server is not enough.',
-  },
-  {
-    key: 'remote.discord.authorizedUserIds',
-    dependsOn: 'remote.enabled',
-    label: 'Authorised Discord users',
-    group: 'Experimental',
-    type: 'string',
-    default: '',
-    description:
-      'Comma-separated Discord user IDs allowed to answer prompts. IDs rather than usernames: a username can be changed and reused, and this is the only thing between someone in the channel and a permission decision. Empty means nobody, and nothing is published at all.',
-  },
-  {
-    key: 'remote.notificationsEnabled',
-    dependsOn: 'remote.enabled',
-    label: 'Post to Discord',
-    group: 'Experimental',
-    type: 'boolean',
-    default: true,
-    description:
-      'The master switch behind the toolbar’s Discord button, which is the same setting and is the quick way to flip it. Off posts nothing at all — no permission prompts, no finished-agent messages, no auto-pause announcements — and closes any card still open in the channel. The prompts themselves are untouched: they wait in Agent Wrangler, and switching this back on republishes the ones still being asked.',
-  },
-  {
-    key: 'remote.notifyOnDone',
-    dependsOn: 'remote.enabled',
-    label: 'Say when an agent finishes',
-    group: 'Experimental',
-    type: 'boolean',
-    default: true,
-    description:
-      'Post a message when an agent finishes its task, alongside the permission prompts. It has no buttons — nothing is waiting on you — and names the agent, repository and branch, never anything it said. Auto-pause is announced the same way and is not covered by this switch: everything stopping is not optional news.',
-  },
   {
     key: 'remote.relay.enabled',
     label: 'Remote control over the internet',

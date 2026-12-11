@@ -21,21 +21,27 @@ import {
 } from '../src/shared/notifyPolicy';
 
 const MIN = 60_000;
-const ON: NotifySwitches = { notifyOnWaiting: true, notifyWhenWindowClosed: true, discord: true, discordOnDone: true };
-const ALL: ChannelFacts = { tabNotifiable: true, push: true, discord: true, mac: true };
-const all = { tab: true, push: true, discord: true, mac: true };
-const none = { tab: false, push: false, discord: false, mac: false };
+const ON: NotifySwitches = { notifyOnWaiting: true, notifyWhenWindowClosed: true };
+const ALL: ChannelFacts = { tabNotifiable: true, push: true, mac: true };
+const all = { tab: true, push: true, mac: true };
+const none = { tab: false, push: false, mac: false };
 
 describe('notify.channels', () => {
   it('keeps known names once, in the order given', () => {
-    expect(parseNotifyChannels('push, tab,push , DISCORD')).toEqual(['push', 'tab', 'discord']);
+    expect(parseNotifyChannels('push, tab,push , MAC')).toEqual(['push', 'tab', 'mac']);
     expect(parseNotifyChannels(['mac', 'tab'])).toEqual(['mac', 'tab']);
   });
 
   it('falls back to the default order when nothing usable is there, so a typo cannot silence everything', () => {
-    expect(parseNotifyChannels('')).toEqual(['tab', 'push', 'discord', 'mac']);
-    expect(parseNotifyChannels('pager')).toEqual(['tab', 'push', 'discord', 'mac']);
-    expect(parseNotifyChannels(undefined)).toEqual(['tab', 'push', 'discord', 'mac']);
+    expect(parseNotifyChannels('')).toEqual(['tab', 'push', 'mac']);
+    expect(parseNotifyChannels('pager')).toEqual(['tab', 'push', 'mac']);
+    expect(parseNotifyChannels(undefined)).toEqual(['tab', 'push', 'mac']);
+  });
+
+  it('ignores Discord, retired from an old setting, and keeps the rest in order', () => {
+    expect(parseNotifyChannels('push, discord, tab')).toEqual(['push', 'tab']);
+    // Only Discord left: nothing usable, so the default order.
+    expect(parseNotifyChannels('discord')).toEqual(['tab', 'push', 'mac']);
   });
 });
 
@@ -66,19 +72,9 @@ describe('channelAvailability: the old switches still turn their channel off', (
 
   it('both notify switches off: no session notice leaves the Mac', () => {
     const sw = { ...ON, notifyOnWaiting: false, notifyWhenWindowClosed: false };
-    expect(channelAvailability('ask', sw, ALL)).toEqual({ tab: false, push: false, mac: false, discord: true });
-  });
-
-  it('Post to Discord off: no Discord; Say when an agent finishes off: asks only', () => {
-    expect(channelAvailability('ask', { ...ON, discord: false }, ALL).discord).toBe(false);
-    const noDone = { ...ON, discordOnDone: false };
-    expect(channelAvailability('ask', noDone, ALL).discord).toBe(true);
-    expect(channelAvailability('finished', noDone, ALL).discord).toBe(false);
-    expect(channelAvailability('digest', noDone, ALL).discord).toBe(false);
-  });
-
-  it('never sends the app’s own notices to Discord', () => {
-    expect(channelAvailability('other', ON, ALL).discord).toBe(false);
+    expect(channelAvailability('ask', sw, ALL)).toEqual(none);
+    // The app's own notices ignore both switches.
+    expect(channelAvailability('other', sw, ALL)).toEqual(all);
   });
 
   it('a tab nobody is near is not a delivery: the next channel gets it', () => {
@@ -96,7 +92,7 @@ describe('decideNotice', () => {
   it('an ask goes right away, to the first available channel only', () => {
     expect(decideNotice('ask', ctx())).toEqual({ deliver: 'tab' });
     expect(decideNotice('ask', ctx({ available: { ...all, tab: false } }))).toEqual({ deliver: 'push' });
-    expect(decideNotice('ask', ctx({ settings: { ...DEFAULT_NOTIFY_POLICY, channels: ['discord', 'tab'] } }))).toEqual({ deliver: 'discord' });
+    expect(decideNotice('ask', ctx({ settings: { ...DEFAULT_NOTIFY_POLICY, channels: ['mac', 'tab'] } }))).toEqual({ deliver: 'mac' });
   });
 
   it('a finish waits to be batched, unless finishedImmediately brings the old behaviour back', () => {

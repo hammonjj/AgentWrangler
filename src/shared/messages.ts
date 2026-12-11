@@ -51,13 +51,6 @@ export type HostToDashboard =
       codexUsage?: UsageState;
       /** Saved column layout. Absent only before the host has read storage once. */
       columns?: ColumnPrefs;
-      /**
-       * The toolbar's Discord button. `configured` is what makes it exist at
-       * all — with the integration off there is nothing to mute — and `on` is
-       * whether announcements are being posted. Absent only before the host has
-       * read settings once.
-       */
-      discord?: { configured: boolean; on: boolean };
       /** The bar's bell (#211): `until` while every notification is muted. Absent: no mute here. */
       notifyMute?: { until?: number };
       /**
@@ -213,8 +206,6 @@ export type DashboardToHost =
   | { type: 'installHooks' }
   /** A column was dragged, hidden or shown — persist this layout for every dashboard. */
   | { type: 'setColumns'; prefs: ColumnPrefs }
-  /** The bar's Discord button: post announcements to the channel, or go quiet. */
-  | { type: 'setDiscordNotifications'; value: boolean }
   /** Mute every notification for `ms` (0 unmutes, #211): the bar's bell, or a push's *Mute 1h*. */
   | { type: 'muteNotifications'; ms: number }
   /** Start a Claude Code conversation in `cwd`, this window running it, and show the pane. */

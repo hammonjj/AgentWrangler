@@ -29,7 +29,6 @@ import { QUIT_STOP_BOUND_MS, type QuitSource } from '../core/session/quitPolicy'
 import { BUILD_ID, createSessionHostRuntime } from '../core/session/sessionHostRuntime';
 import { toolPath } from '../core/toolPath';
 import { createCoreDaemonAgent } from '../node/coreDaemonAgent';
-import { retireRemoteDaemon } from '../node/remoteDaemonAgent';
 import { startCoreDaemon, type RunningCoreDaemon } from './startCore';
 
 async function main(): Promise<void> {
@@ -56,7 +55,6 @@ async function main(): Promise<void> {
     bundle: where.bundle,
     log,
   });
-  const runDirs = { runDir: path.join(dataDir, 'run'), fallbackRunDir };
   const agent = createCoreDaemonAgent({ dataDir, fallbackRunDir, runtime, isPackaged: where.isPackaged, log });
 
   let daemon: RunningCoreDaemon | undefined;
@@ -88,13 +86,6 @@ async function main(): Promise<void> {
     build: BUILD_ID,
     runtime,
     runtimeDir: process.env.AW_CORE_RUNTIME_DIR || undefined,
-    // Discord runs here (#138). The remote daemon Electron-era builds used goes
-    // first, LaunchAgent and all, so only one process ever holds the bot.
-    remoteInProcess: {
-      retireDaemon: async () => {
-        await retireRemoteDaemon({ runDirs, log });
-      },
-    },
     log,
     // Beside this file: `dist/webview` (#131).
     webviewDir: path.resolve(__dirname, '..', 'webview'),

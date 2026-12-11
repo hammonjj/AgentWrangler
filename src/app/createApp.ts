@@ -10,7 +10,7 @@
  * `HostServices`.
  *
  * The core daemon (`src/daemon/startCore.ts`) builds a plain-Node host, calls
- * `createApp`, and serves what it returns to browsers, `aw` and Discord.
+ * `createApp`, and serves what it returns to browsers and `aw`.
  *
  * The one thing that cannot be built here is the surface the panes live on —
  * the conversation pane of whichever browser asked — and several of these
@@ -145,15 +145,13 @@ import { TurnStats } from '../core/turnStats';
 import { FileUsageCache } from '../core/usageCache';
 import { UsageService } from '../core/usageService';
 import { FileSuggestService } from '../core/fileSuggest';
-import { createInProcessRemoteControl, type InProcessRemoteControl } from '../remote/inProcess';
-import { DISCORD_BOT_TOKEN_KEY, accessAuditFile } from '../remote/paths';
+import { accessAuditFile } from '../remote/paths';
 import { FileAuditLog } from '../remote/audit';
 import { createAccessGate, ownerContext, type AccessGate } from '../core/access';
 import { currentRequest, outsideRequest } from '../core/requestScope';
 import { createApprovalActions } from './approvals';
-import { doneNoticeFor, type RemoteNotice } from '../shared/remote';
 import type { PermissionModeName } from '../shared/conversation';
-import type { HostServices, WorkbenchSurface } from '../host/hostServices';
+import type { HostNotice, HostServices, WorkbenchSurface } from '../host/hostServices';
 import { displayLabel, displayTitle, GLOBAL_PROJECT_DIR, STATUS_LABEL, type AgentSession, type SessionStatus } from '../shared/model';
 import type { SessionActions } from '../ui/actions';
 import type {
@@ -205,8 +203,6 @@ const RECENT_TRANSCRIPT_WRITE_MS = 90_000;
  */
 const DELEGATE_WAIT_MS = 100_000;
 
-/** A Discord call from Preferences (connect, test) that has not answered by now ends, so the buttons come back (#153). */
-const DISCORD_CALL_TIMEOUT_MS = 15_000;
 
 /**
  * Icons for the session picker. VSCode renders `$(name)` as a codicon; a host
@@ -225,6 +221,10 @@ export const QUICKPICK_ICON: Record<SessionStatus, string> = {
  * Everything a front end needs: the services to build its panes from, and the
  * behaviours its commands and menus invoke.
  */
+/** Where the Discord bot token lived in the Keychain, until Discord was retired. */
+const RETIRED_DISCORD_TOKEN_KEY = 'remote.discord.botToken';
+const DISCORD_TOKEN_REMOVED_KEY = 'agentWrangler.discordTokenRemoved';
+
 export interface AgentWranglerApp {
   // --- services the panes are constructed from ---
   store: SessionStore;
@@ -370,7 +370,7 @@ export interface AgentWranglerApp {
   /**
    * The machine woke from sleep (`powerMonitor` `resume`): heartbeats missed
    * across the sleep are forgotten and each host link rechecks at once, and
-   * the Discord gateway reconnects now rather than at its next heartbeat (§8).
+   * the relay link is checked now rather than at its next heartbeat (§8).
    */
   onSystemResume(): void;
   startCodexConversation(cwd: string): Promise<void>;
@@ -381,14 +381,6 @@ export interface AgentWranglerApp {
   pauseAll(wanted: boolean): void;
   installHooks(): Promise<void>;
   uninstallHooks(): Promise<void>;
-  /** Experimental: store a Discord bot token and open the connection. */
-  connectDiscord(): Promise<{ ok: boolean; lines: string[] }>;
-  /** Forget the token and close the connection. */
-  disconnectDiscord(): Promise<{ ok: boolean; lines: string[] }>;
-  /** Check every part of the remote setup, reporting each in a dialog. */
-  testRemoteControl(): Promise<void>;
-  /** The same actions, for the Preferences window, reporting in place. */
-  runSettingAction(id: 'connectDiscord' | 'testRemote' | 'disconnectDiscord'): Promise<{ ok: boolean; lines: string[] }>;
   /** The session picker, for commands invoked without one. */
   pickSession(filter?: (s: AgentSession) => boolean): Promise<AgentSession | undefined>;
   /** Wrap a key-taking action so it asks which session when given nothing. */
@@ -401,11 +393,6 @@ export interface AgentWranglerApp {
    * first and see the first scan land in it.
    */
   start(): void;
-  /**
-   * Hang up Discord when it runs in this process (the core daemon, #138),
-   * once queued writes to the mirror map are done. Nothing to do otherwise.
-   */
-  stopRemote(): Promise<void>;
   dispose(): void;
 }
 
@@ -794,7 +781,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
   host.subscribe(provider.onPromptSubmitted((e) => attention.promptSubmitted(`claude:${e.sessionId}`, sessions.owns(e.sessionId) ? 'aw' : 'outside')));
   // Triage read state (#203): unread / reviewed / snoozed per live session, in `state.json`,
   // decorated onto the store so every client sees one value. It watches the decorated list
-  // (below, once `remoteSessions` exists) and Claude Code's prompt hooks for work done outside.
+  // (below, once `decoratedSessions` exists) and Claude Code's prompt hooks for work done outside.
   const readState = new ReadStateService({
     storage: host.globalState,
     record: (key, read, by, extra) => attention.readChanged(key, read, by, extra),
@@ -1344,15 +1331,15 @@ export function createApp(host: HostServices): AgentWranglerApp {
    * a plan in a folder you stopped looking at is precisely what this is for.
    */
   /**
-   * How a notice reaches Discord from up here.
+   * How an announcement of the app's own reaches the notification policy from up here.
    *
-   * A hole rather than a direct call, because `remoteControl` is constructed
+   * A hole rather than a direct call, because `notices` is constructed
    * several hundred lines below and the first usage reading can land before
    * then — auto-pause firing during startup would otherwise hit the temporal
-   * dead zone and take the window down. Undefined simply means nothing is
+   * dead zone and take the app down. Undefined simply means nothing is
    * listening yet, which is the correct behaviour for a notice anyway.
    */
-  let announceRemote: ((notice: RemoteNotice) => void) | undefined;
+  let announce: ((notice: HostNotice) => void) | undefined;
 
   /**
    * `provider`: scope the pause/resume to one provider's sessions, so a
@@ -1390,13 +1377,13 @@ export function createApp(host: HostServices): AgentWranglerApp {
       // The point of this one is the opposite case — the cap trips while you are
       // out, and every agent stops until somebody comes back and resumes them.
       if (why && acted) {
-        announceRemote?.({
+        announce?.({
           title: `⏸️ Agents paused — ${why}`,
           body: [
             `Paused ${r.ok} agent${r.ok === 1 ? '' : 's'} on ${os.hostname()}${trouble}.`,
             'Nothing will run until they are resumed from Agent Wrangler.',
           ].join('\n'),
-          tone: 'warn',
+          tag: 'auto-pause',
         });
       }
     } else {
@@ -1413,7 +1400,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
   /**
    * Pause All as a person asks for it — the toolbar button and the menu item.
    *
-   * Pausing asks first (#79): the button sits beside the Discord toggle, and a
+   * Pausing asks first (#79): the button sits among the toolbar's other controls, and a
    * stray click froze every running agent. Cancel is the default so Return and
    * Escape both back out. Resuming does not ask; it only undoes a pause.
    * Auto-pause calls `setPausedAll` directly and never sees this: a modal nobody
@@ -2589,177 +2576,17 @@ export function createApp(host: HostServices): AgentWranglerApp {
   }
 
   /**
-   * Store a bot token and connect.
-   *
-   * The token is checked against Discord before it is saved — a typo otherwise
-   * fails much later, as a gateway close code, which reads like a bug rather
-   * than a mistyped credential.
+   * Discord was retired for Web Push to a phone: forget the bot token it kept in the Keychain,
+   * once. The flag is set only after the Keychain says it is gone (or never had one), so a
+   * refusal is retried at the next start.
    */
-  const connectDiscord = async (): Promise<{ ok: boolean; lines: string[] }> => {
-    if (!host.secrets.available) {
-      return { ok: false, lines: ['✗  This system cannot store secrets securely, so nothing was saved.'] };
-    }
-    const token = await dialogs.input({
-      title: 'Connect Discord',
-      prompt: 'Bot token, from the Bot tab of your Discord application. Stored in the system keychain, never in settings.',
-      password: true,
-    });
-    if (token === undefined) return { ok: false, lines: [] };
-    if (token.trim() === '') return { ok: false, lines: ['✗  No token was entered.'] };
-
-    let who: { username?: string };
-    try {
-      const res = await fetch('https://discord.com/api/v10/users/@me', {
-        headers: { Authorization: `Bot ${token.trim()}` },
-        signal: AbortSignal.timeout(DISCORD_CALL_TIMEOUT_MS),
-      });
-      if (!res.ok) return { ok: false, lines: [`✗  Discord rejected that token (HTTP ${res.status}).`] };
-      who = (await res.json()) as { username?: string };
-    } catch (err) {
-      return { ok: false, lines: [`✗  Could not reach Discord — ${String(err)}`] };
-    }
-
-    await host.secrets.store(DISCORD_BOT_TOKEN_KEY, token.trim());
-    log(`remote: stored a bot token for ${who.username ?? 'the bot'}`);
-    // A stored token changes nothing a settings listener would see, so the
-    // handover has to be asked for here. The daemon reconnects with it.
-    await syncRemote();
-
-    const cfg = getConfig();
-    const missing = [
-      cfg.remoteGuildId ? '' : 'a server ID',
-      cfg.remoteChannelId ? '' : 'a channel ID',
-      cfg.remoteAuthorizedUserIds.length > 0 ? '' : 'at least one authorised user',
-      cfg.remoteEnabled ? '' : 'Discord integration switched on',
-    ].filter(Boolean);
-    return {
-      ok: missing.length === 0,
-      lines:
-        missing.length === 0
-          ? [`✓  Connected as ${who.username ?? 'the bot'}.`]
-          : [`✓  Token saved for ${who.username ?? 'the bot'}.`, `✗  Still needed: ${missing.join(', ')}.`],
-    };
-  };
-
-  /**
-   * Check the whole setup and post a real card.
-   *
-   * Every failure this can have looks the same from the outside — nothing
-   * appears in Discord — so it reports each check separately rather than
-   * succeeding or failing as a whole. The channel check is its own line on
-   * purpose: a private channel needs the bot added *to the channel*, and the
-   * server check passes while that is missing.
-   */
-  const checkRemoteControl = async (): Promise<{ ok: boolean; lines: string[] }> => {
-    const cfg = getConfig();
-    const token = await host.secrets.get(DISCORD_BOT_TOKEN_KEY);
-    const lines: string[] = [];
-    const ok = (m: string) => lines.push(`✓  ${m}`);
-    const bad = (m: string) => lines.push(`✗  ${m}`);
-
-    lines.push(cfg.remoteEnabled ? '✓  Discord integration is on' : '✗  Discord integration is off in Preferences → Experimental');
-    if (!token) {
-      bad('No bot token. Press Connect Discord… first.');
-      return { ok: false, lines };
-    }
-    ok('A bot token is stored');
-
-    const api = async (route: string) =>
-      fetch(`https://discord.com/api/v10${route}`, {
-        headers: { Authorization: `Bot ${token}` },
-        signal: AbortSignal.timeout(DISCORD_CALL_TIMEOUT_MS),
-      });
-
-    try {
-      const me = await api('/users/@me');
-      if (me.ok) ok(`Token works — the bot is ${((await me.json()) as { username?: string }).username ?? 'unnamed'}`);
-      else bad(`Discord rejected the token (HTTP ${me.status})`);
-
-      const application = await api('/applications/@me');
-      if (application.ok) {
-        const url = ((await application.json()) as { interactions_endpoint_url?: string }).interactions_endpoint_url;
-        if (url) bad(`An Interactions Endpoint URL is set (${url}). Clear it, or button presses go there instead of to this app.`);
-        else ok('No Interactions Endpoint URL, so presses arrive here');
-      }
-
-      if (!cfg.remoteGuildId) bad('No server ID set');
-      else {
-        const guild = await api(`/guilds/${cfg.remoteGuildId}`);
-        if (guild.ok) ok(`In the server "${((await guild.json()) as { name?: string }).name ?? cfg.remoteGuildId}"`);
-        else bad(`Cannot see that server (HTTP ${guild.status}). Is the bot invited?`);
-      }
-
-      if (!cfg.remoteChannelId) bad('No channel ID set');
-      else {
-        const channel = await api(`/channels/${cfg.remoteChannelId}`);
-        if (channel.ok) ok(`Can see #${((await channel.json()) as { name?: string }).name ?? cfg.remoteChannelId}`);
-        else bad(`Cannot see that channel (HTTP ${channel.status}). A private channel needs the bot added to the channel itself, not just the server.`);
-      }
-
-      if (cfg.remoteAuthorizedUserIds.length === 0) bad('No authorised users, so nothing will be published at all');
-      else ok(`${cfg.remoteAuthorizedUserIds.length} authorised user(s)`);
-
-      // The connection is this process's, in the core daemon (#138).
-      const status = remoteHere?.status();
-      if (!status) {
-        bad('Discord is not running in the background service yet. It starts when Discord integration is on; see logs/core-daemon.log');
-      } else {
-        ok(`The background service is running (pid ${status.pid}), so Discord keeps working when Agent Wrangler is closed`);
-        if (!status.hasToken) bad('The background service has no bot token yet');
-        lines.push(status.connected ? '✓  Connected to the Discord gateway' : '✗  Not connected to the gateway yet');
-      }
-
-      // Only post when everything else passed: a card in a channel nobody can
-      // act on is litter, and the lines above already say why.
-      if (!lines.some((l) => l.startsWith('✗')) && cfg.remoteChannelId) {
-        const posted = await fetch(`https://discord.com/api/v10/channels/${cfg.remoteChannelId}/messages`, {
-          method: 'POST',
-          headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(DISCORD_CALL_TIMEOUT_MS),
-          body: JSON.stringify({
-            embeds: [
-              {
-                title: 'Agent Wrangler — test message',
-                description: 'Everything checks out. Real permission prompts will appear here, with buttons.',
-                color: 0x3ba55d,
-              },
-            ],
-          }),
-        });
-        lines.push(posted.ok ? '✓  Posted a test message to the channel' : `✗  Could not post (HTTP ${posted.status})`);
-      }
-    } catch (err) {
-      bad(`Could not reach Discord — ${String(err)}`);
-    }
-
-    return { ok: !lines.some((l) => l.startsWith('✗')), lines };
-  };
-
-  /** The menu's version: run the checks and put them in a dialog. */
-  const testRemoteControl = async (): Promise<void> => {
-    const { lines } = await checkRemoteControl();
-    void dialogs.warn('Agent Wrangler — remote control', { detail: lines.join('\n') }, 'OK');
-  };
-
-  const disconnectDiscord = async (): Promise<{ ok: boolean; lines: string[] }> => {
-    await host.secrets.delete(DISCORD_BOT_TOKEN_KEY);
-    // Whoever holds the connection reads the Keychain again, finds nothing, and hangs up.
-    await syncRemote();
-    log('remote: token removed and disconnected');
-    return { ok: true, lines: ['✓  The bot token has been removed and the connection closed.'] };
-  };
-
-  /**
-   * One entry point for the Preferences window's buttons.
-   *
-   * The menu versions wrap these in dialogs; the window shows the same lines in
-   * place, because a six-line check reads better beside the fields it is about
-   * than as a modal over them.
-   */
-  const runSettingAction = async (id: 'connectDiscord' | 'testRemote' | 'disconnectDiscord') => {
-    if (id === 'connectDiscord') return connectDiscord();
-    if (id === 'disconnectDiscord') return disconnectDiscord();
-    return checkRemoteControl();
+  const removeRetiredDiscordToken = (): void => {
+    if (host.globalState.get<boolean>(DISCORD_TOKEN_REMOVED_KEY, false)) return;
+    void host.secrets
+      .delete(RETIRED_DISCORD_TOKEN_KEY)
+      .then(() => host.globalState.update(DISCORD_TOKEN_REMOVED_KEY, true))
+      .then(() => log('removed the retired Discord bot token from the Keychain'))
+      .catch((err) => log(`could not remove the retired Discord bot token: ${String(err)}`));
   };
 
   const installHooks = async (): Promise<void> => {
@@ -3069,15 +2896,13 @@ export function createApp(host: HostServices): AgentWranglerApp {
   const files = new FileSuggestService();
 
   /**
-   * The store as the remote layer must see it: with the archive and the pause
+   * The store as its consumers must see it: with the archive and the pause
    * state applied.
    *
-   * `remoteAskFor` skips archived and paused sessions — a frozen process cannot
-   * act on an answer, so a button offering one would appear to work and do
-   * nothing — but those two fields are decorations, and handing it raw store
-   * sessions meant neither was ever set.
+   * Those two fields are decorations on the raw store sessions, and the notification
+   * policy, attention records and read state all skip archived and paused sessions.
    *
-   * It also carries what this window's own runners are parked on. A question or
+   * It also carries what this process's own runners are parked on. A question or
    * a plan never reaches the `PermissionRequest` hook, so the store has no way
    * to learn about one: it exists only in the heap of the process running the
    * session, which — since the app holds a single-instance lock — is this one.
@@ -3088,7 +2913,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
    * notice, so a consumer watching only the store would not hear about any of
    * them until the session next moved of its own accord.
    */
-  const remoteSessions = new DecoratedSessions(
+  const decoratedSessions = new DecoratedSessions(
     store,
     {
       isArchived: (key) => archive.isArchived(key),
@@ -3101,16 +2926,16 @@ export function createApp(host: HostServices): AgentWranglerApp {
     },
     [archive, pause, runnerOwnership],
   );
-  host.subscribe(remoteSessions);
+  host.subscribe(decoratedSessions);
   // Attention records (#201) diff the decorated list: archive, pause and runner state included.
-  host.subscribe(remoteSessions.onDidUpdate(() => attention.observe(remoteSessions.sessions)));
+  host.subscribe(decoratedSessions.onDidUpdate(() => attention.observe(decoratedSessions.sessions)));
   // Read state (#203) watches the same list: turns ending, archives, ended sessions to prune.
-  host.subscribe(remoteSessions.onDidUpdate(() => readState.observe(remoteSessions.sessions)));
+  host.subscribe(decoratedSessions.onDidUpdate(() => readState.observe(decoratedSessions.sessions)));
   /**
    * The one notification policy (#211, D5): asks right away, finished work only once it has
    * stayed unread for `notify.staleAfterMinutes` (one digest per interval), each event to the
    * first available channel in `notify.channels`, and *Mute*. Browser tabs and Web Push are
-   * attached by the daemon's clients; Discord is this process's own (below).
+   * attached by the daemon's clients.
    */
   const notices = new NotifyCenter({
     settings: () => {
@@ -3127,16 +2952,9 @@ export function createApp(host: HostServices): AgentWranglerApp {
       return {
         notifyOnWaiting: cfg.notifyOnWaiting,
         notifyWhenWindowClosed: cfg.notifyWhenWindowClosed,
-        discord: cfg.remoteEnabled && cfg.remoteNotificationsEnabled,
-        discordOnDone: cfg.remoteNotifyOnDone,
       };
     },
     presence: () => presence.current(),
-    discord: {
-      // An ask's card needs someone allowed to press it; a notice only needs the connection.
-      available: (kind) => (remoteHere?.status().connected ?? false) && (kind !== 'ask' || getConfig().remoteAuthorizedUserIds.length > 0),
-      send: (notice) => announceRemote?.(notice),
-    },
     record: {
       sent: (key, notify, channel, tag) => void attention.notifySent(key, notify, channel, tag),
       digest: (count, channel, tag) => void attention.notifyDigest(count, channel, tag),
@@ -3144,11 +2962,10 @@ export function createApp(host: HostServices): AgentWranglerApp {
       muted: (ms, client) => attention.notifyMuted(ms, client),
     },
     storage: host.globalState,
-    sessions: () => remoteSessions.sessions,
+    sessions: () => decoratedSessions.sessions,
     unreadSince: (key) => unreadSinceOf(readState.entry(key)),
     // N2 (#101): an orchestrated attempt's Done is said by its mission's notices.
     quiet: (s) => s.status === 'done' && isAttemptSession(s),
-    discordFinishNotice: (s) => doneNoticeFor(s),
     sessionNotice: (s) => attentionNotice({ ...s, title: displayTitle(s) }),
     // A host banner clicked: the user asked for it, so the session comes forward.
     onClick: (key) => (key ? surface?.show(key, { preserveFocus: false }) : surface?.open()),
@@ -3156,82 +2973,9 @@ export function createApp(host: HostServices): AgentWranglerApp {
   }).start();
   host.subscribe(notices);
   // The digest looks again whenever the list moves: a review or a new turn changes what is stale.
-  host.subscribe(remoteSessions.onDidUpdate(() => notices.check()));
-  /**
-   * Remote control (`host.remoteInProcess`: the core daemon, #138). The core
-   * does not come and go, so Discord runs right here:
-   * `createInProcessRemoteControl` is fed `remoteSessions` and applies presses
-   * through `actions`, the same calls the dashboard's buttons make, and reads
-   * the bot token from the Keychain itself. The first sync retires the old
-   * remote daemon an Electron-era build may have left (its LaunchAgent
-   * included) and waits for it to exit before anything is built, since the
-   * two share the mirror map. Nothing is built until `remote.enabled` is on.
-   *
-   * The list is not offered as complete (`ready`) until the Claude provider's
-   * first scan is in and adopted hosts have had a moment to catch up: until
-   * then nothing is closed for asks this process has not seen yet.
-   */
-  let remoteReady = false;
-  const inProcessRemote = host.remoteInProcess;
-  /** Discord in this process, once retired-and-enabled has built it. */
-  let remoteHere: InProcessRemoteControl | undefined;
-  let remoteDaemonRetired = false;
-  let remoteStopped = false;
-  announceRemote = (notice) => void remoteHere?.notify(notice);
-
-  /** In this process: retire the remote daemon once, then build, reconfigure or hang up. */
-  const syncRemoteHere = async (here: NonNullable<HostServices['remoteInProcess']>): Promise<void> => {
-    if (!remoteDaemonRetired) {
-      remoteDaemonRetired = true;
-      await here.retireDaemon().catch((err) => log(`remote: could not retire the remote daemon: ${String(err)}`));
-    }
-    if (remoteStopped) return;
-    if (!remoteHere) {
-      if (!getConfig().remoteEnabled) return;
-      remoteHere = createInProcessRemoteControl({
-        sessions: remoteSessions,
-        ready: () => remoteReady,
-        actions,
-        gate: access,
-        getConfig,
-        secrets: host.secrets,
-        log: (m) => log(`remote: ${m}`),
-        makeTransport: here.makeTransport,
-        mirrorFile: here.mirrorFile,
-        // #211: a card pings only when the policy chose Discord for its ask; *Mute 1h* mutes.
-        notices: { loud: (key) => notices.discordLoud(key), mute: (ms) => notices.mute(ms, 'discord') },
-      });
-      log('remote: Discord runs in this process');
-    }
-    await remoteHere.sync();
-  };
-
-  /** Build Discord, hand it new settings, or hang it up: whichever `remote.enabled` now says. */
-  let remoteSyncing: Promise<void> = Promise.resolve();
-  const syncRemote = (): Promise<void> => {
-    remoteSyncing = remoteSyncing.then(async () => {
-      if (!inProcessRemote) return;
-      await syncRemoteHere(inProcessRemote).catch((err) => log(`remote: ${String(err)}`));
-    });
-    return remoteSyncing;
-  };
-
-  host.subscribe(
-    host.settings.onDidChange((affects) => {
-      if (
-        affects('remote.enabled') ||
-        affects('remote.discord.guildId') ||
-        affects('remote.discord.channelId') ||
-        affects('remote.discord.authorizedUserIds') ||
-        // The toolbar button: the daemon closes the open cards when it goes
-        // off, and republishes whatever is still being asked when it comes on.
-        affects('remote.notificationsEnabled') ||
-        affects('remote.notifyOnDone')
-      ) {
-        void syncRemote();
-      }
-    }),
-  );
+  host.subscribe(decoratedSessions.onDidUpdate(() => notices.check()));
+  // The app's own announcements (auto-pause) go through the policy as `other` notices.
+  announce = (notice) => notices.other(notice);
 
   /**
    * "Needs you": every channel's notice for a session that just stopped for you (#211).
@@ -3519,7 +3263,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
         : codexRunners.list().filter((h) => h.lifecycle !== 'ended' && h.lifecycle !== 'error').length;
       return { hosted: runners.liveCount(), local: codex };
     },
-    attentionNow: () => attentionParts(remoteSessions.sessions, missionSource?.snapshot().attention ?? 0),
+    attentionNow: () => attentionParts(decoratedSessions.sessions, missionSource?.snapshot().attention ?? 0),
     runBy: (sessionId) => {
       // Every Claude runner is in a session host (#122).
       if (runners.get(sessionId)) return 'hosted';
@@ -3554,10 +3298,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
       await runners.endAllForQuit(withinMs);
     },
     onSystemResume() {
-      // The remote daemon notices a sleep itself; Discord in this process is told.
       log('woke from sleep: rechecking session hosts');
       runners.wakeAll();
-      remoteHere?.wake();
       scheduledJobs.onWake();
     },
     restartCodexServer,
@@ -3618,34 +3360,17 @@ export function createApp(host: HostServices): AgentWranglerApp {
     },
     installHooks,
     uninstallHooks,
-    connectDiscord,
-    disconnectDiscord,
-    testRemoteControl,
-    runSettingAction,
     pickSession,
     withSession,
 
     start() {
       usage.start();
       codexUsage.start();
-      const remoteFirstScan = store.register(provider).catch((err) => log(`provider start failed: ${String(err)}`));
+      void store.register(provider).catch((err) => log(`provider start failed: ${String(err)}`));
       void store.register(codexProvider).catch((err) => log(`Codex provider start failed: ${String(err)}`));
       log('Agent Wrangler started');
       void checkHookHealth();
-      // Off by default, so this normally reads the setting and stops.
-      void syncRemote();
-      // The list Discord follows is complete once the Claude provider's
-      // first scan is in, Codex threads are rejoined, and every adopted host
-      // has caught up (its view has left `starting`/`connecting`, so its
-      // pending asks are known), or after 30 s at most. Until then nothing is
-      // closed for an ask this process has not seen yet.
-      void Promise.all([remoteFirstScan, startupSettled]).then(async () => {
-        const deadline = Date.now() + 30_000;
-        const catchingUp = () => runners.list().some((r) => r.hosted && (r.lifecycle === 'starting' || r.lifecycle === 'connecting'));
-        while (Date.now() < deadline && catchingUp()) await new Promise((r) => setTimeout(r, 250));
-        remoteReady = true;
-        void remoteHere?.reconcile();
-      });
+      removeRetiredDiscordToken();
       // After the store's first scan, so "is it running elsewhere?" has an answer.
       setTimeout(() => void resumeLastRunner().catch((err) => log(`resume failed: ${String(err)}`)), 2000);
       void rejoinCodexThreads()
@@ -3653,17 +3378,9 @@ export function createApp(host: HostServices): AgentWranglerApp {
         .finally(settleStartup);
     },
 
-    async stopRemote() {
-      const here = remoteHere;
-      remoteHere = undefined;
-      remoteStopped = true; // nothing is built again on the way out
-      await here?.dispose();
-    },
-
     dispose() {
       dictation.cancel(); // never leave ffmpeg holding the microphone after the app has gone
       store.dispose();
-      void remoteHere?.dispose();
     },
   };
 }

@@ -47,8 +47,8 @@ export interface AuditRecord {
   detail?: string;
   /**
    * Who acted and through what (#123), on every line that records an action
-   * being taken or refused. `actorId` above is the remote service's own user id
-   * (a Discord id); `principal` is who that id acts as here.
+   * being taken or refused. `actorId` above is a remote service's own user id (the
+   * retired Discord integration wrote one); `principal` is who that id acts as here.
    */
   principal?: string;
   via?: Via;

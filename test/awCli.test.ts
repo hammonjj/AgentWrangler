@@ -241,7 +241,7 @@ describe('AttachRenderer', () => {
     const r = new AttachRenderer();
     r.start([], false);
     const ask: ConvBlock = { kind: 'permission', id: 'p1', requestId: 'r1', toolName: 'Bash', body: 'rm -rf build', state: 'pending' };
-    expect(r.event({ seq: 1, type: 'append', blocks: [ask] })).toEqual(['? Bash wants permission: rm -rf build (answer it in the app or Discord)']);
+    expect(r.event({ seq: 1, type: 'append', blocks: [ask] })).toEqual(['? Bash wants permission: rm -rf build (answer it in the app)']);
     expect(r.event({ seq: 2, type: 'patch', patch: { id: 'p1', block: { state: 'allowed' } } })).toEqual(['→ allowed']);
   });
 

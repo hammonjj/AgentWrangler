@@ -121,7 +121,7 @@ export function renderBlock(b: ConvBlock): string[] {
       return indent(b, [`▸ ${b.name}${b.inputPreview ? ` ${oneLine(b.inputPreview)}` : ''}`]);
     case 'permission': {
       const what = b.body ?? b.summary;
-      return indent(b, [`? ${b.toolName} wants permission${what ? `: ${oneLine(what)}` : ''} (answer it in the app or Discord)`]);
+      return indent(b, [`? ${b.toolName} wants permission${what ? `: ${oneLine(what)}` : ''} (answer it in the app)`]);
     }
     case 'question':
       return indent(b, [`? Question: ${b.questions.map((q) => q.question).join(' / ')} (answer it in the app)`]);

@@ -137,13 +137,12 @@ describe('dependentParentKeys', () => {
       'autoPause.enabled',
       'web.enabled',
       'web.lan.enabled',
-      'remote.enabled',
       'remote.relay.enabled',
     ]);
   });
 
   it('the remaining example group from #76 is a switch with a dependent field', () => {
-    expect(dependentParentKeys(SETTINGS)).toContain('remote.enabled');
+    expect(dependentParentKeys(SETTINGS)).toContain('remote.relay.enabled');
   });
 });
 

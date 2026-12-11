@@ -22,21 +22,6 @@ export interface WranglerConfig {
   /** Pause every running agent by itself once a plan limit reaches `autoPausePercent`. */
   autoPauseEnabled: boolean;
   autoPausePercent: number;
-  /** Experimental: mirror permission prompts to a remote surface. */
-  remoteEnabled: boolean;
-  /**
-   * The toolbar's Discord button: whether announcements are posted at all.
-   * Separate from `remoteEnabled` because it is a thing you flip several times
-   * a day — turning the integration off instead would drop the socket and take
-   * the permission cards with it.
-   */
-  remoteNotificationsEnabled: boolean;
-  remoteGuildId: string;
-  remoteChannelId: string;
-  /** Comma-separated in the setting; split and trimmed here. */
-  remoteAuthorizedUserIds: string[];
-  /** Also post a buttonless message when an agent finishes. */
-  remoteNotifyOnDone: boolean;
   /** `inbox.enabled` (#205): the Inbox is the default route. Off, `#/` opens the session table as before. */
   inboxEnabled: boolean;
   /** `inbox.parkAfterMinutes` (#205): reviewed and idle this long parks a session. `0` never auto-parks. */
@@ -82,34 +67,15 @@ export const DEFAULT_CONFIG: WranglerConfig = {
   // 98%, not 100: the reading can be a poll old, and a turn that starts at 99%
   // still has to finish. Two points is the margin for both.
   autoPausePercent: 98,
-  // Off, and empty. Nothing about this runs until someone goes looking for it.
-  remoteEnabled: false,
-  // On, so switching the integration on does not also need a second switch.
-  remoteNotificationsEnabled: true,
-  remoteGuildId: '',
-  remoteChannelId: '',
-  remoteAuthorizedUserIds: [],
-  // On, but only reachable once `remoteEnabled` is: someone who has connected a
-  // channel to hear about their agents wants to hear the one thing that is not
-  // a question.
-  remoteNotifyOnDone: true,
   // The triage inbox (docs/plans/triage-inbox.md §7), in Preferences › Inbox (#210).
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxParkAfterMinutes: DEFAULT_INBOX_SETTINGS.parkAfterMinutes,
   // D5 (#211): asks right away, finished work only once it has waited half an hour unread.
   notifyStaleAfterMinutes: 30,
   notifyDigestIntervalMinutes: 30,
-  notifyChannels: 'tab,push,discord,mac',
+  notifyChannels: 'tab,push,mac',
   notifyFinishedImmediately: false,
 };
-
-/** `123, 456` → `['123','456']`, dropping blanks so a trailing comma is harmless. */
-export function parseIdList(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-}
 
 export type ConfigGetter = () => WranglerConfig;
 
@@ -137,12 +103,6 @@ export function readConfig(settings: HostSettings): WranglerConfig {
     usagePollIntervalSeconds: settings.get('usagePollIntervalSeconds', d.usagePollIntervalSeconds),
     autoPauseEnabled: settings.get('autoPause.enabled', d.autoPauseEnabled),
     autoPausePercent: settings.get('autoPause.percent', d.autoPausePercent),
-    remoteEnabled: settings.get('remote.enabled', d.remoteEnabled),
-    remoteNotificationsEnabled: settings.get('remote.notificationsEnabled', d.remoteNotificationsEnabled),
-    remoteGuildId: settings.get('remote.discord.guildId', d.remoteGuildId),
-    remoteChannelId: settings.get('remote.discord.channelId', d.remoteChannelId),
-    remoteAuthorizedUserIds: parseIdList(settings.get('remote.discord.authorizedUserIds', '')),
-    remoteNotifyOnDone: settings.get('remote.notifyOnDone', d.remoteNotifyOnDone),
     ...inboxConfig(settings),
     notifyStaleAfterMinutes: settings.get('notify.staleAfterMinutes', d.notifyStaleAfterMinutes),
     notifyDigestIntervalMinutes: settings.get('notify.digestIntervalMinutes', d.notifyDigestIntervalMinutes),

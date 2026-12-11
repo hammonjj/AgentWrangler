@@ -37,8 +37,8 @@ export const LOAD_SAMPLE_MS = 60_000;
 export const LOAD_HEARTBEAT_MS = 10 * 60_000;
 const MAX_NOTICES = 200;
 /**
- * Deliveries for one session this close together are one event (#202): the tab, push and
- * Discord copies of one finish share a `group`. The same window the report uses to count
+ * Deliveries for one session this close together are one event (#202): the tab and push
+ * copies of one finish share a `group`. The same window the report uses to count
  * notices (`NOTICE_SAME_MS`).
  */
 export const NOTICE_GROUP_MS = 60_000;
@@ -264,7 +264,7 @@ export class AttentionRecorder implements Disposable {
       this.groups.set(key, { id: rid, at });
       if (this.groups.size > MAX_NOTICES) this.groups.delete(this.groups.keys().next().value as string);
     }
-    if (id && tag && channel !== 'discord') {
+    if (id && tag) {
       this.notices.delete(tag);
       this.notices.set(tag, id);
       if (this.notices.size > MAX_NOTICES) this.notices.delete(this.notices.keys().next().value as string);
@@ -280,7 +280,7 @@ export class AttentionRecorder implements Disposable {
     if (!this.opts.log.isEnabled) return undefined;
     const rid = this.nextId();
     const id = this.write(this.now(), { client: 'daemon', kind: 'notify.sent', notify: 'done', channel, group: rid, digestOf: Math.max(0, Math.round(count)) }, rid);
-    if (id && tag && channel !== 'discord') {
+    if (id && tag) {
       this.notices.delete(tag);
       this.notices.set(tag, id);
       if (this.notices.size > MAX_NOTICES) this.notices.delete(this.notices.keys().next().value as string);

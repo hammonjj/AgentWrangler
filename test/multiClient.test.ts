@@ -4,7 +4,7 @@
  *
  * A real `WebServer` with `ws`, the real connection layer and client registry,
  * the real `DashboardHost` and `ConversationHost` per connection, and the real
- * approval actions (`src/app/approvals.ts`) and remote service, over a fake
+ * approval actions (`src/app/approvals.ts`), over a fake
  * app: a store, live session handles that hold their asks the way a session
  * host does, and nothing else. On the other end, plain `ws` clients, and for
  * view state the real browser shim.
@@ -18,18 +18,12 @@ import WebSocket from 'ws';
 import { createAccessGate, ownerContext, type AccessGate, type RequestContext } from '../src/core/access';
 import { ClientRegistry } from '../src/core/clients';
 import { Emitter, type Disposable } from '../src/core/events';
-import { DecoratedSessions } from '../src/core/sessionView';
 import type { CommandOutcome, SessionHandle } from '../src/core/session/sessionHandle';
 import { createBrowserConnections, type BrowserConnections } from '../src/core/web/browserConnections';
 import { WebServer } from '../src/core/web/server';
 import { createApprovalActions, pendingPermissions } from '../src/app/approvals';
-import { MemoryAuditLog } from '../src/remote/audit';
-import { MirrorStore } from '../src/remote/mirrorStore';
-import { RemoteControlService, type RemoteConfig } from '../src/remote/service';
-import type { RemoteClose, RemoteInvocation, RemoteMessageRef, RemoteTransport } from '../src/remote/transport';
 import type { BlockPatch, ConvBlock } from '../src/shared/conversation';
 import type { AgentSession } from '../src/shared/model';
-import type { RemoteAsk, RemoteNotice } from '../src/shared/remote';
 import { SHELL_PANE } from '../src/shared/shellProtocol';
 import type { SessionActions } from '../src/ui/actions';
 import { DashboardHost, type RunnerOwnership } from '../src/ui/dashboardHost';
@@ -541,121 +535,16 @@ describe('two clients, one plan', () => {
   });
 });
 
-// ---- Discord ----
+// ---- an answer with no client behind it ----
 
-/** A transport that records, and presses buttons when told to. */
-class FakeTransport implements RemoteTransport {
-  readonly id = 'fake';
-  connected = true;
-  published: { interactionId: string; ask: RemoteAsk }[] = [];
-  closed: { ref: RemoteMessageRef; outcome: RemoteClose }[] = [];
-  replies: string[] = [];
-  private seq = 0;
-  private invoke = new Emitter<RemoteInvocation>();
-  onDidInvoke = (l: (i: RemoteInvocation) => void): Disposable => this.invoke.event(l);
-  onDidChangeConnection = noEvent;
-  async connect(): Promise<void> {}
-  async disconnect(): Promise<void> {}
-  async publish(interactionId: string, ask: RemoteAsk): Promise<RemoteMessageRef> {
-    this.published.push({ interactionId, ask });
-    return { channelId: 'C1', messageId: `M${this.seq++}` };
-  }
-  async update(): Promise<void> {}
-  async close(ref: RemoteMessageRef, _ask: RemoteAsk, outcome: RemoteClose): Promise<void> {
-    this.closed.push({ ref, outcome });
-  }
-  async reply(_invocation: RemoteInvocation, text: string): Promise<void> {
-    this.replies.push(text);
-  }
-  async notify(_notice: RemoteNotice): Promise<void> {}
-  dispose(): void {}
-  press(choiceId: string): void {
-    const last = this.published.at(-1)!;
-    this.invoke.fire({ interactionId: last.interactionId, choiceId, actor: { id: 'U-allowed', displayName: 'Tester' }, scope: { guildId: 'G1', channelId: 'C1' } });
-  }
-}
-
-const REMOTE: RemoteConfig = { enabled: true, notificationsEnabled: true, guildId: 'G1', channelId: 'C1', authorizedUserIds: ['U-allowed'] };
-
-/** The remote service as the app wires it: the decorated store, and the actions behind Discord's gate. */
-function remote(r: Rig) {
-  const sessions = new DecoratedSessions(
-    r.app.store as never,
-    {
-      isArchived: () => false,
-      isPaused: () => false,
-      runnerOwned: (id) => r.app.ownership.owns(id),
-      pendingQuestion: (id) => r.app.ownership.pendingQuestion?.(id) as never,
-      pendingPlan: (id) => r.app.ownership.pendingPlan?.(id),
-      pendingPermission: (id) => r.app.ownership.pendingPermission?.(id),
-    },
-    [r.app.ownership],
-  );
-  const transport = new FakeTransport();
-  const svc = new RemoteControlService(
-    sessions,
-    guardSessionActions(r.app.actions, { context: ownerContext('discord'), gate: r.gate }),
-    new MirrorStore(path.join(dir, 'mirrors.json')),
-    () => REMOTE,
-    new MemoryAuditLog(),
-  );
-  svc.setTransport(transport);
-  return { svc, transport, dispose: () => (svc.dispose(), sessions.dispose()) };
-}
-
-describe('a Discord press while two clients are connected', () => {
-  it.each([
-    ['permission', PERMISSION, 'allow', 'decide:req-p1'],
-    ['question', QUESTION, 'opt1', 'answer:req-q1'],
-    ['plan', PLAN, 'approve', 'plan:req-plan1'],
-  ] as const)('a %s: both clients clear, and neither is told anything', async (_kind, ask, choice, applied) => {
-    const [a, b] = await twoTabsOn(ask);
-    const discord = remote(rig);
-    try {
-      await until(() => discord.transport.published.length === 1, 'the Discord card');
-      discord.transport.press(choice);
-      await discord.svc.whenIdle();
-      for (const tab of [a, b]) await until(() => tab.patchFor(ask.id)?.state === 'allowed', 'the card to settle');
-      for (const tab of [a, b]) {
-        await until(() => tab.row(KEY) && !tab.row(KEY)?.permissionRequestId && !tab.row(KEY)?.pendingQuestion, 'the row to clear');
-      }
-      await until(() => discord.transport.closed.length === 1, 'the Discord card to close');
-      expect(rig.app.runner(KEY).applied).toEqual([applied]);
-      await settle();
-      // The press had no client behind it, so no browser is shown a line about it.
-      expect(a.toasts()).toEqual([]);
-      expect(b.toasts()).toEqual([]);
-    } finally {
-      discord.dispose();
-    }
-  });
-
-  it('a client answering first closes the Discord card, and no client is told', async () => {
-    const [a, b] = await twoTabsOn(PERMISSION);
-    const discord = remote(rig);
-    try {
-      await until(() => discord.transport.published.length === 1, 'the Discord card');
-      a.post('conversation', { type: 'decide', requestId: 'req-p1', decision: 'allow' });
-      await until(() => b.patchFor('p-1'), 'B\'s card to settle');
-      await discord.svc.whenIdle();
-      await until(() => discord.transport.closed.length === 1, 'the Discord card to close');
-      expect(discord.transport.closed[0].outcome.outcome).toBe('answered-locally');
-      await settle();
-      expect(a.toasts()).toEqual([]);
-      expect(b.toasts()).toEqual([]);
-      expect(rig.app.runner(KEY).applied).toEqual(['decide:req-p1']);
-    } finally {
-      discord.dispose();
-    }
-  });
-
-  it('a Discord press that reaches the action late is stale, logged, and toasted to nobody', async () => {
+describe('an answer from `aw` while two clients are connected', () => {
+  it('an answer that reaches the action late is stale, logged, and toasted to nobody', async () => {
     rig = await startRig();
     rig.app.runner(KEY).append(PERMISSION);
     const a = await new Tab(rig, 'a').open(KEY);
     await rig.app.actions.decidePermission(KEY, 'allow', { expectedRequestId: 'req-p1' });
-    // What the remote service would call, as Discord: no client behind the request.
-    const outcome = await guardSessionActions(rig.app.actions, { context: ownerContext('discord'), gate: rig.gate }).decidePermission(KEY, 'allow', {
+    // What `aw` would call: no browser client behind the request.
+    const outcome = await guardSessionActions(rig.app.actions, { context: ownerContext('cli'), gate: rig.gate }).decidePermission(KEY, 'allow', {
       expectedRequestId: 'req-p1',
     });
     expect(outcome).toBe('stale');
@@ -838,21 +727,10 @@ describe('no approval path bypasses SessionActions', () => {
     a.post('conversation', { type: 'plan', requestId: 'req-plan1', decision: 'approve' });
     await until(() => actions.decidePlan.mock.calls.length === 1, 'the card\'s plan');
 
-    runner.append({ ...PERMISSION, id: 'p-9', requestId: 'req-p9' } as ConvBlock);
-    const discord = remote(rig);
-    try {
-      await until(() => discord.transport.published.length === 1, 'the Discord card');
-      discord.transport.press('deny');
-      await discord.svc.whenIdle();
-      expect(actions.decidePermission).toHaveBeenCalledTimes(3);
-    } finally {
-      discord.dispose();
-    }
-
-    expect(runner.applied).toEqual(['decide:req-p1', 'answer:req-q1', 'plan:req-plan1', 'decide:req-p9']);
-    // Five calls reached the handle (the card's late question among them; the
+    expect(runner.applied).toEqual(['decide:req-p1', 'answer:req-q1', 'plan:req-plan1']);
+    // Four calls reached the handle (the card's late question among them; the
     // card's late permission was refused before it); every one from the approval actions.
-    expect(runner.callers).toHaveLength(5);
+    expect(runner.callers).toHaveLength(4);
     for (const stack of runner.callers) expect(stack).toMatch(/src[\\/]app[\\/]approvals\.ts/);
   });
 

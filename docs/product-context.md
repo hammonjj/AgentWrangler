@@ -66,7 +66,7 @@ Its competitor is a wall of terminal tabs.
 - **Neither pane may assume it has the page.** The table folds columns below 720px measured
   *on the pane*; it is genuinely used at ~300px wide. Any feature proposal must survive a
   narrow pane.
-- **Several clients at once.** Two tabs, a phone, Discord and `aw` can all act on one session.
+- **Several clients at once.** Two tabs, a phone and `aw` can all act on one session.
   Approvals go through one server-side path, the first answer wins, and a late one is told it
   was already answered. Prompts and navigation go to the client whose click caused them.
 - **Status has two tiers.** Hooks (installed into `~/.claude/settings.json`, opt-in) are
@@ -134,13 +134,13 @@ than stored; auto-pause at a usage threshold (off by default, 98%).
 **Organisation** — user nicknames (stored on our side, never written into Claude's files),
 user-defined sections, pinning, archiving, hidden projects.
 
-**Remote (experimental, off by default)** — Discord as a remote presentation layer only:
-permission cards mirrored with Allow / Deny / Always-allow, "agent finished" notices,
-auto-pause alerts, and questions and plan approvals for conversations Agent Wrangler runs.
-Redaction, an allowlist of Discord user IDs, an audit log, no inbound port, and the agent
-never learns Discord exists. It runs inside the core daemon, so it works after a reboot with no
-browser open. Discord is the away-from-home channel; at home a paired phone has the whole
-workbench.
+**Remote (experimental, off by default)** — the whole workbench on a paired phone or computer
+away from home, through the owner's own Supabase project: outbound only, every message
+encrypted to the paired device, no inbound port. "Needs you" notices reach a phone by Web Push
+(an iPhone needs the site on its Home Screen; iOS shows no buttons on a notification, so an
+answer is one tap into the workbench). It runs inside the core daemon, so it works after a
+reboot with no browser open. Discord, which once mirrored asks to a channel with buttons, was
+retired for this.
 
 ## 5. Design principles — the ones that decide arguments
 
@@ -196,7 +196,8 @@ explicitly and argue for it.
   offers. Anything that would let something be approved remotely that is not approvable
   locally is out.
 - **Local-first.** Dictation is transcribed on the Mac. The only outbound traffic is the usage
-  endpoint and, if enabled, Discord.
+  endpoint and, if enabled, the remote-control link (to the owner's own Supabase project, and
+  Web Push to the phone's push service).
 - Providers are **Claude Code and Codex** behind one provider seam (`src/core/provider.ts`).
   A third provider is a plausible feature; provider-specific special cases in shared UI are not.
 
@@ -211,9 +212,9 @@ explicitly and argue for it.
   *goal* or how far through it is.
 - Queueing/dispatch: the app can start a conversation in a project, but there is no backlog,
   no scheduling, no "run this when the usage window resets".
-- Notification surface is browser notifications in open tabs, a plain Mac notification when
-  no tab is open (clicking it does nothing), Discord, and Web Push to the remote-control site
-  on an iPhone's Home Screen (no buttons on the notification there). Finished work is batched
+- Notification surface is browser notifications in open tabs, and Web Push to the
+  remote-control site on a phone (an iPhone needs it on the Home Screen, and shows no buttons
+  on the notification). The daemon has no Mac banner of its own. Finished work is batched
   into a digest (#211). The tab title does not carry an attention count yet (D4 planned one).
 - Browser gaps left by the Electron retirement: no side-by-side diff view, no live dictation
   preview, no "conversation in its own tab", and no controls for refreshing, restarting the
@@ -251,5 +252,4 @@ prompt is genuinely open"; on screen it reads *Waiting*, like the status of the 
 *Waiting* vs *Done* — both idle; Waiting means the agent wants something from you.
 *Pane* — either half of the workbench page. *Workbench* — the web page the core daemon serves
 (the one shipped browser bundle). *Core daemon* — the LaunchAgent that owns all state.
-*Execution host* — the Mac it runs on. *Client* — any browser showing the workbench, `aw`, or
-Discord. *Device* — a browser holding a paired credential.
+*Execution host* — the Mac it runs on. *Client* — any browser showing the workbench, or `aw`. *Device* — a browser holding a paired credential.

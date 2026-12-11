@@ -157,7 +157,7 @@ describe('createNodeHost', () => {
       sessionHosts: { runtime: refusingRuntime, runDir: path.join(dir, 'run'), fallbackRunDir: path.join(dir, 'fb'), logDir: path.join(dir, 'logs') },
     });
     expect(host.secrets.available).toBe(true);
-    expect(await host.secrets.get('remote.discord.botToken')).toBeUndefined();
+    expect(await host.secrets.get('localEndpoint:abc')).toBeUndefined();
     expect(security.calls[0]).toContain('find-generic-password');
     host.disposeAll();
   });

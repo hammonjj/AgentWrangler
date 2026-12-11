@@ -379,7 +379,7 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
     if (threadIdOf(event.params) !== this.threadId) return;
     const params = event.params ?? {};
     if (event.method === 'serverRequest/resolved') {
-      // Another subscriber (a second window, Discord, the core before a
+      // Another subscriber (a second window, `aw`, the core before a
       // restart) answered first. The card stops offering buttons that would
       // now do nothing.
       this.settleElsewhere(params.requestId);

@@ -343,8 +343,8 @@
 /*
  * The buttons a feature needs that are not settings, and what they report.
  *
- * Inside the reveal with the fields they act on, so connecting a token and
- * telling Discord where to post are one job in one place.
+ * Inside the reveal with the fields they act on, so signing in and pairing
+ * a device are one job in one place.
  */
 #prefsApp .pf-actions {
   display: flex;

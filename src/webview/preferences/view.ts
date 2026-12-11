@@ -332,7 +332,7 @@ function syncReveal(parentKey: string, opts?: { animate?: boolean }): void {
  *
  * `role="group"` plus an `aria-label` naming the switch it follows, because a
  * screen reader landing inside it otherwise has no idea what it is a group
- * of — the visual answer ("it's indented under Discord integration") does not
+ * of — the visual answer ("it's indented under Remote control") does not
  * reach it. The switch itself gets `aria-controls`/`aria-expanded` pointing
  * at it, the standard disclosure-widget pair, wired here rather than left to
  * the caller so every card gets it the same way.
@@ -444,16 +444,6 @@ type ActionSpec = { id: SettingActionId; label: string; tone?: 'primary' | 'dang
 
 /** Each feature's buttons, under the switch whose reveal they live in. */
 const ACTIONS: Record<string, ActionSpec[]> = {
-  'remote.enabled': [
-    {
-      id: 'connectDiscord',
-      label: 'Connect Discord…',
-      tone: 'primary',
-      title: 'Paste a bot token. It is checked against Discord, then kept in the system keychain.',
-    },
-    { id: 'testRemote', label: 'Test connection', title: 'Check the token, server, channel, authorised users and gateway.' },
-    { id: 'disconnectDiscord', label: 'Disconnect', tone: 'danger', title: 'Forget the token and close the connection.' },
-  ],
   // Remote control over the relay (#173, #174).
   'remote.relay.enabled': [
     {

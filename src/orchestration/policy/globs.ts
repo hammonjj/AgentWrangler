@@ -7,7 +7,7 @@
  * paths — and two conveniences a person expects:
  *
  * - **A pattern with no wildcard also matches everything under it.**
- *   `src/remote` covers `src/remote/discord/bot.ts`, because that is what a
+ *   `src/remote` covers `src/remote/relay/relayLink.ts`, because that is what a
  *   user who typed a directory meant.
  * - **Globs can be compared to globs.** A task's scope is itself globs, so
  *   before any file exists to match, `globsOverlap` asks whether two patterns
