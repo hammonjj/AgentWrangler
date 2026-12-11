@@ -23,7 +23,15 @@ import { PAIR_CSS_PATH, pairMessagePage } from '../core/web/pairPages';
 import type { WebRoute } from '../core/web/server';
 import type { HostNotice, HostServices } from '../host/hostServices';
 import { NoticeDeduper } from '../shared/webCapabilities';
-import { loadOrCreateVapid, parsePushSubscription, sendPush, type VapidKeys } from '../remote/relay/webPush';
+import {
+  loadOrCreateVapid,
+  parsePushSubscription,
+  pushServiceName,
+  sendPush,
+  type PushNotice,
+  type PushResult,
+  type VapidKeys,
+} from '../remote/relay/webPush';
 import type { RequestContext } from '../core/access';
 import type { RelayAsset, RelayLink } from '../remote/relay/relayLink';
 import { EnrollLimiter, startRelayLink } from '../remote/relay/relayLink';
@@ -145,6 +153,25 @@ export function startRelayService(opts: RelayServiceOptions): RelayService {
     }
   };
   const pushDedupe = new NoticeDeduper(60_000);
+  /** How the last send to each endpoint went, for the status lines. Memory only. */
+  const pushResults = new Map<string, { at: number; result: PushResult }>();
+  type PushTarget = ReturnType<WebDeviceStore['relayPushTargets']>[number];
+  /** Post to one browser, remember how it went, and forget an endpoint that has lapsed. */
+  const sendOne = async (target: PushTarget, payload: PushNotice, keys: VapidKeys): Promise<PushResult> => {
+    const result = await sendPush(target.push, payload, keys, settings().site);
+    pushResults.set(target.push.endpoint, { at: Date.now(), result });
+    const who = `device ${target.id.slice(0, 8)} via ${pushServiceName(target.push.endpoint)}`;
+    const why = [result.status, result.reason].filter((x) => x !== undefined).join(' ');
+    if (result.outcome === 'gone') {
+      devices.dropRelayPush(target.id, target.push.endpoint);
+      pushResults.delete(target.push.endpoint);
+      log(`relay: push subscription of ${who} lapsed${why ? ` (${why})` : ''}; forgotten`);
+    } else if (result.outcome === 'failed') {
+      log(`relay: push to ${who} failed${why ? `: ${why}` : ''}`);
+    }
+    changed.fire();
+    return result;
+  };
   /** True when it was handed to at least one device's push service (#201 records that). */
   const push = (notice: HostNotice): boolean => {
     if (!settings().enabled) return false;
@@ -152,25 +179,68 @@ export function startRelayService(opts: RelayServiceOptions): RelayService {
     const keys = vapidKeys();
     if (!keys) return false;
     // Short and id-only: the push service carries it encrypted, but it is shown on a lock screen.
-    const payload = {
+    const payload: PushNotice = {
       title: notice.title.slice(0, 80),
       body: notice.body.slice(0, 160),
       ...(notice.tag ? { tag: notice.tag } : {}),
       ...(notice.sessionKey ? { key: notice.sessionKey } : {}),
     };
     const targets = devices.relayPushTargets();
-    for (const target of targets) {
-      void sendPush(target.push, payload, keys, settings().site).then((outcome) => {
-        if (outcome === 'gone') devices.setRelayPush(target.id, undefined);
-        else if (outcome === 'failed') log(`relay: push to device ${target.id.slice(0, 8)} failed`);
-      });
-    }
+    for (const target of targets) void sendOne(target, payload, keys);
     return targets.length > 0;
   };
-  const onPush = (deviceId: string, raw: unknown) => {
-    const sub = raw === null ? undefined : parsePushSubscription(raw);
-    if (raw !== null && !sub) return log(`relay: device ${deviceId.slice(0, 8)} sent a push subscription that is not one`);
-    devices.setRelayPush(deviceId, sub);
+  /** *Send test notification*: to every subscribed browser now, and say how each went. */
+  const testPush = async (): Promise<{ ok: boolean; lines: string[] }> => {
+    if (!settings().enabled) return { ok: false, lines: ['Turn on “Remote control over the internet” first.'] };
+    const targets = devices.relayPushTargets();
+    if (targets.length === 0) {
+      return {
+        ok: false,
+        lines: [
+          'No browser has turned notifications on yet.',
+          'On an iPhone: open the remote-control site in Safari, Share › Add to Home Screen, open it from the Home Screen icon, sign in, and tap “Enable notifications”.',
+        ],
+      };
+    }
+    const keys = vapidKeys();
+    if (!keys) return { ok: false, lines: ['This Mac has no push keys; see the log.'] };
+    const payload: PushNotice = { title: 'Agent Wrangler', body: 'Test notification. Tap to open the workbench.', tag: `test-${Date.now()}` };
+    const results = await Promise.all(targets.map((t) => sendOne(t, payload, keys).then((r) => ({ t, r }))));
+    const lines = results.map(({ t, r }) => {
+      const why = [r.status, r.reason].filter((x) => x !== undefined).join(' ');
+      const where = `${pushServiceName(t.push.endpoint)} (${t.name}, added ${new Date(t.push.addedAt).toLocaleDateString()})`;
+      if (r.outcome === 'sent') return `✓  ${where}: handed to the push service.`;
+      if (r.outcome === 'gone') return `✗  ${where}: the subscription has lapsed${why ? ` (${why})` : ''}; forgotten. Open the site on that device to subscribe again.`;
+      return `✗  ${where}: refused${why ? `: ${why}` : ''}.`;
+    });
+    const ok = results.every(({ r }) => r.outcome === 'sent');
+    return { ok, lines: [...lines, 'A ✓ means the push service took it; check the device shows it.'] };
+  };
+  /** One status line about push: who is subscribed, and how the last send to each went. */
+  const pushLine = (): string => {
+    const targets = devices.relayPushTargets();
+    if (targets.length === 0) return 'Notifications: no browser has turned them on yet.';
+    const parts = targets.map((t) => {
+      const last = pushResults.get(t.push.endpoint);
+      const service = pushServiceName(t.push.endpoint);
+      if (!last) return service;
+      if (last.result.outcome === 'sent') return `${service} ✓`;
+      const why = [last.result.status, last.result.reason].filter((x) => x !== undefined).join(' ');
+      return `${service} ✗${why ? ` ${why}` : ''}`;
+    });
+    return `Notifications to ${targets.length} browser${targets.length === 1 ? '' : 's'}: ${parts.join(', ')}.`;
+  };
+  const onPush = (deviceId: string, raw: unknown, drop?: string) => {
+    if (typeof drop === 'string') devices.dropRelayPush(deviceId, drop);
+    if (raw === null) {
+      // Null alone: that browser stopped. Without `drop` (an older loader) it cannot say which
+      // subscription was its own, so every one of the device's goes, as before.
+      if (drop === undefined) devices.clearRelayPush(deviceId);
+      return;
+    }
+    const sub = parsePushSubscription(raw);
+    if (!sub) return log(`relay: device ${deviceId.slice(0, 8)} sent a push subscription that is not one`);
+    devices.addRelayPush(deviceId, sub);
   };
 
   const daemonId = (): string => {
@@ -485,6 +555,7 @@ export function startRelayService(opts: RelayServiceOptions): RelayService {
       if (id === 'setRelayPassword') return setPassword();
       if (id === 'clearRelayPassword') return clearPassword();
       if (id === 'pairRelayDevice') return pair();
+      if (id === 'testRelayPush') return testPush();
       return disconnect();
     },
     status: (): SettingStatus => {
@@ -512,6 +583,7 @@ export function startRelayService(opts: RelayServiceOptions): RelayService {
               lobby,
               `${state.link.tabs} remote tab${state.link.tabs === 1 ? '' : 's'} open.`,
               passwordLine(state.account.email),
+              pushLine(),
               `Since ${new Date(c.since).toLocaleTimeString()}: sent ${c.sentMessages} messages (${Math.round(c.sentBytes / 1024)} KB), received ${c.receivedMessages}.`,
             ],
           };

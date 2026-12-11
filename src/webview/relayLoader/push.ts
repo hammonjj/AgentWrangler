@@ -29,14 +29,18 @@ async function subscribe(conn: RelayConnection): Promise<void> {
   if (!reg) return;
   let sub = await reg.pushManager.getSubscription();
   const current = sub?.options.applicationServerKey;
+  /** A subscription this browser replaced: the Mac keeps one per browser, so it is told which to forget. */
+  let replaced: string | undefined;
   if (sub && (!current || toBase64Url(new Uint8Array(current)) !== conn.vapid)) {
+    replaced = sub.endpoint;
     await sub.unsubscribe().catch(() => undefined);
     sub = null;
   }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(conn.vapid) as BufferSource });
   const json = sub.toJSON();
   if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return;
-  conn.send({ k: 'push', sub: { endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth } });
+  const drop = replaced && replaced !== json.endpoint ? { drop: replaced } : {};
+  conn.send({ k: 'push', sub: { endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth }, ...drop });
 }
 
 /** A new connection to the Mac: keep its push subscription current. */

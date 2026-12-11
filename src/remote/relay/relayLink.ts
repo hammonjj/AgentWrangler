@@ -58,8 +58,11 @@ export interface RelayLinkOptions {
   assets?(build: string): Promise<RelayAsset[] | undefined>;
   /** The VAPID public key a device subscribes to Web Push with (#177), sent with `open`. */
   vapidKey?(): string | undefined;
-  /** A device sent its push subscription (unchecked: `sub` is foreign input), or null to stop. */
-  onPush?(deviceId: string, sub: unknown): void;
+  /**
+   * A device sent its push subscription (unchecked: `sub` is foreign input), or null to stop.
+   * `drop`: an endpoint that browser replaced (also unchecked).
+   */
+  onPush?(deviceId: string, sub: unknown, drop?: string): void;
   /** The heartbeat row's id; kept by the caller so a restart updates the same row. */
   daemonId: string;
   log(line: string): void;
@@ -416,7 +419,7 @@ export async function startRelayLink(opts: RelayLinkOptions): Promise<RelayLink>
           return;
         }
         const assets = items.filter((i): i is Extract<RelayItem, { k: 'assets' }> => i.k === 'assets');
-        for (const i of items) if (i.k === 'push') opts.onPush?.(req.d, i.sub);
+        for (const i of items) if (i.k === 'push') opts.onPush?.(req.d, i.sub, i.drop);
         socket.receive(items.filter((i) => i.k !== 'assets' && i.k !== 'push'));
         for (const a of assets) await sendAssets(socket, a.build);
       });

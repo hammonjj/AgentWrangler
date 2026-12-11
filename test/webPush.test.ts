@@ -3,7 +3,16 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { encryptPayload, isPushEndpoint, loadOrCreateVapid, parsePushSubscription, sendPush, vapidAuthorization } from '../src/remote/relay/webPush';
+import {
+  encryptPayload,
+  isPushEndpoint,
+  loadOrCreateVapid,
+  parsePushSubscription,
+  pushRefusalReason,
+  pushServiceName,
+  sendPush,
+  vapidAuthorization,
+} from '../src/remote/relay/webPush';
 
 /** The browser's half of RFC 8291: decrypt what `encryptPayload` made. */
 function decrypt(body: Buffer, ua: crypto.ECDH, auth: Buffer): Buffer {
@@ -72,8 +81,35 @@ describe('web push (#177)', () => {
       calls.push(init);
       return new Response(null, { status: 410 });
     }) as unknown as typeof fetch;
-    expect(await sendPush(sub, { title: 't', body: 'b', tag: 'ask:1' }, keys, 'https://x', post)).toBe('gone');
+    expect((await sendPush(sub, { title: 't', body: 'b', tag: 'ask:1' }, keys, 'https://x', post)).outcome).toBe('gone');
     expect((calls[0].headers as Record<string, string>)['content-encoding']).toBe('aes128gcm');
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('says why a push service refused', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-vapid-'));
+    const keys = loadOrCreateVapid(dir);
+    const { sub } = browserSubscription();
+    const refuse = (async () => new Response('{"reason":"BadJwtToken"}', { status: 403 })) as unknown as typeof fetch;
+    expect(await sendPush(sub, { title: 't', body: 'b' }, keys, 'https://x', refuse)).toEqual({ outcome: 'failed', status: 403, reason: 'BadJwtToken' });
+    const ok = (async () => new Response(null, { status: 201 })) as unknown as typeof fetch;
+    expect(await sendPush(sub, { title: 't', body: 'b' }, keys, 'https://x', ok)).toEqual({ outcome: 'sent', status: 201 });
+    const down = (async () => {
+      throw new Error('getaddrinfo ENOTFOUND');
+    }) as unknown as typeof fetch;
+    expect(await sendPush(sub, { title: 't', body: 'b' }, keys, 'https://x', down)).toEqual({ outcome: 'failed', reason: 'getaddrinfo ENOTFOUND' });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reads a refusal as one short line, and names the push service', () => {
+    expect(pushRefusalReason('{"reason":"BadDeviceToken"}')).toBe('BadDeviceToken');
+    expect(pushRefusalReason('{"error":{"message":"Invalid JWT"}}')).toBe('Invalid JWT');
+    expect(pushRefusalReason('  plain\n text ')).toBe('plain text');
+    expect(pushRefusalReason('x'.repeat(500))).toHaveLength(200);
+    expect(pushRefusalReason('')).toBeUndefined();
+    expect(pushServiceName('https://web.push.apple.com/abc')).toBe('Apple');
+    expect(pushServiceName('https://fcm.googleapis.com/fcm/send/x')).toBe('Google');
+    expect(pushServiceName('https://updates.push.services.mozilla.com/wpush/v2/x')).toBe('Mozilla');
+    expect(pushServiceName('not a url')).toBe('unknown');
   });
 });

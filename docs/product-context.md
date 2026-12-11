@@ -212,9 +212,9 @@ explicitly and argue for it.
 - Queueing/dispatch: the app can start a conversation in a project, but there is no backlog,
   no scheduling, no "run this when the usage window resets".
 - Notification surface is browser notifications in open tabs, a plain Mac notification when
-  no tab is open (clicking it does nothing), and Discord. Nothing reaches an iPhone outside
-  Discord (web notifications there need a Home Screen web app, not built), and nothing is
-  summarised. The tab title does not carry an attention count yet (D4 planned one).
+  no tab is open (clicking it does nothing), Discord, and Web Push to the remote-control site
+  on an iPhone's Home Screen (no buttons on the notification there). Finished work is batched
+  into a digest (#211). The tab title does not carry an attention count yet (D4 planned one).
 - Browser gaps left by the Electron retirement: no side-by-side diff view, no live dictation
   preview, no "conversation in its own tab", and no controls for refreshing, restarting the
   Codex server or removing hooks.

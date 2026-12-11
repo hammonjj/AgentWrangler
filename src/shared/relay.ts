@@ -117,8 +117,12 @@ export type RelayDirection = 'd2b' | 'b2d';
  */
 export type RelayItem =
   | { k: 'open'; build: string; protocol: number; vapid?: string }
-  /** The device's Web Push subscription (#177), or null to stop. The daemon checks its shape. */
-  | { k: 'push'; sub: unknown }
+  /**
+   * This browser's Web Push subscription (#177), or null to stop. The daemon checks its shape.
+   * One device id can be several browsers (password sign-in), so the daemon keeps one per
+   * endpoint; `drop` names an endpoint this browser replaced, to forget only that one.
+   */
+  | { k: 'push'; sub: unknown; drop?: string }
   | { k: 'data'; line: string }
   | { k: 'ping' }
   | { k: 'pong' }
@@ -138,7 +142,7 @@ export function parseRelayItems(value: unknown): RelayItem[] | undefined {
         out.push({ k: 'open', build: i.build, protocol: i.protocol, ...(typeof i.vapid === 'string' ? { vapid: i.vapid } : {}) });
         break;
       case 'push':
-        out.push({ k: 'push', sub: i.sub ?? null });
+        out.push({ k: 'push', sub: i.sub ?? null, ...(typeof i.drop === 'string' && i.drop.length <= 1024 ? { drop: i.drop } : {}) });
         break;
       case 'data':
         if (typeof i.line !== 'string') return undefined;
