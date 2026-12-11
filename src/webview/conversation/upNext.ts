@@ -9,7 +9,7 @@
  * `hover: none`): it is a desktop accelerator. The bar shows everywhere.
  */
 import { SHORTCUTS } from '../../shared/inboxNext';
-import { onUpNext, requestInboxNext, requestInboxShortcut, type InboxShortcutRequest, type UpNextAnnouncement } from '../common/shellBus';
+import { onUpNext, requestInboxShortcut, type InboxShortcutRequest, type UpNextAnnouncement } from '../common/shellBus';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -31,7 +31,7 @@ const STRIP: { ids: InboxShortcutRequest[]; label: string; keys: string[] }[] = 
   { ids: ['help'], label: 'All shortcuts', keys: ['?'] },
 ];
 
-export function mountUpNext(bar: HTMLElement, strip: HTMLElement): void {
+export function mountUpNext(strip: HTMLElement): void {
   const titleOf = (id: InboxShortcutRequest) => SHORTCUTS.find((s) => s.id === id)?.label ?? '';
 
   // The strip never changes: drawn once.
@@ -50,34 +50,8 @@ export function mountUpNext(bar: HTMLElement, strip: HTMLElement): void {
   }
   strip.setAttribute('aria-label', 'Inbox shortcuts');
 
-  function draw(a: UpNextAnnouncement): void {
+  // The up-next bar (Up next: N reviews, Go) is gone; only the strip follows the announcement.
+  onUpNext((a: UpNextAnnouncement) => {
     strip.hidden = !a.active;
-    const total = a.decisions + a.reviews;
-    if (!a.active || (total === 0 && !a.caughtUp && !a.hint)) {
-      bar.hidden = true;
-      bar.replaceChildren();
-      return;
-    }
-    bar.hidden = false;
-    bar.className = `upnext${total === 0 && !a.hint ? ' caughtup' : ''}`;
-    const parts: HTMLElement[] = [];
-    if (a.hint) parts.push(el('span', 'upnext-hint', a.hint));
-    else if (total > 0) {
-      const text = el('span', 'upnext-text');
-      text.appendChild(document.createTextNode('Up next: '));
-      if (a.decisions > 0) text.appendChild(el('span', 'asks', `${a.decisions} decision${a.decisions === 1 ? '' : 's'}`));
-      if (a.decisions > 0 && a.reviews > 0) text.appendChild(document.createTextNode(' · '));
-      if (a.reviews > 0) text.appendChild(el('span', 'turns', `${a.reviews} review${a.reviews === 1 ? '' : 's'}`));
-      parts.push(text);
-      parts.push(el('span', 'grow'));
-      const go = el('button', 'ibtn primary upnext-go', `Go (${total})`);
-      go.type = 'button';
-      go.title = 'Open the next item: the oldest decision, else the oldest unread turn (N)';
-      go.addEventListener('click', () => requestInboxNext({ via: 'upnext' }));
-      parts.push(go);
-    } else if (a.caughtUp) parts.push(el('span', 'upnext-text', a.caughtUp));
-    bar.replaceChildren(...parts);
-  }
-
-  onUpNext(draw);
+  });
 }

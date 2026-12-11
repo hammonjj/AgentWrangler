@@ -124,7 +124,6 @@ app.innerHTML = `
 <div id="scroll"><div id="searchresults" hidden></div><button id="notch" hidden>Load earlier messages</button><div id="blocks"></div><div id="convDelegationOffer" hidden></div><div id="proposals" hidden></div><div id="memoryProposals" hidden></div></div>
 <button id="jump" hidden></button>
 <button id="asknav" class="asknav" hidden></button>
-<div id="upnext" class="upnext" role="region" aria-label="Up next" hidden></div>
 <div id="composer">
   <div id="composerRead">
     <span id="composerNote"></span>
@@ -161,7 +160,7 @@ app.innerHTML = `
 <div id="keys" class="keys" role="toolbar" hidden></div>
 `;
 // The up-next bar above the composer and the shortcut strip below it (#209).
-mountUpNext(document.getElementById('upnext')!, document.getElementById('keys')!);
+mountUpNext(document.getElementById('keys')!);
 
 const pill = document.getElementById('pill')!;
 const ttl = document.getElementById('ttl')!;
