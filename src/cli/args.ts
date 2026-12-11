@@ -129,11 +129,12 @@ Usage:
                             its start or end)
   aw mission accept <id> [--task <key>] [--finish <how>]
   aw mission finish <id> <how>   how: merge-local, pull-request, keep or discard
-  aw mission cancel <id…>   from your own terminal: cancel missions, no dialog (sessions end;
-                            worktrees and branches stay). Inside a durable agent's conversation,
-                            with its mission grant on (Preferences, off by default): act on a
-                            mission that agent delegated, once its checks passed. merge-local is never
-                            done by an agent: it asks you to confirm in Missions
+                            accept and finish: from inside a durable agent's conversation, with its
+                            mission grant on (Preferences, off by default), on a mission that agent
+                            delegated, once its checks passed. merge-local is never done by an
+                            agent: it asks you to confirm in Missions
+  aw mission cancel <id…>   cancel missions from any shell, no grant and no dialog (sessions end;
+                            worktrees and branches stay)
   aw remember <text…>       from inside a durable agent's conversation: propose a memory note;
                             stored only once the user approves it in the app ("-" reads stdin)
       --kind <kind>         decision (default), preference, question or work

@@ -1009,7 +1009,7 @@ if you let it, finish the ones it delegated itself. The design and its threat mo
   against the base, and what it is waiting on. Nothing changes.
 - **Acting needs a grant, off for every agent until you turn it on**: Preferences → Agents and
   status → *Agent mission control*, one switch per durable agent. With it on, that agent may run
-  `aw mission accept`, `aw mission finish` and `aw mission cancel` from its own conversation, and
+  `aw mission accept` and `aw mission finish` from its own conversation, and
   only on a mission that:
   - it delegated itself (the mission's origin is one of that agent's conversations), and
   - passed its verification checks. An `unverified` mission, including one in a repository with
@@ -1024,9 +1024,12 @@ if you let it, finish the ones it delegated itself. The design and its threat mo
 - **Everything is audited.** Every attempt, refusal, merge request and your answer to it is
   listed under the mission (*Agent activity*), and in the access audit log with the agent as
   the principal.
+- `aw mission cancel <id…>` is the exception: it runs as you from any shell, an agent's
+  included, on any mission, with no grant and no dialog. Sessions end; worktrees and branches
+  stay. It is audited as `mission.act`.
 - `aw send`, `aw stop`, `aw web url`, `aw web pair` and `aw web devices revoke` still refuse in
-  an agent's shell. The grant adds one action an agent may ask for (`mission.agent`) and nothing
-  else.
+  an agent's shell. The grant adds one action an agent may ask for (`mission.agent`) for accept
+  and finish.
 
 **Why tasks show `checks ? unverified`.** A task's checks come only from its repository's policy
 (below). A repository without a policy file has no verification commands, so nothing can vouch
