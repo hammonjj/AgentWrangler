@@ -479,7 +479,8 @@ describe('control backend (aw): every method is authorised before it acts', () =
         return [];
       },
       taskMissions: () => [{ id: '01SYNTHETICMISSION0001', title: 'Synthetic' }],
-      taskMission: () => undefined,
+      taskMission: (id: string) => (id === '01SYNTHETICMISSION0001' ? { id, title: 'Synthetic', state: 'running' } : undefined),
+      cancelMission: spy('cancelMission', undefined),
       children: {
         callerOf: () => ({ agent: { id: 'agent-a', name: 'Synthetic PO' } }),
         resolve: () => ({ key: KEY, entry: kid }),
@@ -552,6 +553,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
     missions: (b) => b.missions({ all: true }),
     mission: (b) => b.mission({ ref: '0001' }),
     missionAct: (b) => b.missionAct({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, ref: '0001', act: 'cancel' }),
+    missionCancel: (b) => b.missionCancel({ ref: '0001' }),
     childSpawn: (b) => b.childSpawn({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, prompt: 'synthetic' }),
     childList: (b) => b.childList({ origin: { provider: 'claude', sessionId: 'synthetic-1' } }),
     childSend: (b) => b.childSend({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, ref: 'kid', text: 'synthetic' }),
@@ -584,6 +586,15 @@ describe('control backend (aw): every method is authorised before it acts', () =
     await r.backend.missionAct({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, ref: '0001', act: 'finish', how: 'keep' });
     expect(r.calls).toEqual(['missionGrants.act']);
     expect(r.auth.asked.map((a) => [a.action, a.resource])).toEqual([['mission.agent', '01SYNTHETICMISSION0001']]);
+  });
+
+  it('allowed, the owner\'s mission cancel is mission.act as the owner, on the resolved mission', async () => {
+    const r = rig('allow');
+    const out = await r.backend.missionCancel({ ref: '0001' });
+    expect(out).toMatchObject({ outcome: 'done', missionId: '01SYNTHETICMISSION0001' });
+    expect(r.calls).toEqual(['cancelMission']);
+    expect(r.auth.asked.map((a) => [a.action, a.resource])).toEqual([['mission.act', '01SYNTHETICMISSION0001']]);
+    expect(r.auth.asked[0].ctx).toMatchObject({ principal: LOCAL_OWNER, via: 'cli' });
   });
 
   it('allowed, pairing and revoking are audited by their own actions, revoke naming the resolved device (#137)', () => {

@@ -48,7 +48,7 @@ export type Command =
    * conversation. `how`: the finish (required for `finish`, optional for
    * `accept`); `merge-local` only ever asks the user.
    */
-  | { kind: 'missionAct'; act: 'accept' | 'finish' | 'cancel'; ref: string; how?: 'merge-local' | 'pull-request' | 'keep' | 'discard'; task?: string; json: boolean }
+  | { kind: 'missionAct'; act: 'accept' | 'finish' | 'cancel'; ref: string; /** More ids after the first: `cancel` only, from the owner's terminal. */ more?: string[]; how?: 'merge-local' | 'pull-request' | 'keep' | 'discard'; task?: string; json: boolean }
   /**
    * A durable agent proposes a memory update for its user to approve (#180):
    * `remember` adds an item (`text` undefined: read stdin), `forget` removes
@@ -129,9 +129,10 @@ Usage:
                             its start or end)
   aw mission accept <id> [--task <key>] [--finish <how>]
   aw mission finish <id> <how>   how: merge-local, pull-request, keep or discard
-  aw mission cancel <id>    from inside a durable agent's conversation, with its mission
-                            grant on (Preferences, off by default): act on a mission that
-                            agent delegated, once its checks passed. merge-local is never
+  aw mission cancel <id…>   from your own terminal: cancel missions, no dialog (sessions end;
+                            worktrees and branches stay). Inside a durable agent's conversation,
+                            with its mission grant on (Preferences, off by default): act on a
+                            mission that agent delegated, once its checks passed. merge-local is never
                             done by an agent: it asks you to confirm in Missions
   aw remember <text…>       from inside a durable agent's conversation: propose a memory note;
                             stored only once the user approves it in the app ("-" reads stdin)
@@ -455,6 +456,10 @@ function parseMission(tail: readonly string[]): Command | { error: string } {
     words.push(a);
   }
   const [first, ref, third, ...extra] = words;
+  // The owner's cancel takes any number of ids: one cleanup, not one command per mission.
+  if (first === 'cancel' && ref !== undefined && task === undefined && finish === undefined) {
+    return { kind: 'missionAct', act: 'cancel', ref, ...(third !== undefined ? { more: [third, ...extra] } : {}), json };
+  }
   if (!first) return { error: 'aw mission: which mission? Give its id (aw missions lists them).' };
   if (first !== 'accept' && first !== 'finish' && first !== 'cancel') {
     if (ref !== undefined) return { error: `aw mission: unexpected "${ref}"` };

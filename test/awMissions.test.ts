@@ -66,12 +66,15 @@ describe('parsing', () => {
     expect(parseArgs(['mission', 'cancel', 'ABCD'])).toEqual({ kind: 'missionAct', act: 'cancel', ref: 'ABCD', json: false });
   });
 
+  it('cancel takes several ids, for the owner\'s cleanup', () => {
+    expect(parseArgs(['mission', 'cancel', 'ABCD', 'EFGH', 'IJKL'])).toEqual({ kind: 'missionAct', act: 'cancel', ref: 'ABCD', more: ['EFGH', 'IJKL'], json: false });
+  });
+
   it('refuses a finish it does not know, and options that do not belong', () => {
     expect(parseArgs(['mission', 'finish', 'ABCD'])).toMatchObject({ error: expect.stringContaining('merge-local, pull-request, keep or discard') });
     expect(parseArgs(['mission', 'finish', 'ABCD', 'force-push'])).toMatchObject({ error: expect.stringContaining('how?') });
     expect(parseArgs(['mission', 'accept', 'ABCD', '--finish', 'squash'])).toMatchObject({ error: expect.stringContaining('--finish') });
     expect(parseArgs(['mission', 'cancel', 'ABCD', '--finish', 'keep'])).toMatchObject({ error: expect.stringContaining('go with accept') });
-    expect(parseArgs(['mission', 'cancel', 'ABCD', 'now'])).toEqual({ error: 'aw mission cancel: unexpected "now"' });
   });
 });
 

@@ -55,10 +55,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read', 'park'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read', 'park'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read', 'park'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read', 'park'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -493,6 +493,23 @@ export interface ControlMissionActParams {
   how?: MissionFinish;
   /** For `accept`: the task, by id or key (`t1`), when more than one is ready. */
   task?: string;
+}
+
+/**
+ * `aw mission cancel <id>` from the person's own terminal: the owner's `mission.act`, with no
+ * grant and no origin. The id is the confirmation (there is no dialog); the session is ended and
+ * the worktrees and branches are kept, as the Missions page's Cancel does.
+ */
+export interface ControlMissionCancelParams {
+  ref: string;
+}
+
+export interface ControlMissionCancelResult {
+  /** `done`, or `refused` when the mission is already finished. */
+  outcome: string;
+  missionId: string;
+  title: string;
+  message: string;
 }
 
 export interface ControlMissionActResult {
