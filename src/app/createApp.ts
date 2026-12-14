@@ -2895,7 +2895,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
       sent: (key, notify, channel, tag) => void attention.notifySent(key, notify, channel, tag),
       digest: (count, channel, tag) => void attention.notifyDigest(count, channel, tag),
       suppressed: (key, reason) => attention.notifySuppressed(key, reason),
-      muted: (ms, client) => attention.notifyMuted(ms, client),
     },
     storage: host.globalState,
     sessions: () => decoratedSessions.sessions,

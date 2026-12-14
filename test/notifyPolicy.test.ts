@@ -1,6 +1,6 @@
 /**
  * The notification policy's pure rules (#211; `docs/plans/triage-inbox.md` D5, §7): channel
- * order, the old switches, mute, and the stale-work digest, on a fake clock.
+ * order, the old switches, and the stale-work digest, on a fake clock.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,13 +9,10 @@ import {
   decideDelivery,
   decideNotice,
   digestNotice,
-  isMuted,
-  muteLabel,
   notifyPolicyFrom,
   parseNotifyChannels,
   pickChannel,
   planDigest,
-  validMuteMs,
   type ChannelFacts,
   type NotifySwitches,
 } from '../src/shared/notifyPolicy';
@@ -100,13 +97,6 @@ describe('decideNotice', () => {
     expect(decideNotice('finished', ctx({ settings: { ...DEFAULT_NOTIFY_POLICY, finishedImmediately: true } }))).toEqual({ deliver: 'tab' });
   });
 
-  it('mute suppresses everything, asks included', () => {
-    expect(decideNotice('ask', ctx({ mutedUntil: 2000 }))).toEqual({ suppress: 'muted' });
-    expect(decideDelivery('digest', ctx({ mutedUntil: 2000 }))).toEqual({ suppress: 'muted' });
-    expect(decideDelivery('other', ctx({ mutedUntil: 2000 }))).toEqual({ suppress: 'muted' });
-    // Over: back to normal.
-    expect(decideNotice('ask', ctx({ mutedUntil: 1000 }))).toEqual({ deliver: 'tab' });
-  });
 
   it('nowhere to send it: says why', () => {
     expect(decideNotice('ask', ctx({ available: none }))).toEqual({ suppress: 'no-channel' });
@@ -163,9 +153,6 @@ describe('planDigest (W6)', () => {
     expect(planDigest({ now: 71 * MIN, settings: s, lastDigestAt: 32 * MIN, candidates: again, sent })).toMatchObject({ action: 'send', fresh: ['claude:a'] });
   });
 
-  it('muted: held back, and the caller counts them as handled', () => {
-    expect(planDigest({ now: 32 * MIN, settings: s, mutedUntil: 90 * MIN, candidates: three, sent: new Map() })).toMatchObject({ action: 'muted' });
-  });
 });
 
 describe('words and small helpers', () => {
@@ -174,13 +161,4 @@ describe('words and small helpers', () => {
     expect(digestNotice(1, { staleAfterMs: 10 * MIN }).title).toBe('1 finished, unread for 10+ min');
   });
 
-  it('mute lengths are bounded; a label only while muted', () => {
-    expect(validMuteMs(3_600_000)).toBe(3_600_000);
-    expect(validMuteMs(10 * 24 * 60 * MIN)).toBe(24 * 60 * MIN);
-    expect(validMuteMs(-1)).toBeUndefined();
-    expect(validMuteMs('1h')).toBeUndefined();
-    expect(isMuted(undefined, 1)).toBe(false);
-    expect(muteLabel(5000, 1000, () => '14:05')).toBe('Muted until 14:05');
-    expect(muteLabel(500, 1000, () => '14:05')).toBeUndefined();
-  });
 });

@@ -466,15 +466,6 @@ const ACTIONS: Record<string, ActionSpec[]> = {
     },
     { id: 'disconnectRelay', label: 'Sign out', tone: 'danger', title: 'Forget this Mac’s sign-in and close every remote tab.' },
   ],
-  // Mute (#211): under the channel order, which has no reveal, so the bar follows its row.
-  'notify.channels': [
-    {
-      id: 'muteNotifications',
-      label: 'Mute 1 hour',
-      title: 'No notifications at all for an hour, permission prompts included. The counts in Agent Wrangler keep updating.',
-    },
-    { id: 'unmuteNotifications', label: 'Unmute', title: 'Turn notifications back on now.' },
-  ],
 };
 
 /** The switch an action's bar is under. */

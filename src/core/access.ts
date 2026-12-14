@@ -191,8 +191,6 @@ export const ACTIONS = {
   'codex.restart': 'mutate',
   /** Host-wide settings (runner defaults, notification channels). */
   'settings.write': 'mutate',
-  /** Mute or unmute every notice for a while (#211): from the toolbar, Preferences or a push. */
-  'notify.mute': 'mutate',
   /** Potentially user-owned preferences: columns, favourite and hidden projects. */
   'prefs.write': 'mutate',
   /** Create, edit or delete a durable agent, or start it afresh (#179). Never a session or a permission. */

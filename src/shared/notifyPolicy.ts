@@ -9,8 +9,6 @@
  *   old behaviour: a notice per finish.
  * - **Each event goes to one channel**: the first available one in `notify.channels` order
  *   (default open tab → Web Push → Mac banner), never to all of them.
- * - **Mute** silences every notice, asks included, until it ends. The in-app count is not a
- *   notice and keeps updating.
  *
  * The existing switches still turn their own channel off (`channelAvailability`).
  *
@@ -26,10 +24,6 @@ const MIN = 60_000;
 /** Every channel, in the default preference order. */
 export const NOTIFY_CHANNELS: readonly NotifyChannel[] = ['tab', 'push', 'mac'];
 export const DEFAULT_NOTIFY_CHANNELS_SETTING = NOTIFY_CHANNELS.join(',');
-/** How long *Mute* lasts from every place that offers it. */
-export const MUTE_MS = 60 * MIN;
-/** The longest mute accepted from a client. */
-export const MAX_MUTE_MS = 24 * 60 * MIN;
 /** The same notice tag inside this window is one event, delivered once (`channel-dedupe`). */
 export const NOTICE_REPEAT_MS = 30_000;
 
@@ -46,7 +40,7 @@ export type NoticeEventKind = 'ask' | 'finished' | 'digest' | 'other';
  * Why a notice was not sent, as `notify.suppressed` records it (§8.2).
  * - `stale-wait`: finished work, held until it has been unread for `staleAfterMinutes`.
  * - `digest-window`: stale work, held because a digest went out less than an interval ago.
- * - `muted`: *Mute* is on.
+ * - `muted`: *Mute* was on. Removed (#223); old records keep the word.
  * - `channel-dedupe`: the same event was delivered moments ago.
  * - `finished-off`: no channel may carry finished work (every switch for it is off).
  * - `no-channel`: no channel may carry it right now (asks and the app's own notices).
@@ -103,15 +97,7 @@ export function notifyPolicyFrom(raw: {
   };
 }
 
-export function isMuted(mutedUntil: number | undefined, now: number): boolean {
-  return mutedUntil !== undefined && mutedUntil > now;
-}
 
-/** A mute length a client asked for, bounded; undefined for anything that is not one. */
-export function validMuteMs(raw: unknown): number | undefined {
-  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return undefined;
-  return Math.min(Math.round(raw), MAX_MUTE_MS);
-}
 
 /** The switches that existed before this policy. Each still turns its own channel off. */
 export interface NotifySwitches {
@@ -168,18 +154,17 @@ export type NoticeDecision = { deliver: NotifyChannel } | { suppress: SuppressRe
  */
 export function decideNotice(
   kind: Exclude<NoticeEventKind, 'digest'>,
-  ctx: { now: number; mutedUntil?: number; settings: NotifyPolicySettings; available: Record<NotifyChannel, boolean> },
+  ctx: { now: number; settings: NotifyPolicySettings; available: Record<NotifyChannel, boolean> },
 ): NoticeDecision {
   if (kind === 'finished' && !ctx.settings.finishedImmediately) return { suppress: 'stale-wait' };
   return decideDelivery(kind, ctx);
 }
 
-/** Mute, then the first available channel. */
+/** The first available channel. */
 export function decideDelivery(
   kind: NoticeEventKind,
-  ctx: { now: number; mutedUntil?: number; settings: NotifyPolicySettings; available: Record<NotifyChannel, boolean> },
+  ctx: { now: number; settings: NotifyPolicySettings; available: Record<NotifyChannel, boolean> },
 ): NoticeDecision {
-  if (isMuted(ctx.mutedUntil, ctx.now)) return { suppress: 'muted' };
   const channel = pickChannel(ctx.settings.channels, ctx.available);
   if (channel) return { deliver: channel };
   return { suppress: kind === 'finished' || kind === 'digest' ? 'finished-off' : 'no-channel' };
@@ -196,15 +181,13 @@ export type DigestPlan =
   | { action: 'none'; nextAt?: number }
   /** One notice for `count` stale sessions; `fresh` were not in a digest before. */
   | { action: 'send'; count: number; fresh: string[] }
-  /** Stale work that would be sent, but *Mute* is on. */
-  | { action: 'muted'; fresh: string[]; nextAt?: number }
   /** Stale work held until the interval since the last digest has passed (`nextAt`). */
   | { action: 'window'; fresh: string[]; nextAt: number };
 
 /**
  * Whether the batched notice for stale finished work is due.
  *
- * `notified` maps a session to the `unreadSince` it was last counted under (sent, muted or
+ * `notified` maps a session to the `unreadSince` it was last counted under (sent or
  * held). A session is new to the digest when it is not there with the same value: a new turn
  * makes it unread again with a new `unreadSince`, and it counts again. The count in the notice
  * is every stale session, not just the new ones, so it says how much is waiting.
@@ -212,7 +195,6 @@ export type DigestPlan =
 export function planDigest(input: {
   now: number;
   settings: NotifyPolicySettings;
-  mutedUntil?: number;
   lastDigestAt?: number;
   candidates: readonly StaleCandidate[];
   /** Sessions already counted (sent or suppressed), by the `unreadSince` they were counted at. */
@@ -228,7 +210,6 @@ export function planDigest(input: {
   }
   const fresh = stale.filter((c) => input.sent.get(c.key) !== c.unreadSince).map((c) => c.key);
   if (fresh.length === 0) return nextStaleAt !== undefined ? { action: 'none', nextAt: nextStaleAt } : { action: 'none' };
-  if (isMuted(input.mutedUntil, now)) return { action: 'muted', fresh, ...(nextStaleAt !== undefined ? { nextAt: nextStaleAt } : {}) };
   if (input.lastDigestAt !== undefined && now - input.lastDigestAt < settings.digestIntervalMs) {
     return { action: 'window', fresh, nextAt: input.lastDigestAt + settings.digestIntervalMs };
   }
@@ -249,7 +230,3 @@ export function digestTag(at: number): string {
   return `digest:${at.toString(36)}`;
 }
 
-/** "Muted until 14:05" for Preferences and the toolbar, or undefined when not muted. */
-export function muteLabel(mutedUntil: number | undefined, now: number, fmt: (at: number) => string): string | undefined {
-  return isMuted(mutedUntil, now) ? `Muted until ${fmt(mutedUntil!)}` : undefined;
-}
