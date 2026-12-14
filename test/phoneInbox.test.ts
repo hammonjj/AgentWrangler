@@ -156,7 +156,7 @@ describe('the bottom bar', () => {
     expect(currentPhoneTab({ kind: 'conversation', key: 'claude:a' }, undefined)).toBe('sessions');
     expect(currentPhoneTab({ kind: 'agents' }, 'agents')).toBe('agents');
     expect(currentPhoneTab({ kind: 'jobs' }, 'jobs')).toBe('jobs');
-    expect(currentPhoneTab({ kind: 'analytics' }, undefined)).toBe('more');
+    expect(currentPhoneTab({ kind: 'missions' }, undefined)).toBe('more');
     expect(currentPhoneTab({ kind: 'preferences' }, 'inbox')).toBe('more');
   });
 

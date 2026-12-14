@@ -180,6 +180,12 @@ export interface SummarizeOptions {
   hourOf?: (ms: number) => number;
 }
 
+/**
+ * Features taken out of the app. Their records still parse and their rows stay in the report
+ * (workflow plan §0); this list is the removal note printed under the feature usage.
+ */
+export const REMOVED_FEATURES: ReadonlyArray<readonly [feature: string, note: string]> = [['route.analytics', 'the Analytics page was removed (#220); per-turn telemetry is still recorded']];
+
 export interface FeatureUse {
   count: number;
   /** ms epoch of the latest use in the window. */
@@ -1005,5 +1011,10 @@ export function formatAttentionV1(s: AttentionSummary): string {
   if (rows.length === 0) out.push('  none recorded');
   const width = Math.max(0, ...rows.map(([name]) => name.length));
   for (const [name, f] of rows) out.push(`  ${name.padEnd(width)}  ${String(f.count).padStart(5)}  last ${formatDuration(s.window.until - f.lastUsed)} ago`);
+  const removed = REMOVED_FEATURES.filter(([name]) => name in s.features);
+  if (removed.length > 0) {
+    out.push('', 'Removed features (counts above are history; nothing new is recorded)');
+    for (const [name, note] of removed) out.push(`  ${name}: ${note}`);
+  }
   return out.join('\n');
 }

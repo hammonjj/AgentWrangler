@@ -30,7 +30,6 @@ import { changeIntent, clickIntent, missionsHtml, newMissionsUiState, pendingKey
  * stays off past this on the host's word (`MissionView.finishing`).
  */
 const PENDING_MAX_AGE_MS = 10 * 60_000;
-import { analyticsClickRef, analyticsDecision, analyticsFilterChange, analyticsHtml } from './analytics';
 import { agentsHtml, blankForm, formFor, formInput, newAgentsUiState, readForm, readMemoryForm } from './agents';
 import { createJobsController } from './jobs';
 import { inboxClick, inboxHtml, inboxSignature, newInboxUiState, saveInboxFilter } from './inbox';
@@ -47,7 +46,6 @@ import type { JobView } from '../../shared/scheduledJobs';
 import { assignableAgents, type DurableAgentView } from '../../shared/durableAgents';
 import { childNeedsYou, nestChildren } from '../../shared/childConversations';
 import type { MemoryOp } from '../../shared/agentMemory';
-import type { AnalyticsSelection, AnalyticsView } from '../../shared/orchestration/analyticsView';
 import { orderProjects } from '../../shared/projectOrder';
 import { paneApi } from '../common/paneApi';
 import { requestComposerFocus } from '../common/composerFocus';
@@ -101,8 +99,8 @@ import {
   type UsageWindow,
 } from '../../shared/usage';
 
-/** The table pane's views: durable agents (#179), the Inbox (#205), status sections, project sections, missions (#43) and analytics (#49). */
-type TableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions' | 'analytics';
+/** The table pane's views: durable agents (#179), the Inbox (#205), status sections, project sections, missions (#43). */
+type TableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions';
 
 interface WebviewState {
   collapsed?: string[];
@@ -110,8 +108,6 @@ interface WebviewState {
   /** Parents whose child conversations are folded away (#198), as `kids:<agentId>`. */
   collapsedChildren?: string[];
   tableView?: TableView;
-  /** The Analytics view's filters (#49). */
-  analytics?: AnalyticsSelection;
   /** Hook-health kind whose banner the user hid. A different kind brings the banner back. */
   bannerDismissed?: string;
   /**
@@ -228,7 +224,9 @@ const openSubagentRows = new Set<string>();
 const subagentProgress = new Map<string, { steps: SubagentStep[]; error?: string }>();
 let bannerDismissed = saved?.bannerDismissed;
 let project = saved?.project;
-let tableView: TableView = saved?.tableView ?? 'status';
+// A saved view that no longer exists (Analytics, removed in #220) opens the session table.
+const SAVED_VIEWS: readonly string[] = ['agents', 'inbox', 'status', 'project', 'jobs', 'missions'];
+let tableView: TableView = saved?.tableView && SAVED_VIEWS.includes(saved.tableView) ? saved.tableView : 'status';
 /** Status or Project, whichever the session table last used: where the shell's Agents route goes back to. */
 let sessionGrouping: 'status' | 'project' = tableView === 'project' ? 'project' : 'status';
 /** A snapshot has arrived, so whether Missions exists is known. */
@@ -240,11 +238,6 @@ let missionsSnap: MissionsSnapshot | undefined;
 const missionsUi = newMissionsUiState();
 /** A snapshot arrived while a plan-editor text field had focus; draw once it lets go. */
 let missionRenderDeferred = false;
-/** The Analytics view's filters, and the view the host computed for them (#49). */
-let analyticsSel: AnalyticsSelection = saved?.analytics ?? {};
-let analyticsData: AnalyticsView | undefined;
-/** "More metrics" was opened; a repaint must not fold it shut again. */
-let analyticsMoreOpen = false;
 /** The Agents view (#179): the host's list, and the form being filled in. */
 let agentViews: DurableAgentView[] | undefined;
 const agentsUi = newAgentsUiState();
@@ -475,9 +468,6 @@ function renderJobs(force: boolean): void {
   paint(`${bannerHtml()}${jobsView.html(jobViews, projects, modelCatalog)}`);
 }
 
-function queryAnalytics(): void {
-  post({ type: 'analyticsQuery', selection: analyticsSel });
-}
 
 /** The grouping the session table uses: the Missions view has none of its own. */
 function sessionView(): 'status' | 'project' {
@@ -485,26 +475,25 @@ function sessionView(): 'status' | 'project' {
 }
 
 function saveState(): void {
-  vscodeApi.setState({ collapsed: [...collapsed], expandedSubagents: [...expandedSubagents], collapsedChildren: [...collapsedChildren], bannerDismissed, project, tableView, analytics: analyticsSel });
+  vscodeApi.setState({ collapsed: [...collapsed], expandedSubagents: [...expandedSubagents], collapsedChildren: [...collapsedChildren], bannerDismissed, project, tableView });
 }
 
 /** Tell the browser's app shell, if there is one, which view is on screen (#133). */
 function announce(user: boolean): void {
-  announceTableView({ view: tableView, user, settled: snapshotSeen, hasMissions: missionsSnap !== undefined });
+  announceTableView({ view: tableView, user, settled: snapshotSeen });
 }
 
-// The app shell's routes (#133): Agents, Sessions, Missions and Analytics are
+// The app shell's routes (#133): Agents, Sessions and Missions are
 // this pane's views. Sessions means the session table, grouped however it last was.
 onTableViewRequest((want) => {
   const next: TableView = want === 'sessions' ? sessionGrouping : want;
-  if ((want === 'missions' || want === 'analytics') && !snapshotSeen) pendingView = want;
+  if (want === 'missions' && !snapshotSeen) pendingView = want;
   if (next === tableView) {
     announce(false);
     return;
   }
   tableView = next;
   saveState();
-  if (tableView === 'analytics') queryAnalytics();
   render();
 });
 
@@ -1970,7 +1959,7 @@ function render(): void {
 
   renderUsage();
   // Orchestration was turned off (or never on): there is no Missions view to be on.
-  if ((tableView === 'missions' || tableView === 'analytics') && !missionsSnap) tableView = sessionGrouping;
+  if (tableView === 'missions' && !missionsSnap) tableView = sessionGrouping;
   announce(false);
   inboxKeys.publish();
   if (tableView === 'inbox') {
@@ -1999,16 +1988,6 @@ function render(): void {
   }
   if (tableView === 'jobs') {
     renderJobs(false);
-    return;
-  }
-  if (tableView === 'analytics') {
-    // A filter's dropdown is open: repainting would close it under the pointer.
-    if (document.activeElement instanceof HTMLSelectElement && document.activeElement.closest('.analytics')) return;
-    menuPosition = undefined;
-    rowMenu = undefined;
-    // Its own page (the shell's Analytics link), so no table tabs above it.
-    paint(`${bannerHtml()}${analyticsHtml(analyticsData)}`);
-    if (analyticsMoreOpen) app.querySelector<HTMLDetailsElement>('.analytics .an-more')?.setAttribute('open', '');
     return;
   }
   if (tableView === 'missions' && missionsSnap) {
@@ -2101,11 +2080,6 @@ vscodeApi.onMessage((body) => {
     }
     return;
   }
-  if (m.type === 'analytics') {
-    analyticsData = m.view;
-    if (tableView === 'analytics') render();
-    return;
-  }
   if (m.type === 'missionError') {
     missionsUi.errors.set(m.missionId, m.text);
     if (m.requestId) missionsUi.pending.settle(m.requestId);
@@ -2181,7 +2155,6 @@ vscodeApi.onMessage((body) => {
     // A route that asked for Missions before anything said whether there are any.
     if (!snapshotSeen && pendingView && missionsSnap) {
       tableView = pendingView;
-      if (tableView === 'analytics') queryAnalytics();
     }
     snapshotSeen = true;
     pendingView = undefined;
@@ -2462,7 +2435,6 @@ app.addEventListener('click', (e) => {
     // Before the repaint, which announces it again as a mere repaint: this one is a navigation.
     announce(true);
     saveState();
-    if (tableView === 'analytics') queryAnalytics();
     render();
     return;
   }
@@ -2618,21 +2590,6 @@ app.addEventListener('click', (e) => {
     return;
   }
 
-  if (tableView === 'analytics' && target.closest('.analytics')) {
-    const decided = analyticsDecision(target);
-    if (decided) {
-      post({ type: 'analyticsProposal', ...decided });
-      return;
-    }
-    const ref = analyticsClickRef(target);
-    if (ref) {
-      // The detail opens beside the table; mark which item it is about.
-      for (const el of Array.from(app.querySelectorAll('.analytics .an-selected'))) el.classList.remove('an-selected');
-      target.closest('[data-aref]')?.classList.add('an-selected');
-      post({ type: 'analyticsDetail', selection: analyticsSel, ref });
-    }
-    return;
-  }
 
   if (tableView === 'missions' && target.closest('.missions')) {
     const intent = clickIntent(target, missionsSnap);
@@ -2839,37 +2796,11 @@ setInterval(() => {
 }, 10_000);
 
 post({ type: 'ready' });
-// Reopened on the Analytics view: it has nothing to draw until the host answers.
-if (tableView === 'analytics') queryAnalytics();
 // A browser whose connection came back is talking to a fresh host (#128):
 // introduce the pane again, and ask again for what it is showing.
 vscodeApi.onReconnect(() => {
   post({ type: 'ready' });
-  if (tableView === 'analytics') queryAnalytics();
 });
-
-// ---- the Analytics view (#49) ----
-
-app.addEventListener('change', (event) => {
-  if (tableView !== 'analytics') return;
-  const next = analyticsFilterChange(event.target as HTMLElement, analyticsSel);
-  if (!next) return;
-  analyticsSel = next;
-  saveState();
-  queryAnalytics();
-  // Let go of the select so the answer can repaint the view.
-  (event.target as HTMLElement).blur();
-});
-
-// `toggle` does not bubble: listen in the capture phase for "More metrics".
-app.addEventListener(
-  'toggle',
-  (event) => {
-    const d = event.target as HTMLElement;
-    if (d instanceof HTMLDetailsElement && d.classList.contains('an-more')) analyticsMoreOpen = d.open;
-  },
-  true,
-);
 
 // ---- the Missions view (#43) ----
 

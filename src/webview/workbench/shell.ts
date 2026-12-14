@@ -5,7 +5,7 @@
  * - **Shell channel**, in every host: prompts become in-page modals
  *   (`modalHost.ts`), toasts go to the toast host.
  * - **Routes**, in the browser only: Agents, Conversation (`#/c/<key>`),
- *   Missions, Analytics, Preferences and Pair a device, in the URL's hash, with
+ *   Missions, Preferences and Pair a device, in the URL's hash, with
  *   a bar of links and a heading. The back button works; a route change moves
  *   focus to its heading.
  * - **Layout**, in the browser only: at or above `SPLIT_MIN_VIEWPORT_PX` the
@@ -24,6 +24,7 @@ import {
   formatRoute,
   initialRouterState,
   isBareHash,
+  isRemovedRoute,
   layoutFor,
   parseRoute,
   routeTitle,
@@ -70,7 +71,7 @@ import { showToast } from './toastHost';
 import { noteOpenCause } from '../common/attentionCause';
 import type { PaneVia } from '../../shared/attention';
 
-const SURFACES: ShellSurface[] = ['split', 'table', 'conversation', 'page', 'analytics'];
+const SURFACES: ShellSurface[] = ['split', 'table', 'conversation', 'page'];
 
 /** `history.state` as the shell writes it: how many of its own entries are behind this one. */
 interface HistoryMark {
@@ -228,7 +229,6 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     inbox: link({ kind: 'inbox' }, 'Inbox'),
     sessions: link({ kind: 'sessions' }, 'All sessions'),
     jobs: link({ kind: 'jobs' }, 'Jobs'),
-    analytics: link({ kind: 'analytics' }, 'Analytics'),
     preferences: link({ kind: 'preferences' }, 'Preferences'),
   };
   // The Inbox's count: decisions plus unread finished work. Hidden at zero.
@@ -319,8 +319,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   morePanel.className = 'aw-more';
   morePanel.setAttribute('role', 'menu');
   morePanel.hidden = true;
-  const moreLinks: Partial<Record<'analytics' | 'preferences', HTMLAnchorElement>> = {};
-  for (const kind of ['analytics', 'preferences'] as const) {
+  const moreLinks: Partial<Record<'preferences', HTMLAnchorElement>> = {};
+  for (const kind of ['preferences'] as const) {
     const a = document.createElement('a');
     a.className = 'aw-more-item';
     a.setAttribute('role', 'menuitem');
@@ -357,8 +357,6 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   // ---- state ----
   let state: RouterState = initialRouterState();
   let depth = depthOf(history.state) ?? 0;
-  let hasMissions = true;
-  let settled = false;
   let attention = 0;
   /** What the bare URL opens: remembered from the last snapshot, corrected by the next (#205). */
   let home: HomeRoute = rememberedHome();
@@ -400,7 +398,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
 
   function paint(): void {
     const route = state.route;
-    const surface = surfaceFor(route, layout(), state.tableView);
+    const surface = surfaceFor(route, layout());
     for (const s of SURFACES) document.body.classList.toggle(`aw-surface-${s}`, s === surface);
     page.hidden = surface !== 'page';
 
@@ -416,7 +414,6 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       back.setAttribute('aria-label', `Back to ${routeTitle(target)}`);
     }
 
-    links.analytics.hidden = settled && !hasMissions;
     // A conversation has no link of its own: it belongs to the view that opened it.
     const current =
       route.kind === 'pair'
@@ -440,7 +437,6 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       else a.removeAttribute('aria-current');
     }
     moreBtn.classList.toggle('current', tab === 'more');
-    if (moreLinks.analytics) moreLinks.analytics.hidden = settled && !hasMissions;
     for (const [kind, a] of Object.entries(moreLinks)) {
       if (kind === current) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
@@ -547,6 +543,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
 
   if (depthOf(history.state) === undefined) history.replaceState({ awDepth: depth } satisfies HistoryMark, '');
   let startRoute = parseRoute(location.hash, home);
+  // A bookmark to a removed page (#220) opens home; the address says so too.
+  if (isRemovedRoute(location.hash)) history.replaceState({ awDepth: depth } satisfies HistoryMark, '', '#/');
   // A window a tapped push opened (`?awNotice=`, read by the shim): start where the tap lands.
   const startTap = takeStartupTap();
   const startLanding = startTap ? noticeLanding(startTap.key, currentLayout(), home) : undefined;
@@ -563,7 +561,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   // Esc on a phone with a keyboard: *Back to the list* (§6.2, #212).
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
-    const surface = surfaceFor(state.route, layout(), state.tableView);
+    const surface = surfaceFor(state.route, layout());
     const active = document.activeElement;
     const typing = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement || (active instanceof HTMLElement && active.isContentEditable);
     const dialog = document.querySelector('dialog[open], .aw-modal-layer:not([hidden]), [role="dialog"], #findbar.open, [aria-haspopup][aria-expanded="true"], details[open]') !== null;
@@ -575,8 +573,6 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   // After the start, so what the panes already announced (replayed on
   // subscribing) is read against the URL's route, not the default one.
   onTableViewShown((a) => {
-    settled = a.settled;
-    hasMissions = a.hasMissions;
     feed({ type: 'tableViewShown', view: shellTableView(a.view), user: a.user, settled: a.settled });
   });
   onAttention((count) => {

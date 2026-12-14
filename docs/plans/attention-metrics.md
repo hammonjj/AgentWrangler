@@ -67,7 +67,7 @@ anything oversized are dropped), admits it through `authorize()` as `attention.r
 | `pane.opened` | `via: row \| notification \| keyboard \| deeplink \| auto-ask \| new-tab \| back \| other` |
 | `pane.left` | `visibleMs` (counted only while the tab is visible and focused), `scrolledToEnd`, `replied` |
 | `compose.sent` | `queued` (the session was busy, so the message waits), `hadAttachment`. No text |
-| `tab.visibility` | `state: visible \| hidden \| focus \| blur`, `route: sessions \| agents \| jobs \| missions \| analytics \| preferences \| conversation`; repeats dropped, at most one a second |
+| `tab.visibility` | `state: visible \| hidden \| focus \| blur`, `route: sessions \| agents \| jobs \| missions \| analytics \| preferences \| conversation` (`analytics` is no longer sent since #220; old records keep it); repeats dropped, at most one a second |
 | `notify.clicked` | `nid`: the `notify.sent` record it answers, when the daemon still has it |
 | `feature.used` | `route` (same values as `tab.visibility`), recorded as `feature: route.<route>`, `via: route`. Once per entry into a different route, and once when the tab connects (#214) |
 | `inbox.filter` | `filter: all \| project` (#205). Never the project name |

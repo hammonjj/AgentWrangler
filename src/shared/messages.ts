@@ -17,7 +17,6 @@ import type { HookHealth, ProjectDTO, SessionDTO } from './model';
 import type { DelegationAction, DelegationView, ProposalDecision, TaskProposalView, TaskView, TaskViewAction } from './orchestration/taskView';
 import type { LinkedWork, WaitInfo } from './orchestration/delegatedState';
 import type { MissionOp, MissionsSnapshot } from './orchestration/missionView';
-import type { AnalyticsDetail, AnalyticsRef, AnalyticsSelection, AnalyticsView } from './orchestration/analyticsView';
 import type { UsageState } from './usage';
 import type { AgentMemoryPaneView, DurableAgentInput, DurableAgentView } from './durableAgents';
 import type { MemoryOp } from './agentMemory';
@@ -110,12 +109,6 @@ export type HostToDashboard =
    * `ok: false` puts it back. The error itself is shown by the host's dialog.
    */
   | { type: 'dismissResult'; key: string; ok: boolean }
-  /**
-   * The Analytics view (#49) for the selection the pane last sent. Sent only
-   * to a pane that asked (`analyticsQuery`), and again whenever the telemetry
-   * it is computed from grows.
-   */
-  | { type: 'analytics'; view: AnalyticsView }
   /**
    * The folder dialog closed on a choice. Sent before the snapshot that will
    * contain it, because the webview has to know which entry to select and the
@@ -239,12 +232,6 @@ export type DashboardToHost =
   | { type: 'pauseAll'; pause: boolean }
   /** The Inbox footer's *Park everything reviewed* (#210, W7): every reviewed session in *Your turn*. */
   | { type: 'parkReviewed' }
-  /** The Analytics view is showing, or its filters changed: send the view for this selection (#49). */
-  | { type: 'analyticsQuery'; selection: AnalyticsSelection }
-  /** A metric, the split or a calibration row was clicked: show its detail in the conversation pane. */
-  | { type: 'analyticsDetail'; selection: AnalyticsSelection; ref: AnalyticsRef }
-  /** Accept or reject a routing proposal, or revoke an accepted rule (#52). The ids come from the view the pane was sent. */
-  | { type: 'analyticsProposal'; id: string; decision: 'accept' | 'reject' | 'revoke' }
   /** An agent row (#179): show its continuing conversation. Starts nothing; the first message does. */
   | { type: 'openAgent'; id: string }
   /** The agent form: create (`id` absent) or edit. Answered with `agentSaved`. */
@@ -382,12 +369,7 @@ export type HostToConversation =
   | ({ type: 'uploadAck' } & UploadAck)
   | { type: 'delegationOffer'; offer?: DelegationOffer }
   | { type: 'sendResult'; requestId: string; error?: string; adopted?: boolean }
-  | { type: 'error'; text: string }
-  /**
-   * Not a session: an analytics item's breakdown and evidence (#49). The pane
-   * draws it in place of the conversation until the next `init`.
-   */
-  | { type: 'analyticsDetail'; detail: AnalyticsDetail };
+  | { type: 'error'; text: string };
 
 export type ConversationToHost =
   /**
@@ -396,8 +378,6 @@ export type ConversationToHost =
    * reconnects, or reloads, gets its conversation back (#128).
    */
   | { type: 'ready'; key?: string }
-  /** Back from an analytics detail to the conversation under it (#49). */
-  | { type: 'closeDetail' }
   | { type: 'delegationOfferDecision'; offerId: string; outcome: DelegationOfferOutcome }
   | { type: 'send'; text: string; images?: ImageAttachment[]; requestId?: string; sessionKey?: string }
   | { type: 'cancelSend' }

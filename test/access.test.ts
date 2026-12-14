@@ -137,9 +137,6 @@ const DASHBOARD: Samples<DashboardToHost> = {
   refreshProjects: [{ type: 'refreshProjects' }],
   pauseAll: [{ type: 'pauseAll', pause: true }],
   parkReviewed: [{ type: 'parkReviewed' }],
-  analyticsQuery: [{ type: 'analyticsQuery', selection: {} as never }],
-  analyticsDetail: [{ type: 'analyticsDetail', selection: {} as never, ref: { kind: 'metric', id: 'x' } as never }],
-  analyticsProposal: [{ type: 'analyticsProposal', id: 'p1', decision: 'accept' }],
   openAgent: [{ type: 'openAgent', id: 'a1' }],
   saveAgent: [{ type: 'saveAgent', agent: { name: 'PO', role: 'Owns the backlog', scope: { kind: 'global' }, provider: 'claude' }, requestId: 'r1' }],
   deleteAgent: [{ type: 'deleteAgent', id: 'a1' }],
@@ -160,7 +157,6 @@ const DASHBOARD: Samples<DashboardToHost> = {
 
 const CONVERSATION: Samples<ConversationToHost> = {
   ready: [{ type: 'ready' }],
-  closeDetail: [{ type: 'closeDetail' }],
   delegationOfferDecision: [{ type: 'delegationOfferDecision', offerId: 'o1', outcome: 'accepted' }],
   send: [{ type: 'send', text: 'synthetic', requestId: 's1', sessionKey: KEY }],
   cancelSend: [{ type: 'cancelSend' }],

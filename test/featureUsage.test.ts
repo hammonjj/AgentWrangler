@@ -121,6 +121,15 @@ describe('feature usage in the report', () => {
     expect(text.indexOf('route.missions')).toBeLessThan(text.indexOf('cli.sessions'));
   });
 
+  it('keeps a removed feature\'s history and notes the removal (#220)', () => {
+    const s = summarizeAttention([use('a', 'route.analytics', at - 1000), use('b', 'route.jobs', at - 1000)], { since: 0, until: at });
+    const text = formatAttentionSummary(s);
+    expect(text).toMatch(/route\.analytics\s+1/);
+    expect(text).toContain('route.analytics: the Analytics page was removed (#220)');
+    // No history, no note: the report for a fleet that never used it is unchanged.
+    expect(formatAttentionSummary(summarizeAttention([use('c', 'route.jobs', at - 1000)], { since: 0, until: at }))).not.toContain('Removed features');
+  });
+
   it('says so when nothing was recorded', () => {
     const s = summarizeAttention([use('a', 'route.jobs', at - 1000)], { since: 0, until: at });
     expect(formatAttentionSummary({ ...s, features: {} })).toContain('none recorded');

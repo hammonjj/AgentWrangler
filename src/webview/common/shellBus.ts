@@ -43,8 +43,6 @@ export interface TableViewAnnouncement {
   user: boolean;
   /** The table has had a snapshot, so it knows whether Missions exists. */
   settled: boolean;
-  /** Missions and Analytics exist: orchestration is on. */
-  hasMissions: boolean;
 }
 
 const tableViewShown = topic<TableViewAnnouncement>();

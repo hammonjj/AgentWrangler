@@ -29,7 +29,6 @@ import type { ConversationToHost, HostToConversation } from '../../shared/messag
 import { audioExtension, dictationUploadProblem } from '../../shared/webCapabilities';
 import type { Disposable } from '../../core/events';
 import type { DelegationAction, DelegationView, ProposalDecision, TaskProposalView, TaskView, TaskViewAction } from '../../shared/orchestration/taskView';
-import type { AnalyticsDetail } from '../../shared/orchestration/analyticsView';
 import { displayTitle, type AgentSession, type SessionStatus } from '../../shared/model';
 import type { PermissionDecisionOutcome, SessionActions } from '../actions';
 import { sessionRef, type AccessRequest, type BoundAccess } from '../../core/access';
@@ -157,8 +156,6 @@ export class ConversationHost {
   private ownsDictation = false;
   /** A `dictateAudio` upload from this pane is being transcribed. */
   private uploadBusy = false;
-  /** Drawn in place of the conversation until the next session is shown (#49). */
-  private detail?: AnalyticsDetail;
 
   constructor(
     private webview: PaneChannel,
@@ -308,8 +305,6 @@ export class ConversationHost {
    */
   show(key: string): void {
     if (this.binding?.kind === 'store' && this.binding.key === key) {
-      // Back from a detail to the conversation it replaced.
-      if (this.leaveDetail() && this.ready) void this.sendInit();
       return;
     }
     const agentId = agentIdOfDraftKey(key);
@@ -377,28 +372,9 @@ export class ConversationHost {
   /** Point the pane at a session we are running, possibly before it has an id or a store entry. */
   showSession(handle: SessionHandle): void {
     if (this.binding?.kind === 'live' && this.binding.handle === handle) {
-      if (this.leaveDetail() && this.ready) void this.sendInit();
       return;
     }
     this.bind({ kind: 'live', handle }, liveSessionRow(handle, this.store));
-  }
-
-  /**
-   * Show something that is not a session: an analytics item's breakdown and
-   * evidence (#49). The binding is kept, so the conversation keeps streaming
-   * underneath and comes back on the next row click; the pane draws the detail
-   * over it until then.
-   */
-  showDetail(detail: AnalyticsDetail): void {
-    this.detail = detail;
-    if (this.ready) this.post({ type: 'analyticsDetail', detail });
-  }
-
-  /** Drop the detail, if one is showing. True when there was one. */
-  private leaveDetail(): boolean {
-    const had = this.detail !== undefined;
-    this.detail = undefined;
-    return had;
   }
 
   dispose(): void {
@@ -415,7 +391,6 @@ export class ConversationHost {
   // ---- internals ----
 
   private bind(binding: Binding, session: AgentSession): void {
-    this.detail = undefined;
     this.clearPending();
     if (this.session?.sessionId !== session.sessionId || this.session?.provider !== session.provider) this.pendingSend?.abort();
     this.archiveText.clear();
@@ -655,12 +630,6 @@ export class ConversationHost {
           return;
         }
         await this.sendInit();
-        // A reloaded pane that was showing a detail shows it again, over the conversation.
-        if (this.detail) this.post({ type: 'analyticsDetail', detail: this.detail });
-        return;
-      case 'closeDetail':
-        // The pane already went back on its own; a reload must not bring the detail back.
-        this.leaveDetail();
         return;
       case 'delegationOfferDecision':
         this.suggestion.decide(m.offerId, m.outcome);
@@ -1136,7 +1105,6 @@ export function conversationRequest(m: ConversationToHost, key: string | undefin
     case 'fileSuggest':
     case 'dropPaths':
       return { action: 'view.read', resource: sessionRef(key) };
-    case 'closeDetail':
     case 'openInTab':
       return { action: 'session.open', resource: sessionRef(key) };
     case 'openAttempt':

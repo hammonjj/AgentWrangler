@@ -15,8 +15,6 @@ import { sessionRef, type AccessRequest, type ActionName, type BoundAccess, type
 import { currentRequest, runInRequest } from '../core/requestScope';
 import type { TaskBadge } from '../shared/orchestration/taskView';
 import type { MissionOp, MissionsSnapshot } from '../shared/orchestration/missionView';
-import { parseDecision, type RoutingProposalDecision } from '../shared/orchestration/proposalsView';
-import { parseRef, parseSelection, type AnalyticsRef, type AnalyticsSelection, type AnalyticsView } from '../shared/orchestration/analyticsView';
 import { displayTitle, GLOBAL_PROJECT_DIR, type AgentSession, type HookHealth, type ProjectDTO } from '../shared/model';
 import { checkoutRootFor } from '../core/checkout';
 import { occupantsOf, occupiesCheckout, sharedCheckouts, type CheckoutEntry } from '../core/sharedCheckout';
@@ -135,26 +133,6 @@ export interface MissionSource {
   onDidRequestShow?(listener: (missionId?: string) => void): Disposable;
 }
 
-/**
- * The Analytics view (#49), behind an interface for the same reason as the
- * others: the dashboard forwards the pane's selection and clicks, and posts
- * back what `analyticsView.ts` made of the telemetry. It reads; nothing here
- * writes a record.
- */
-export interface AnalyticsSource {
-  view(selection: AnalyticsSelection): AnalyticsView;
-  /** Open this item's breakdown and evidence in the conversation pane. */
-  showDetail(selection: AnalyticsSelection, ref: AnalyticsRef): void;
-  /**
-   * A person's decision on a routing proposal or an accepted rule (#52). The
-   * only write the view makes, and only ever from a click. Accepting a
-   * proposal the corpus veto refuses does nothing.
-   */
-  decideProposal(id: string, decision: RoutingProposalDecision): void;
-  /** The telemetry grew: a view on screen is stale. */
-  onDidChange(listener: () => void): Disposable;
-}
-
 /** Starting a conversation is the extension's job, not the dashboard's; it only asks. */
 export interface ConversationLauncher {
   newConversation(cwd: string, provider?: 'claude' | 'codex'): Promise<unknown>;
@@ -187,7 +165,6 @@ export class DashboardHost {
     private access: BoundAccess,
     private tasks?: TaskBadgeSource,
     private missions?: MissionSource,
-    private analytics?: AnalyticsSource,
     /** Durable agents (#179). */
     private agents?: AgentDirectory,
     /** Scheduled jobs (#166). */
@@ -242,30 +219,9 @@ export class DashboardHost {
     if (this.agents) this.subs.push(this.agents.onDidChange(() => this.pushSnapshot()));
     // A job saved, turned on or off, or a run recorded.
     if (this.jobs) this.subs.push(this.jobs.onDidChange(() => this.pushSnapshot()));
-    // Only a pane showing Analytics has asked; the others are not sent a view they would discard.
-    if (this.analytics) this.subs.push(this.analytics.onDidChange(() => this.pushAnalyticsSoon()));
-  }
-
-  /** The Analytics selection the pane last sent; absent until it shows the view. */
-  private analyticsSelection?: AnalyticsSelection;
-  private analyticsTimer?: ReturnType<typeof setTimeout>;
-
-  private pushAnalytics(): void {
-    if (!this.analytics || !this.analyticsSelection) return;
-    void this.webview.postMessage({ type: 'analytics', view: this.analytics.view(this.analyticsSelection) } satisfies HostToDashboard);
-  }
-
-  /** Records arrive in bursts (an attempt's end writes several): one recompute per burst. */
-  private pushAnalyticsSoon(): void {
-    if (!this.analyticsSelection || this.analyticsTimer) return;
-    this.analyticsTimer = setTimeout(() => {
-      this.analyticsTimer = undefined;
-      this.pushAnalytics();
-    }, 500);
   }
 
   dispose(): void {
-    if (this.analyticsTimer) clearTimeout(this.analyticsTimer);
     for (const s of this.subs) s.dispose();
     this.subs = [];
   }
@@ -567,20 +523,6 @@ export class DashboardHost {
       case 'parkReviewed':
         this.actions.parkReviewed();
         break;
-      case 'analyticsQuery':
-        this.analyticsSelection = parseSelection(m.selection);
-        this.pushAnalytics();
-        break;
-      case 'analyticsDetail': {
-        const ref = parseRef(m.ref);
-        if (ref) this.analytics?.showDetail(parseSelection(m.selection), ref);
-        break;
-      }
-      case 'analyticsProposal': {
-        const decision = parseDecision(m.decision);
-        if (decision && typeof m.id === 'string') this.analytics?.decideProposal(m.id, decision);
-        break;
-      }
       case 'openAgent':
         if (typeof m.id === 'string') this.agents?.open(m.id);
         break;
@@ -751,7 +693,6 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
     case 'ready':
     case 'refresh':
     case 'refreshProjects':
-    case 'analyticsQuery':
       return { action: 'view.read' };
     case 'rowClick':
       return { action: 'session.open', resource: sessionRef(m.key) };
@@ -764,8 +705,6 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
       return { action: 'session.decide', resource: sessionRef(m.key) };
     case 'openExternal':
       return { action: 'host.open' };
-    case 'analyticsDetail':
-      return { action: 'session.open' };
     case 'installHooks':
       return { action: 'hooks.install' };
     case 'muteNotifications':
@@ -791,8 +730,6 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
       return { action: 'sessions.pauseAll' };
     case 'parkReviewed':
       return { action: 'sessions.parkReviewed' };
-    case 'analyticsProposal':
-      return { action: 'routing.decide', resource: typeof m.id === 'string' ? { kind: 'proposal', id: m.id } : undefined };
     // Opening an agent shows a conversation and starts nothing: the first
     // message does, and that is a `session.start` of its own.
     case 'openAgent':

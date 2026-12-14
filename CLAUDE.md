@@ -42,7 +42,7 @@ checks), and `HostServices` has one implementation, `src/node/nodeHost.ts`.
 - `aw web open` — open the workbench (`http://127.0.0.1:7391/`) in the default browser, signed
   in. Routes are in the hash: `#/agents` (durable agents), `#/inbox` (the triage
   Inbox; bare `#/` too while `inbox.enabled` is on), `#/sessions` (*All sessions*, the session
-  table; bare `#/` when the Inbox is off), `#/c/<key>`, `#/jobs` (scheduled jobs), `#/missions`, `#/analytics`, `#/preferences`. `aw web url` prints the link instead and refuses in an agent's shell, as do
+  table; bare `#/` when the Inbox is off), `#/c/<key>`, `#/jobs` (scheduled jobs), `#/missions`, `#/preferences`. `aw web url` prints the link instead and refuses in an agent's shell, as do
   `aw web pair` and `aw web devices revoke`.
 
 ## Branches and worktrees

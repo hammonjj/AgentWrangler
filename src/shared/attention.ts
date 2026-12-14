@@ -46,6 +46,7 @@ export type NotifyChannel = 'tab' | 'mac' | 'push';
 /** A channel as a record names it: records written while Discord existed may still say `discord`. */
 export type RecordedNotifyChannel = NotifyChannel | 'discord';
 export type PaneVia = 'row' | 'notification' | 'keyboard' | 'deeplink' | 'auto-ask' | 'new-tab' | 'back' | 'other';
+/** `analytics` is only in old records: the page was removed (#220), and a tab no longer reports it. */
 export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'missions' | 'analytics' | 'preferences' | 'conversation' | 'inbox';
 export type TabState = 'visible' | 'hidden' | 'focus' | 'blur';
 export type FeatureVia = 'route' | 'cli';

@@ -4,6 +4,7 @@ import {
   backRoute,
   formatRoute,
   initialRouterState,
+  isRemovedRoute,
   layoutFor,
   parseRoute,
   routerStep,
@@ -34,7 +35,8 @@ describe('routes in the URL', () => {
     ['#/agents', { kind: 'agents' }],
     ['#/missions', { kind: 'missions' }],
     ['#/jobs', { kind: 'jobs' }],
-    ['#/analytics/', { kind: 'analytics' }],
+    // Removed (#220): an old bookmark opens the home route.
+    ['#/analytics/', { kind: 'sessions' }],
     ['#/preferences', { kind: 'preferences' }],
     ['#/preferences/pair', { kind: 'pair' }],
     ['#/connect', { kind: 'connect' }],
@@ -46,13 +48,18 @@ describe('routes in the URL', () => {
     expect(parseRoute(hash)).toEqual(route);
   });
 
+  it('sends the removed Analytics route to the home route, and says so', () => {
+    expect(parseRoute('#/analytics', 'inbox')).toEqual({ kind: 'inbox' });
+    expect(isRemovedRoute('#/analytics')).toBe(true);
+    expect(isRemovedRoute('#/jobs')).toBe(false);
+  });
+
   it('round-trips every route, including keys with characters a path would split on', () => {
     const routes: AppRoute[] = [
       { kind: 'agents' },
       { kind: 'sessions' },
       { kind: 'missions' },
       { kind: 'jobs' },
-      { kind: 'analytics' },
       { kind: 'preferences' },
       { kind: 'pair' },
       { kind: 'connect' },
@@ -73,11 +80,7 @@ describe('layout', () => {
     expect(surfaceFor({ kind: 'conversation', key: 'k' }, 'split')).toBe('split');
     expect(surfaceFor({ kind: 'missions' }, 'split')).toBe('split');
     expect(surfaceFor({ kind: 'conversation', key: 'k' }, 'single')).toBe('conversation');
-    expect(surfaceFor({ kind: 'analytics' }, 'single')).toBe('analytics');
-    expect(surfaceFor({ kind: 'analytics' }, 'split')).toBe('analytics');
-    // An item's detail from Analytics takes the window; it does not reopen the split.
-    expect(surfaceFor({ kind: 'conversation' }, 'split', 'analytics')).toBe('conversation');
-    expect(surfaceFor({ kind: 'conversation' }, 'split', 'sessions')).toBe('split');
+    expect(surfaceFor({ kind: 'conversation' }, 'split')).toBe('split');
     expect(surfaceFor({ kind: 'preferences' }, 'split')).toBe('page');
     expect(surfaceFor({ kind: 'pair' }, 'single')).toBe('page');
     expect(surfaceFor({ kind: 'connect' }, 'split')).toBe('page');
@@ -173,7 +176,7 @@ describe('the router', () => {
     expect(rekey.effects).toEqual([{ type: 'history', mode: 'replace', route: { kind: 'conversation', key: 'real-1' } }]);
   });
 
-  it('a conversation with no key in the URL (an analytics detail) is named once one shows', () => {
+  it('a conversation with no key in the URL is named once one shows', () => {
     const s = run([{ type: 'start', route: { kind: 'sessions' } }, { type: 'navigate', target: 'conversation' }]).state;
     expect(s.route).toEqual({ kind: 'conversation' });
     const shown = run([{ type: 'conversationShown', key: 'K' }], s);
@@ -190,9 +193,9 @@ describe('the router', () => {
     const s = run([
       { type: 'start', route: { kind: 'sessions' } },
       { type: 'tableViewShown', view: 'sessions', user: false, settled: true },
-      { type: 'tableViewShown', view: 'analytics', user: true, settled: true },
+      { type: 'tableViewShown', view: 'jobs', user: true, settled: true },
     ]);
-    expect(s.effects.filter((e) => e.type !== 'tableView')).toEqual([{ type: 'history', mode: 'push', route: { kind: 'analytics' } }]);
+    expect(s.effects.filter((e) => e.type !== 'tableView')).toEqual([{ type: 'history', mode: 'push', route: { kind: 'jobs' } }]);
   });
 
   it('a table that falls back on its own (no orchestration) replaces the URL once it knows', () => {

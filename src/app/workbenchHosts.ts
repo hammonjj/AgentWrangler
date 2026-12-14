@@ -57,7 +57,6 @@ export function createWorkbenchHosts(
     access,
     app.taskPanes,
     app.missions,
-    app.analytics,
     app.agents,
     app.jobs,
     app.notices,
