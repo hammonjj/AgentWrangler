@@ -226,8 +226,6 @@ export type DashboardToHost =
    * protected is the account's, not this window's.
    */
   | { type: 'pauseAll'; pause: boolean }
-  /** The Inbox footer's *Park everything reviewed* (#210, W7): every reviewed session in *Your turn*. */
-  | { type: 'parkReviewed' }
   /** An agent row (#179): show its continuing conversation. Starts nothing; the first message does. */
   | { type: 'openAgent'; id: string }
   /** The agent form: create (`id` absent) or edit. Answered with `agentSaved`. */

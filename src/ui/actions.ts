@@ -143,6 +143,4 @@ export interface SessionActions {
    */
   park(key: string, by?: ReadBy): ParkOutcome;
   unpark(key: string, by?: ReadBy): ParkOutcome;
-  /** *Park everything reviewed* (W7): every reviewed session in *Your turn*. How many it parked. */
-  parkReviewed(): number;
 }

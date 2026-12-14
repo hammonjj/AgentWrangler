@@ -4,9 +4,9 @@ import { AttentionRecorder } from '../src/core/telemetry/attentionRecorder';
 import type { AttentionRecord } from '../src/shared/attention';
 import { inboxGroupOfSession } from '../src/shared/inbox';
 import type { AgentSession, SessionDTO, SessionStatus } from '../src/shared/model';
-import { autoParkAt, canPark, idleMsOf, sweepable, unparkedBy, wakesPark } from '../src/shared/parking';
+import { autoParkAt, canPark, idleMsOf, unparkedBy, wakesPark } from '../src/shared/parking';
 import { parkMenuItems, rowMenuItems } from '../src/shared/rowMenu';
-import { sweepableCount } from '../src/webview/dashboard/inbox';
+import { inboxHtml } from '../src/webview/dashboard/inbox';
 import { agentShellRefusal, parseArgs } from '../src/cli/args';
 import { SETTINGS } from '../src/shared/settings';
 
@@ -29,16 +29,6 @@ describe('parking rules (shared/parking.ts)', () => {
     expect(canPark(s('waiting', { pendingQuestion: { requestId: 'q' } as never }))).toBe(false);
   });
 
-  it('sweepable: reviewed rows still in Your turn only (W7)', () => {
-    const fresh = s('done', { lastActivityAt: NOW - 5 * MIN });
-    expect(sweepable(fresh, { read: 'reviewed' }, NOW, 120)).toBe(true);
-    expect(sweepable(fresh, { read: 'unread' }, NOW, 120)).toBe(false);
-    expect(sweepable(fresh, { read: 'reviewed', parked: true }, NOW, 120)).toBe(false);
-    expect(sweepable(s('busy'), { read: 'reviewed' }, NOW, 120)).toBe(false);
-    expect(sweepable(s('blocked'), { read: 'reviewed' }, NOW, 120)).toBe(false);
-    // Already parked by the idle rule: nothing to sweep.
-    expect(sweepable(s('done', { lastActivityAt: NOW - 3 * HOUR }), { read: 'reviewed' }, NOW, 120)).toBe(false);
-  });
 
   it('wakesPark: working or asking', () => {
     expect(wakesPark(s('busy'))).toBe(true);
@@ -249,24 +239,6 @@ describe('ReadStateService parking (#210)', () => {
     expect(t.log()).toEqual(['session.parked manual 5m', 'session.unparked woke 5m']);
   });
 
-  it('W7: Park everything reviewed parks only reviewed, non-busy, non-asking sessions', () => {
-    const t = rig();
-    const reviewed1 = s('done', { sessionId: 'r1', lastActivityAt: NOW - 5 * MIN });
-    const reviewed2 = s('waiting', { sessionId: 'r2', lastActivityAt: NOW - 50 * MIN });
-    const unread = s('done', { sessionId: 'u1', lastActivityAt: NOW - 5 * MIN });
-    const busy = s('busy', { sessionId: 'w1' });
-    const asking = s('blocked', { sessionId: 'a1' });
-    const autoParked = s('done', { sessionId: 'p1', lastActivityAt: NOW - 4 * HOUR });
-    t.svc.observe([reviewed1, reviewed2, { ...unread, status: 'busy' }, busy, asking, autoParked]);
-    t.svc.observe([reviewed1, reviewed2, unread, busy, asking, autoParked]);
-    expect(t.svc.view(unread.key).read).toBe('unread');
-    t.records.length = 0;
-    expect(t.svc.parkReviewed({ client: 'lan' })).toBe(2);
-    expect([reviewed1, reviewed2, unread, busy, asking, autoParked].map((x) => t.group(x))).toEqual(['parked', 'parked', 'turn', 'running', 'decision', 'parked']);
-    expect(t.log()).toEqual(['session.parked sweep 5m', 'session.parked sweep 50m']);
-    expect(t.records.every((r) => r.client === 'lan')).toBe(true);
-    expect(t.svc.parkReviewed()).toBe(0);
-  });
 
   it('Unpark brings it back to Your turn unread, so the idle rule does not take it straight back', () => {
     const t = rig();
@@ -357,7 +329,7 @@ describe('park controls', () => {
     expect(rowMenuItems(dto({}), ctx).map((i) => i.action)).toEqual(expect.arrayContaining(['markUnread', 'park']));
   });
 
-  it('the Inbox footer counts what Park everything reviewed would take, across projects', () => {
+  it('the Inbox has no park-everything button or footer menu (#224), however much is reviewed', () => {
     const list = [
       dto({ sessionId: 'a', key: 'claude:a', lastActivityAt: NOW - 5 * MIN }),
       dto({ sessionId: 'b', key: 'claude:b', projectName: 'other', lastActivityAt: NOW - 5 * MIN }),
@@ -365,7 +337,8 @@ describe('park controls', () => {
       dto({ sessionId: 'd', key: 'claude:d', status: 'busy' }),
       dto({ sessionId: 'e', key: 'claude:e', lastActivityAt: NOW - 3 * HOUR }),
     ];
-    expect(sweepableCount(list, { parkAfterMinutes: 120 }, NOW)).toBe(2);
+    const html = inboxHtml(list, { parkAfterMinutes: 120 }, { now: NOW, ui: { filter: {}, foldOpen: false } });
+    expect(html).not.toMatch(/parkall|footmenu|Park everything/);
   });
 
   it('aw park / aw unpark parse, and are refused in an agent shell', () => {

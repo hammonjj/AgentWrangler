@@ -922,7 +922,7 @@ function formatAttentionV2(s: AttentionSummary): string[] {
   out.push('', 'Parking (parked sessions over time; parks and wakes)');
   out.push(`  parked    ${countDist(pk.parked)}`);
   out.push(`  visible in the Inbox (live − parked) ${countDist(pk.visible)}; live ${countDist(s.load.live)}`);
-  out.push(`  parked by: ${counts(pk.parks)}; unparked by: ${counts(pk.unparks)}; parked sessions that woke: ${pk.woke}`);
+  out.push(`  parked by: ${counts(pk.parks)}; unparked by: ${counts(pk.unparks)}; parked sessions that woke: ${pk.woke} (park-by-sweep removed 2026-12-14, #224)`);
 
   const g = s.glances;
   out.push('', 'Glances (opens under 10 s next to row peeks)');

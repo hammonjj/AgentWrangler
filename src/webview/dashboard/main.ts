@@ -2377,18 +2377,6 @@ app.addEventListener('click', (e) => {
       render();
       return;
     }
-    // The footer's ⋯ menu and its *Park everything reviewed* (#210).
-    if (intent?.type === 'footMenu') {
-      inboxUi.footMenuOpen = !inboxUi.footMenuOpen;
-      render();
-      return;
-    }
-    if (intent?.type === 'parkReviewed') {
-      inboxUi.footMenuOpen = false;
-      post({ type: 'parkReviewed' });
-      render();
-      return;
-    }
     if (intent?.type === 'filter') {
       if (inboxUi.filter.project === intent.project) return;
       inboxUi.filter = intent.project !== undefined ? { project: intent.project } : {};

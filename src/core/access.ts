@@ -181,8 +181,6 @@ export const ACTIONS = {
   /** Parking (#210): put a finished session away, or bring it back. A view state: no process stops. */
   'session.park': 'mutate',
   'session.unpark': 'mutate',
-  /** *Park everything reviewed* (#210, W7). */
-  'sessions.parkReviewed': 'mutate',
   'sessions.pauseAll': 'mutate',
   'hooks.install': 'mutate',
   /** Take Agent Wrangler's block out of Claude Code's settings (#146). */

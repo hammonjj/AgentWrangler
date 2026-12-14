@@ -2815,7 +2815,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
     // Parking (#210): a view state in the read state; no process stops.
     park: (key, by) => readState.park(key, clientReadBy(by), { client: clientOf(currentRequest()) }),
     unpark: (key, by) => readState.unpark(key, clientReadBy(by), { client: clientOf(currentRequest()) }),
-    parkReviewed: () => readState.parkReviewed({ client: clientOf(currentRequest()) }),
   };
 
   // One microphone, so one recorder for the whole process however many panes are open.
