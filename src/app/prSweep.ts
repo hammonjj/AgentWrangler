@@ -18,7 +18,7 @@
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { KeyValueStorage } from '../core/archive';
+import type { KeyValueStorage } from '../core/keyValueStorage';
 import { Emitter, type Disposable, type Listener } from '../core/events';
 import { toolPath } from '../core/toolPath';
 import type { HostNotice } from '../host/hostServices';

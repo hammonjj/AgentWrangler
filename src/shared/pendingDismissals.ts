@@ -10,7 +10,7 @@
  * with `ok: false`, which also carries the error the user is shown).
  *
  * A pending dismissal ends when the snapshot itself shows the outcome — the
- * session ended (`dismiss`) or archived (`dismissHide`) — or when the host said
+ * session ended — or when the host said
  * it failed, or after `MAX_AGE_MS` with neither, so a row never stays hidden on
  * the pane's word alone.
  *
@@ -24,10 +24,7 @@
  */
 import type { SessionDTO } from './model';
 
-export type DismissKind = 'dismiss' | 'dismissHide';
-
 interface Pending {
-  kind: DismissKind;
   at: number;
 }
 
@@ -39,16 +36,12 @@ export function canDismissAhead(s: SessionDTO): boolean {
   return s.status !== 'busy' && s.status !== 'stuck' && s.status !== 'blocked';
 }
 
-/** Whether the snapshot already shows what the × asked for. */
-function reached(s: SessionDTO, kind: DismissKind): boolean {
-  return kind === 'dismiss' ? s.status === 'ended' || s.archived === true : s.archived === true;
-}
 
 export class PendingDismissals {
   private readonly byKey = new Map<string, Pending>();
 
-  begin(key: string, kind: DismissKind, now: number = Date.now()): void {
-    this.byKey.set(key, { kind, at: now });
+  begin(key: string, now: number = Date.now()): void {
+    this.byKey.set(key, { at: now });
   }
 
   /** The host said the close did not go through: the row comes back. True if one was pending. */
@@ -69,7 +62,7 @@ export class PendingDismissals {
     const byKey = new Map(sessions.map((s) => [s.key, s]));
     for (const [key, p] of this.byKey) {
       const s = byKey.get(key);
-      if (!s || reached(s, p.kind) || now - p.at > MAX_AGE_MS) this.byKey.delete(key);
+      if (!s || s.status === 'ended' || now - p.at > MAX_AGE_MS) this.byKey.delete(key);
     }
   }
 
@@ -79,7 +72,7 @@ export class PendingDismissals {
     return sessions.map((s): SessionDTO => {
       const p = this.byKey.get(s.key);
       if (!p) return s;
-      return p.kind === 'dismiss' ? { ...s, status: 'ended' } : { ...s, archived: true };
+      return { ...s, status: 'ended' };
     });
   }
 }

@@ -8,7 +8,7 @@ export type Command =
   | { kind: 'help' }
   | { kind: 'version' }
   | { kind: 'status'; json: boolean }
-  | { kind: 'sessions'; json: boolean; all: boolean }
+  | { kind: 'sessions'; json: boolean }
   | { kind: 'session'; json: boolean; ref: string }
   | { kind: 'attach'; ref: string }
   /** `text` undefined: read it from stdin (`aw send <id> -`). */
@@ -101,7 +101,7 @@ export const USAGE = `aw — Agent Wrangler from a terminal
 
 Usage:
   aw status                 what Agent Wrangler is doing (works with the app quit)
-  aw sessions [--all]       the sessions in the table (--all: archived too; works with the app quit)
+  aw sessions               the sessions in the table (works with the app quit)
   aw session <id>           one session in detail
   aw attach <id>            follow a session Agent Wrangler runs, read-only (Ctrl-C to stop)
   aw send <id> <text…>      send a message to a session Agent Wrangler runs ("-" reads stdin)
@@ -153,7 +153,7 @@ Usage:
   aw child read <id> [--last N]  a child's newest messages (default 20)
   aw child send <id> <text…>     message a child ("-" reads stdin); an idle one resumes
   aw child stop <id> [--force]   stop a child's process (--force: even mid-turn)
-  aw child done <id> [--discard] once you merged its branch: remove its worktree and archive
+  aw child done <id> [--discard] once you merged its branch: remove its worktree and finish
                             it. Refuses while its branch is unmerged or its tree is dirty
                             (--discard: throw that work away; an unmerged branch is kept)
   aw job add <name…> --at HH:MM --prompt "<text>"   create a scheduled job. It is created OFF:
@@ -238,7 +238,7 @@ export function parseArgs(argv: readonly string[]): Command | { error: string } 
       return allowed('--json') ?? { kind: 'status', json };
     case 'sessions':
     case 'ls':
-      return allowed('--json', '--all') ?? { kind: 'sessions', json, all: flags.has('--all') };
+      return allowed('--json') ?? { kind: 'sessions', json };
     case 'session':
     case 'show':
       return allowed('--json') ?? needRef() ?? { kind: 'session', json, ref: rest[0] };

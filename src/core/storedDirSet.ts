@@ -1,4 +1,4 @@
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 import { Emitter, type Disposable, type Listener } from './events';
 
 /**

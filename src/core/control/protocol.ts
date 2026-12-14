@@ -112,7 +112,6 @@ export interface ControlSession extends ControlSessionRef {
   model?: string;
   pid?: number;
   lastActivityAt: number;
-  archived: boolean;
   runBy: RunBy;
   /** What a blocked session is waiting on: usually a tool name. */
   blockedOn?: string;
@@ -131,7 +130,7 @@ export interface ControlStatusResult {
   build: string;
   appPid: number;
   startedAt: number;
-  /** Sessions shown in the table (archived ones excluded), by status. */
+  /** Sessions shown in the table, by status. */
   byStatus: Partial<Record<ControlStatus, number>>;
   /**
    * What needs you (#204, triage inbox D1): the number the browser tab's title and favicon show.
@@ -144,10 +143,6 @@ export interface ControlStatusResult {
   remote?: { ok: boolean; lines: string[] };
 }
 
-export interface ControlSessionsParams {
-  /** Include archived rows. */
-  all?: boolean;
-}
 
 export interface ControlSessionsResult {
   sessions: ControlSession[];

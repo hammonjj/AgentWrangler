@@ -36,7 +36,7 @@ class FakeChanges {
   }
 }
 
-const none = { isArchived: () => false, isPaused: () => false };
+const none = { isPaused: () => false };
 
 function sourceOf(...sessions: AgentSession[]): FakeSource {
   const source = new FakeSource();
@@ -50,17 +50,15 @@ describe('decorateSession', () => {
     expect(decorateSession(s, none)).toBe(s);
   });
 
-  it('sets archived by key and paused by pid', () => {
+  it('sets paused by pid', () => {
     const decorated = decorateSession(session(), {
-      isArchived: (key) => key === 'claude:sess-a',
       isPaused: (pid) => pid === 4242,
     });
-    expect(decorated).toMatchObject({ archived: true, paused: true });
+    expect(decorated).toMatchObject({ paused: true });
   });
 
   it('writes undefined rather than false, as the dashboard always has', () => {
-    const decorated = decorateSession(session(), { isArchived: () => true, isPaused: () => false });
-    expect(decorated.archived).toBe(true);
+    const decorated = decorateSession(session(), { isPaused: () => false });
     expect('paused' in decorated && decorated.paused).toBeFalsy();
     expect(decorated.paused).toBeUndefined();
   });
@@ -69,7 +67,7 @@ describe('decorateSession', () => {
     // An ended session has no pid. `PauseService.isPaused(undefined)` answers
     // false, and the decorator's job is to ask rather than to guess first.
     const seen: (number | undefined)[] = [];
-    decorateSession(session({ pid: undefined }), { isArchived: () => false, isPaused: (pid) => (seen.push(pid), false) });
+    decorateSession(session({ pid: undefined }), { isPaused: (pid) => (seen.push(pid), false) });
     expect(seen).toEqual([undefined]);
   });
 });
@@ -121,25 +119,25 @@ describe('DecoratedSessions', () => {
   it('decorates what the source holds, live', () => {
     const source = new FakeSource();
     source.sessions = [session()];
-    const archived = new Set<string>();
-    const view = new DecoratedSessions(source, { isArchived: (k) => archived.has(k), isPaused: () => false });
+    const paused = new Set<number | undefined>();
+    const view = new DecoratedSessions(source, { isPaused: (pid) => paused.has(pid) });
 
-    expect(view.sessions[0].archived).toBeUndefined();
-    archived.add('claude:sess-a');
-    expect(view.sessions[0].archived).toBe(true);
+    expect(view.sessions[0].paused).toBeUndefined();
+    paused.add(session().pid);
+    expect(view.sessions[0].paused).toBe(true);
     view.dispose();
   });
 
   it('fires on the source and on every change source it was given', () => {
     const source = new FakeSource();
-    const archive = new FakeChanges();
+    const second = new FakeChanges();
     const pause = new FakeChanges();
-    const view = new DecoratedSessions(source, none, [archive, pause]);
+    const view = new DecoratedSessions(source, none, [second, pause]);
 
     let fired = 0;
     view.onDidUpdate(() => (fired += 1));
     source.fire();
-    archive.fire();
+    second.fire();
     pause.fire();
     expect(fired).toBe(3);
     view.dispose();

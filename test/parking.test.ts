@@ -20,12 +20,11 @@ function s(status: SessionStatus, over: Partial<AgentSession> = {}): AgentSessio
 }
 
 describe('parking rules (shared/parking.ts)', () => {
-  it('canPark: a live finished turn, not paused, archived or asking', () => {
+  it('canPark: a live finished turn, not paused or asking', () => {
     expect(canPark(s('done'))).toBe(true);
     expect(canPark(s('waiting', { read: 'unread' }))).toBe(true);
     for (const status of ['busy', 'stuck', 'blocked', 'ended'] as const) expect(canPark(s(status))).toBe(false);
     expect(canPark(s('done', { paused: true }))).toBe(false);
-    expect(canPark(s('done', { archived: true }))).toBe(false);
     expect(canPark(s('waiting', { pendingQuestion: { requestId: 'q' } as never }))).toBe(false);
   });
 
@@ -282,13 +281,13 @@ describe('ReadStateService parking (#210)', () => {
     expect(t.log().at(-1)).toBe('session.parked auto 180m');
   });
 
-  it('archiving or ending a parked session writes no unpark', () => {
+  it('ending a parked session writes no unpark', () => {
     const t = rig();
     const a = s('done', { sessionId: 'x1', lastActivityAt: NOW - 3 * HOUR });
     const b = s('done', { sessionId: 'x2', lastActivityAt: NOW - 3 * HOUR });
     t.svc.observe([a, b]);
-    t.svc.observe([{ ...a, archived: true }, { ...b, status: 'ended' }]);
-    expect(t.log()).toEqual(['session.parked auto 180m', 'session.parked auto 180m', 'read reviewed:archive']);
+    t.svc.observe([a, { ...b, status: 'ended' }]);
+    expect(t.log()).toEqual(['session.parked auto 180m', 'session.parked auto 180m']);
   });
 
   it('records carry exactly the §8.2 fields', () => {

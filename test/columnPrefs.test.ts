@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { KeyValueStorage } from '../src/core/archive';
+import type { KeyValueStorage } from '../src/core/keyValueStorage';
 import { ColumnPrefsService } from '../src/core/columnPrefs';
 
 function fakeStorage(initial: unknown = {}): KeyValueStorage & { saved: unknown } {

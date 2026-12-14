@@ -328,11 +328,11 @@ describe('withHostedPermission', () => {
 
   it('leaves a session without one alone (identity preserved)', () => {
     expect(withHostedPermission(row, undefined)).toBe(row);
-    expect(decorateSession(row, { isArchived: () => false, isPaused: () => false, pendingPermission: () => undefined })).toBe(row);
+    expect(decorateSession(row, { isPaused: () => false, pendingPermission: () => undefined })).toBe(row);
   });
 
   it('is applied by decorateSession, which is what the remote reads', () => {
-    const out = decorateSession(row, { isArchived: () => false, isPaused: () => false, pendingPermission: () => ({ requestId: 'r', toolName: 'Edit' }) });
+    const out = decorateSession(row, { isPaused: () => false, pendingPermission: () => ({ requestId: 'r', toolName: 'Edit' }) });
     expect(out).toMatchObject({ status: 'blocked', permissionRequestId: 'r' });
   });
 });

@@ -173,7 +173,6 @@ export const ACTIONS = {
   'session.close': 'mutate',
   'session.pause': 'mutate',
   'session.rename': 'mutate',
-  'session.archive': 'mutate',
   /** Triage read state (#203): mark a session reviewed, unread, or snooze it. Daemon-owned, shared by every client. */
   'session.markReviewed': 'mutate',
   'session.markUnread': 'mutate',

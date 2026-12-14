@@ -58,7 +58,7 @@ describe('cliFeatureName', () => {
   const name = (argv: string[]) => cliFeatureName(parseArgs(argv) as Command);
 
   it('names the command and its action, never an argument', () => {
-    expect(name(['sessions', '--all'])).toBe('cli.sessions');
+    expect(name(['sessions'])).toBe('cli.sessions');
     expect(name(['web', 'open'])).toBe('cli.web.open');
     expect(name(['daemon', 'status'])).toBe('cli.daemon.status');
     expect(name(['job', 'add', 'nightly', '--at', '09:00', '--prompt', 'secret text'])).toBe('cli.jobAdd');

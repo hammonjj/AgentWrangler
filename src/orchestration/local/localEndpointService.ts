@@ -20,7 +20,7 @@
  *   last probe in global state, so the tier map still shows them after a restart.
  */
 import { Emitter, type Disposable, type Listener } from '../../core/events';
-import type { KeyValueStorage } from '../../core/archive';
+import type { KeyValueStorage } from '../../core/keyValueStorage';
 import { isKnown, UNKNOWN, known, tierRank, type CapabilityCatalogView, type CatalogEntry } from '../../shared/orchestration/catalog';
 import { contextLimits } from '../policy/repoContext';
 import {

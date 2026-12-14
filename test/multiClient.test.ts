@@ -212,7 +212,6 @@ function dashboardHost(transport: Parameters<typeof paneChannel>[0], app: App, r
   return new DashboardHost(
     paneChannel(transport, 'dashboard'),
     app.store as never,
-    { isArchived: () => false, onDidChange: noEvent, toggle() {}, set() {} } as never,
     app.actions,
     { hookHealth: undefined, onDidChangeHookHealth: noEvent },
     { usage: {} as never, enabled: false, onDidChange: noEvent, refresh: async () => undefined },

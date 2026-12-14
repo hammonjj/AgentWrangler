@@ -14,12 +14,11 @@ import {
 const NOW = Date.UTC(2026, 11, 5, 12);
 
 describe('attentionV1 (load.sample.attention, unchanged)', () => {
-  it('counts blocked and waiting rows, not archived or other statuses, and ignores read state', () => {
+  it('counts blocked and waiting rows, not other statuses, and ignores read state', () => {
     expect(
       attentionV1([
         { status: 'blocked' },
         { status: 'waiting' },
-        { status: 'waiting', archived: true },
         { status: 'busy' },
         { status: 'done' },
         { status: 'ended' },
@@ -51,8 +50,6 @@ describe('attentionTotal (D1, #204)', () => {
       attentionTotal(
         [
           { status: 'waiting', read: 'snoozed', snoozeUntil: NOW + 60_000 },
-          { status: 'done', read: 'unread', archived: true },
-          { status: 'blocked', archived: true },
           { status: 'waiting', read: 'unread' },
         ],
         0,

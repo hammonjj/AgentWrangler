@@ -22,7 +22,7 @@
  */
 
 import { Emitter, type Disposable, type Listener } from './events';
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 import type { ModelChoice } from '../shared/conversation';
 import { HOSTED_SOURCES, type HostedSource } from '../shared/harness';
 import { applyPriceChange, parseStoredPrices, priceKeyFor, priceValueError, type PriceField, type StoredPrice } from '../shared/orchestration/modelPrices';

@@ -231,18 +231,28 @@ describe('ReadStateService', () => {
     expect(t.svc.view(KEY).read).toBe('unread');
   });
 
-  it('archiving marks it reviewed; closing (through set) does too; an ended session is gone', () => {
+  it('closing (through set) marks it reviewed; an ended session is gone', () => {
     const t = rig(undefined, { fresh: false });
     t.svc.observe([session('busy')]);
     t.svc.observe([session('done')]);
-    t.svc.observe([session('done', { archived: true })]);
-    expect(t.svc.view(KEY).read).toBe('reviewed');
-    t.svc.observe([session('busy', { archived: true })]);
-    t.svc.observe([session('done', { archived: true })]);
+    t.svc.observe([session('busy')]);
+    t.svc.observe([session('done')]);
     expect(t.svc.set(KEY, 'reviewed', 'close', { client: 'loopback' })).toBe('applied');
-    t.svc.observe([session('ended', { archived: true })]);
+    t.svc.observe([session('ended')]);
     expect(t.svc.set(KEY, 'unread', 'button')).toBe('gone');
-    expect(t.reads()).toEqual(['unread:auto', 'reviewed:archive', 'unread:auto', 'reviewed:close']);
+    expect(t.reads()).toEqual(['unread:auto', 'reviewed:close']);
+  });
+
+  it('parkArchived (Archive removal, #222): reviewed and parked, never unread, and no records', () => {
+    const t = rig(undefined, { fresh: false });
+    t.svc.observe([session('busy')]);
+    t.svc.observe([session('done')]);
+    expect(t.svc.view(KEY).read).toBe('unread');
+    expect(t.svc.parkArchived([KEY, 'claude:never-seen'])).toBe(2);
+    expect(t.svc.view(KEY).read).toBe('reviewed');
+    expect(t.svc.view(KEY).parked).toBe(true);
+    expect(t.reads()).toEqual(['unread:auto']);
+    expect(t.svc.parkArchived([])).toBe(0);
   });
 
   it('asks change nothing', () => {

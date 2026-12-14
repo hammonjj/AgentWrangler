@@ -43,19 +43,15 @@ describe('sectionOf', () => {
     },
   );
 
-  it('lets Archived win over Paused: "out of my way" is the stronger instruction', () => {
-    expect(sectionOf(session({ paused: true, archived: true }))).toBe('archived');
-  });
 
   /**
    * A paused agent is a live process you are coming back to, so it belongs
    * above the two sections that hold sessions you are done with rather than
    * among them.
    */
-  it('puts Paused above Ended, with Archived last', () => {
+  it('puts Paused above Ended, with Ended last', () => {
     expect(SECTION_ORDER.indexOf('paused')).toBeLessThan(SECTION_ORDER.indexOf('ended'));
-    expect(SECTION_ORDER.indexOf('ended')).toBe(SECTION_ORDER.length - 2);
-    expect(SECTION_ORDER.indexOf('archived')).toBe(SECTION_ORDER.length - 1);
+    expect(SECTION_ORDER.indexOf('ended')).toBe(SECTION_ORDER.length - 1);
   });
 
   it('gives every section a label, so none can render blank', () => {

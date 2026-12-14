@@ -102,7 +102,7 @@ export type HostToDashboard =
    */
   | { type: 'missionAck'; missionId: string; requestId: string }
   /**
-   * A row × (`dismiss`/`dismissHide`) has been carried out, or has not: the
+   * A row × (`dismiss`) has been carried out, or has not: the
    * table moved the row on the click (`shared/pendingDismissals.ts`), and
    * `ok: false` puts it back. The error itself is shown by the host's dialog.
    */
@@ -137,7 +137,6 @@ export type DashboardAction =
   | 'resume'
   /** Resume an interrupted session here, in this app, the way it was started. */
   | 'resumeHere'
-  | 'archive'
   | 'copyId'
   | 'close'
   /**
@@ -146,13 +145,6 @@ export type DashboardAction =
    * is kept either way.
    */
   | 'dismiss'
-  /**
-   * The same, plus archiving it once it is actually closed: the Project tab's
-   * × , which has no Ended section to drop the row into. Archiving only after
-   * the close went through is what keeps a cancelled confirm from hiding a row
-   * that is still running.
-   */
-  | 'dismissHide'
   /** Stop this session's process (SIGSTOP) so it spends nothing. */
   | 'pause'
   /** Let a paused session run again (SIGCONT). */

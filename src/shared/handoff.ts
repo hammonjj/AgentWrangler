@@ -50,7 +50,7 @@ export interface HandoffView {
   /** The usage line the table shows (`3.1M tok · $24.2 est`). */
   usage?: string;
   /** *Ticket done*: the same action, and so the same confirm rule, as the row's ×. */
-  close: { action: Extract<DashboardAction, 'dismiss' | 'archive'>; label: string; title: string };
+  close: { action: Extract<DashboardAction, 'dismiss' | 'park'>; label: string; title: string };
   /** Flags for the `handoff.shown` record. */
   evidence: HandoffEvidence[];
 }
@@ -59,7 +59,6 @@ type HandoffSession = Pick<SessionDTO, 'key' | 'status' | 'lastActivityAt'> &
   Partial<
     Pick<
       SessionDTO,
-      | 'archived'
       | 'pendingQuestion'
       | 'pendingPlan'
       | 'read'
@@ -76,11 +75,10 @@ type HandoffSession = Pick<SessionDTO, 'key' | 'status' | 'lastActivityAt'> &
 
 /**
  * Whether the card shows: the agent finished (`waiting` or `done`), nothing is asking (an open
- * question or plan is *Needs a decision*, drawn in the transcript), and it is not archived.
+ * question or plan is *Needs a decision*, drawn in the transcript).
  * It hides while the session works and comes back with the next finished turn.
  */
-export function showsHandoff(s: Pick<HandoffSession, 'status' | 'archived' | 'pendingQuestion' | 'pendingPlan'>): boolean {
-  if (s.archived) return false;
+export function showsHandoff(s: Pick<HandoffSession, 'status' | 'pendingQuestion' | 'pendingPlan'>): boolean {
   if (s.status !== 'waiting' && s.status !== 'done') return false;
   return s.pendingQuestion === undefined && s.pendingPlan === undefined;
 }
@@ -180,7 +178,7 @@ export function handoffView(s: HandoffSession, now: number): HandoffView | undef
     ...(s.usage ? { usage: usageCellText(s.usage) } : {}),
     close: closable
       ? { action: 'dismiss', label: 'Ticket done · close session', title: 'Close the session, as × does: it asks first only while a turn is in flight. The transcript is kept.' }
-      : { action: 'archive', label: 'Ticket done · archive', title: 'Nothing here to stop, so archive it, as × does for a session with no process.' },
+      : { action: 'park', label: 'Ticket done · park', title: 'Nothing here to stop, so park it, as × does for a session with no process.' },
     evidence: handoffEvidence(d),
   };
 }

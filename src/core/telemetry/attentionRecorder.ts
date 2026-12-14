@@ -51,7 +51,6 @@ type RecordBody = Body<AttentionRecord>;
 
 interface Seen {
   status: AgentSession['status'];
-  archived: boolean;
   paused: boolean;
   runnerOwned: boolean;
   project?: string;
@@ -154,7 +153,6 @@ export class AttentionRecorder implements Disposable {
       const prev = this.seen.get(s.key);
       const cur: Seen = {
         status: s.status,
-        archived: s.archived === true,
         paused: s.paused === true,
         runnerOwned: s.runnerOwned === true,
         provider: s.provider,
@@ -174,7 +172,6 @@ export class AttentionRecorder implements Disposable {
             this.write(at, { ...who, kind: 'prompt.submitted', where: 'aw' });
           }
         }
-        if (prev.archived !== cur.archived) this.lifecycleNow(at, who, cur.archived ? 'archived' : 'unarchived');
         if (prev.paused !== cur.paused) this.lifecycleNow(at, who, cur.paused ? 'paused' : 'resumed');
         if (prev.runnerOwned !== cur.runnerOwned && s.status !== 'ended') this.lifecycleNow(at, who, cur.runnerOwned ? 'taken-over' : 'released');
       }
@@ -353,7 +350,7 @@ export class AttentionRecorder implements Disposable {
   sample(): void {
     if (!this.opts.log.isEnabled) return;
     const at = this.now();
-    const rows = this.lastSessions.filter((s) => !s.archived && s.status !== 'ended');
+    const rows = this.lastSessions.filter((s) => s.status !== 'ended');
     const running = rows.filter((s) => !s.paused);
     const count = (pred: (s: AgentSession) => boolean) => running.filter(pred).length;
     const counts = {

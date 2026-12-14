@@ -19,7 +19,7 @@
  * baseline.
  */
 import type { PaceBand, TurnPace } from '../shared/model';
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 
 const STORAGE_KEY = 'agentWrangler.turnDurationsMs';
 

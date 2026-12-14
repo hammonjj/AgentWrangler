@@ -1,4 +1,4 @@
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 import { StoredDirSet } from './storedDirSet';
 
 const STORAGE_KEY = 'agentWrangler.favouriteProjects';

@@ -91,7 +91,6 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     model: s.model,
     pid: s.pid,
     lastActivityAt: s.lastActivityAt,
-    archived: app.archive.isArchived(s.key),
     runBy: app.runBy(s.sessionId),
     blockedOn: s.status === 'blocked' ? s.blockedReason : undefined,
     ...(s.read ? { read: s.read } : {}),
@@ -177,7 +176,6 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       admit('view.read');
       const byStatus: Partial<Record<ControlStatus, number>> = {};
       for (const s of app.store.sessions) {
-        if (app.archive.isArchived(s.key)) continue;
         byStatus[s.status] = (byStatus[s.status] ?? 0) + 1;
       }
       const counts = app.sessionCounts();
@@ -192,9 +190,9 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       };
     },
 
-    sessions: ({ all }) => {
+    sessions: () => {
       admit('view.read');
-      return app.store.sessions.filter((s) => all || !app.archive.isArchived(s.key)).map(row);
+      return app.store.sessions.map(row);
     },
 
     session(ref): ControlSessionResult {

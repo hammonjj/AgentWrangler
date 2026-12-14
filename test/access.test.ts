@@ -109,8 +109,8 @@ type Samples<U extends { type: string }> = { [T in U['type']]: Extract<U, { type
 
 /** Every row action. A `Record`, so a new `DashboardAction` fails to compile here. */
 const ROW_ACTIONS: Record<DashboardAction, true> = {
-  openInTab: true, rename: true, resume: true, resumeHere: true, archive: true, copyId: true, close: true,
-  dismiss: true, dismissHide: true, pause: true, unpause: true, allow: true, deny: true, always: true,
+  openInTab: true, rename: true, resume: true, resumeHere: true, copyId: true, close: true,
+  dismiss: true, pause: true, unpause: true, allow: true, deny: true, always: true,
   markReviewed: true, markUnread: true, snooze: true, park: true, unpark: true,
 };
 
@@ -198,9 +198,9 @@ function dashboardRig(authorizeFn: Authorizer) {
   const acc = access(authorizeFn);
   const r = (n: string) => recorder(calls, n);
   const host = new DashboardHost(
-    webview, r('store'), r('archive'), r('actions'), r('health'), r('usage'), r('codexUsage'), r('columns'),
+    webview, r('store'), r('actions'), r('health'), r('usage'), r('codexUsage'), r('columns'),
     r('runners'), r('projects'), r('launcher'), r('pause'), r('settings'), r('dialogs'), r('models'),
-    acc, r('tasks'), r('missions'), r('analytics'),
+    acc, r('tasks'), r('missions'),
   );
   calls.length = 0; // the constructor's subscriptions
   return { host, calls, webview, acc };
@@ -526,7 +526,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
   /** Every method but `describe`, the handshake's build info. A mapped type: a new method must be listed. */
   const METHODS: { [K in Exclude<keyof ControlBackend, 'describe'>]: (b: ControlBackend) => unknown } = {
     status: (b) => b.status(),
-    sessions: (b) => b.sessions({ all: true }),
+    sessions: (b) => b.sessions(),
     session: (b) => b.session(KEY),
     subscribe: (b) => b.subscribe(KEY, 10, () => undefined, () => undefined),
     send: (b) => b.send(KEY, 'synthetic'),

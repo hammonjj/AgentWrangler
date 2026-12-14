@@ -228,7 +228,7 @@ export class NotifyCenter implements Disposable {
     const out: StaleCandidate[] = [];
     for (const s of this.opts.sessions()) {
       if (s.status !== 'waiting' && s.status !== 'done') continue;
-      if (s.read !== 'unread' || s.archived) continue;
+      if (s.read !== 'unread') continue;
       // Paused is in Running (plan §3), not waiting on the person: no digest for it.
       if (s.paused) continue;
       if (this.opts.quiet?.(s)) continue;

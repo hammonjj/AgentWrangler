@@ -41,7 +41,6 @@ export function createWorkbenchHosts(
   const dashboard = new DashboardHost(
     paneChannel(transport, 'dashboard'),
     app.store,
-    app.archive,
     actions,
     app.provider,
     app.usage,

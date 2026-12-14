@@ -5,7 +5,7 @@
  * host's refusals.
  */
 import { describe, expect, it } from 'vitest';
-import type { KeyValueStorage } from '../../src/core/archive';
+import type { KeyValueStorage } from '../../src/core/keyValueStorage';
 import { CapabilityCatalog, PRICES_KEY, type CatalogSettings } from '../../src/core/capabilityCatalog';
 import {
   applyPolicyChange,

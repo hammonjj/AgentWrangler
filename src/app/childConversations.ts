@@ -32,7 +32,8 @@ export interface ChildConversationDeps {
   sessions: Pick<SessionExecutors, 'list' | 'get' | 'launch'>;
   registry: Pick<SessionRegistry, 'all' | 'get'>;
   launchDefaults: Pick<LaunchDefaults, 'request'>;
-  archive: { isArchived(key: string): boolean; set(key: string, archived: boolean): void };
+  /** Whether a path exists. A child whose worktree is gone is finished, and leaves its agent's list. */
+  pathExists(path: string): boolean;
   stopSession(key: string, opts: { force?: boolean }): Promise<StopOutcome | 'gone'>;
   /** Resume an idle child and send it `text`, as typing to it in the pane does. Throws with the reason. */
   resumeAndSend(key: string, text: string): Promise<void>;
@@ -59,7 +60,7 @@ export interface ChildConversations {
   isChild(provider: string, sessionId: string): boolean;
   /** The resume instructions of a child, or undefined for any other session. */
   resumeInstructions(origin: unknown): string | undefined;
-  /** An agent's children that are not archived, newest first. */
+  /** An agent's children that are not finished (their worktree still exists), newest first. */
   list(agentId: string): AgentChildView[];
   view(entry: ChildEntry): AgentChildView;
   /** A child by its id, a session id or prefix, or a key. A non-child session resolves without `entry`. */
@@ -111,12 +112,6 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
     };
   };
 
-  const keysOf = (childId: string): string[] => {
-    const keys = new Set<string>();
-    for (const r of deps.registry.all()) if (parseChildOrigin(r.origin)?.childId === childId) keys.add(sessionKeyOf(r));
-    for (const h of deps.sessions.list()) if (h.sessionId && parseChildOrigin(h.origin)?.childId === childId) keys.add(sessionKeyOf({ provider: h.provider, sessionId: h.sessionId }));
-    return [...keys];
-  };
 
   return {
     callerOf(origin) {
@@ -147,7 +142,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
 
     list(agentId) {
       return [...entries().values()]
-        .filter((e) => e.origin.agentId === agentId && !deps.archive.isArchived(e.key))
+        .filter((e) => e.origin.agentId === agentId && deps.pathExists(e.origin.worktree))
         .map(view)
         .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
     },
@@ -240,10 +235,9 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         if (stopped === 'refused' || stopped === 'hostRefused') return { outcome: 'refused', message: 'Not done: its process could not be stopped, so its worktree was left alone. See the app log.' };
       }
       const removed = await removeChildWorktree(c, { registered: facts.registered, clean: decision.clean, deleteBranch: decision.deleteBranch }, git);
-      for (const key of keysOf(o.childId)) deps.archive.set(key, true);
       deps.log(`child conversation ${o.childId} finished${discard ? ' (discarded)' : ''}`);
       const branchText = removed.branchKept ? `kept ${o.branch}${facts.merged === false ? ' (unmerged)' : ''}` : `deleted ${o.branch}`;
-      return { outcome: 'done', message: `Removed the worktree ${o.worktree}, ${branchText}, and archived the child.` };
+      return { outcome: 'done', message: `Removed the worktree ${o.worktree}, ${branchText}, and finished the child.` };
     },
   };
 }

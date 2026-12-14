@@ -189,7 +189,7 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
       return 0;
     }
     case 'sessions': {
-      const r = await client.request<ControlSessionsResult>('sessions', { all: cmd.all });
+      const r = await client.request<ControlSessionsResult>('sessions', {});
       print(r, () => formatSessions(r.sessions, now, width()), cmd.json);
       return 0;
     }

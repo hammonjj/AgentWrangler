@@ -583,12 +583,6 @@ tr.sec:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: -1px;
 }
-tr.row.archived td {
-  opacity: 0.55;
-}
-tr.row.archived:hover td {
-  opacity: 1;
-}
 
 .dot {
   display: block;
@@ -618,9 +612,6 @@ tr.row.archived:hover td {
 .st-ended .dot {
   background: transparent;
   border: 1.5px solid var(--aw-ended);
-}
-tr.row.archived .dot {
-  animation: none;
 }
 
 /* Inferred from the transcript rather than pushed by a hook: hollow the dot and

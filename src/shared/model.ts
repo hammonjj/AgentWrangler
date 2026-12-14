@@ -176,8 +176,6 @@ export interface AgentSession {
   transcriptPath?: string;
   pid?: number;
   prLink?: PrLink;
-  /** User shoved this session out of the way (host decorates from ArchiveService). */
-  archived?: boolean;
   /**
    * A name the user gave this conversation, shown instead of `title` (host
    * decorates from NicknameService). The original title is never overwritten,
@@ -474,7 +472,7 @@ export function compareSessions(a: AgentSession, b: AgentSession): number {
 }
 
 /** Dashboard status sections. The Project view groups by `projectGroupOf` instead. */
-export type SectionId = SessionStatus | 'paused' | 'archived';
+export type SectionId = SessionStatus | 'paused';
 
 /**
  * Paused sits above Ended, not below it: a paused agent is still a live process
@@ -489,13 +487,11 @@ export const SECTION_ORDER: SectionId[] = [
   'done',
   'paused',
   'ended',
-  'archived',
 ];
 
 export const SECTION_LABEL: Record<SectionId, string> = {
   ...STATUS_LABEL,
   paused: 'Paused',
-  archived: 'Archived',
 };
 
 /**
@@ -508,7 +504,6 @@ export const SECTION_LABEL: Record<SectionId, string> = {
  * stopped on purpose.
  */
 export function sectionOf(s: AgentSession): SectionId {
-  if (s.archived) return 'archived';
   if (s.paused) return 'paused';
   // One Waiting section, not two. `blocked` and `waiting` are different facts
   // about the agent — one cannot get past a permission prompt, the other ended
