@@ -30,7 +30,6 @@
  * | Event | Entry | Record |
  * |---|---|---|
  * | *Park* (browser, `aw park`) | `parked`, `parkedAt`; an unread or snoozed one is marked reviewed too | `session.parked {by: manual}` |
- * | *Park everything reviewed* | the same, for every reviewed row in *Your turn* | `session.parked {by: sweep}` each |
  * | The idle rule starts holding (seen at each list, and by a timer armed for the soonest one) | `parkedAt` | `session.parked {by: auto}` |
  * | The session turns busy or asks | `parked` cleared | `session.unparked {by: woke}` |
  * | A new turn ends | `unread`, `parked` cleared | `session.unparked {by: woke}` |
@@ -71,7 +70,7 @@ import {
   type ReadView,
 } from '../shared/readState';
 import { inboxGroupOf, turnEndedAt } from '../shared/inbox';
-import { autoParkAt, canPark, idleMsOf, sweepable, unparkedBy, wakesPark, type ParkBy, type ParkOutcome } from '../shared/parking';
+import { autoParkAt, canPark, idleMsOf, unparkedBy, wakesPark, type ParkBy, type ParkOutcome } from '../shared/parking';
 
 export const READ_STATE_STORAGE_KEY = 'agentWrangler.readState';
 const DOC_VERSION = 1;
@@ -287,24 +286,6 @@ export class ReadStateService implements Disposable {
   }
 
   /**
-   * *Park everything reviewed* (#210, W7): every reviewed session still in *Your turn*. Never
-   * an unread, working or asking one. How many it parked.
-   */
-  parkReviewed(opts: { client?: AttentionClient } = {}): number {
-    const at = this.now();
-    const minutes = this.parkAfterMinutes();
-    let n = 0;
-    for (const [key, s] of this.live) {
-      const e = this.entries.get(key);
-      if (!e || !sweepable(s, readViewOf(e), at, minutes)) continue;
-      this.markParked(key, s, at, 'sweep', opts.client);
-      n++;
-    }
-    this.flush();
-    return n;
-  }
-
-  /**
    * Unpark (#210): back to *Your turn*, marked unread so the idle rule does not park it again
    * at once. `unchanged` when it is not parked.
    */
@@ -381,7 +362,7 @@ export class ReadStateService implements Disposable {
   }
 
   /** Set the hand-park flag, and log the park unless the idle rule already had (its record stands). */
-  private markParked(key: string, s: AgentSession, at: number, by: 'manual' | 'sweep', client?: AttentionClient): void {
+  private markParked(key: string, s: AgentSession, at: number, by: 'manual', client?: AttentionClient): void {
     const e = this.entries.get(key) ?? withRead(undefined, 'reviewed', at);
     const logged = e.parkedAt !== undefined;
     this.entries.set(key, { ...e, parked: true, ...(logged ? {} : { parkedAt: at }) });

@@ -135,7 +135,6 @@ const DASHBOARD: Samples<DashboardToHost> = {
   setProjectFavourite: [{ type: 'setProjectFavourite', dir: '/Users/test/proj', favourite: true }],
   refreshProjects: [{ type: 'refreshProjects' }],
   pauseAll: [{ type: 'pauseAll', pause: true }],
-  parkReviewed: [{ type: 'parkReviewed' }],
   openAgent: [{ type: 'openAgent', id: 'a1' }],
   saveAgent: [{ type: 'saveAgent', agent: { name: 'PO', role: 'Owns the backlog', scope: { kind: 'global' }, provider: 'claude' }, requestId: 'r1' }],
   deleteAgent: [{ type: 'deleteAgent', id: 'a1' }],
@@ -407,7 +406,6 @@ describe('guardSessionActions: the menu, the tray and the remote link', () => {
     snooze: (a) => a.snooze(KEY, Date.now() + 60_000),
     park: (a) => a.park(KEY),
     unpark: (a) => a.unpark(KEY),
-    parkReviewed: (a) => a.parkReviewed(),
   };
 
   it.each(Object.entries(SAMPLES))('%s: refused → nothing ran', async (_name, call) => {

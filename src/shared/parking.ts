@@ -13,7 +13,7 @@
  *
  * Pure: no Node and no DOM.
  */
-import { hasOpenAsk, inboxGroupOf, turnEndedAt, type InboxGroup, type InboxSession } from './inbox';
+import { hasOpenAsk, turnEndedAt, type InboxGroup, type InboxSession } from './inbox';
 import type { ReadView } from './readState';
 
 /**
@@ -23,7 +23,7 @@ import type { ReadView } from './readState';
  *   holding with no activity from the session: the setting was raised or set to 0.
  * - `manual`: the person's *Park* / *Unpark* (or another read action, such as *Mark unread* or
  *   *Snooze*, that took it out of Parked).
- * - `sweep`: *Park everything reviewed*.
+ * - `sweep`: *Park everything reviewed*, removed (#224). Old records keep the word.
  * - `woke`: the session turned busy, asked, or finished a new turn.
  */
 export type ParkBy = 'auto' | 'manual' | 'sweep' | 'woke';
@@ -48,10 +48,6 @@ export function canPark(s: ParkSession): boolean {
   return s.status === 'waiting' || s.status === 'done';
 }
 
-/** What *Park everything reviewed* takes: reviewed rows still in *Your turn* (W7). */
-export function sweepable(s: ParkSession, read: ReadView, now: number, parkAfterMinutes: number): boolean {
-  return read.read === 'reviewed' && !read.parked && inboxGroupOf(s, read, now, { parkAfterMinutes }) === 'turn';
-}
 
 /**
  * A manual park ends: the session is working, asking, or finished a new turn (a new turn also

@@ -495,9 +495,6 @@ export class DashboardHost {
       case 'pauseAll':
         this.actions.pauseAll(m.pause);
         break;
-      case 'parkReviewed':
-        this.actions.parkReviewed();
-        break;
       case 'openAgent':
         if (typeof m.id === 'string') this.agents?.open(m.id);
         break;
@@ -701,8 +698,6 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
       return { action: 'mission.act', resource: typeof m.missionId === 'string' ? { kind: 'mission', id: m.missionId } : undefined };
     case 'pauseAll':
       return { action: 'sessions.pauseAll' };
-    case 'parkReviewed':
-      return { action: 'sessions.parkReviewed' };
     // Opening an agent shows a conversation and starts nothing: the first
     // message does, and that is a `session.start` of its own.
     case 'openAgent':
