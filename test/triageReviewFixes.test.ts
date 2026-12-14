@@ -56,10 +56,9 @@ describe('review #6: R and X skip only a row they acted on', () => {
     expect(keySkip('review', keyActionApplies('review', s('t')))).toBe('now');
   });
 
-  it('X that closes waits for the confirm; X that archives skips at once', () => {
+  it('X that closes waits for the confirm; X that parks skips at once', () => {
     expect(keySkip('close', true, 'dismiss')).toBe('on-confirm');
-    expect(keySkip('close', true, 'dismissHide')).toBe('on-confirm');
-    expect(keySkip('close', true, 'archive')).toBe('now');
+    expect(keySkip('close', true, 'park')).toBe('now');
     expect(keySkip('close', false, 'dismiss')).toBe('never');
   });
 

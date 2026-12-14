@@ -95,7 +95,7 @@ export function formatSessions(sessions: readonly ControlSession[], now: number,
     runByLabel(s.runBy),
     ago(s.lastActivityAt, now),
     clip(s.projectName ?? '', 20),
-    `${s.archived ? '[archived] ' : ''}${s.title}`,
+    s.title,
   ]);
   return table(['ID', 'STATUS', 'RUN BY', 'ACTIVE', 'PROJECT', 'TITLE'], rows, width);
 }
@@ -130,7 +130,6 @@ export function formatSession(r: ControlSessionResult, now: number): string {
     ['Model', s.model],
     ['Pid', s.pid === undefined ? undefined : String(s.pid)],
     ['Active', ago(s.lastActivityAt, now)],
-    ['Archived', s.archived ? 'yes' : undefined],
     ['Registry', r.record ? `${r.record.state}${r.record.endedReason ? ` (${r.record.endedReason})` : ''}, first run ${ago(r.record.createdAt, now)}` : undefined],
     ['Launched', r.record ? launchText(r.record.launch) : undefined],
   ];

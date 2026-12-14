@@ -10,7 +10,6 @@ import type { SessionStatus } from './model';
 /** What the count reads off a session: the wire model (`AgentSession`) satisfies it. */
 export interface AttentionRow {
   status: SessionStatus;
-  archived?: boolean;
   read?: ReadState;
   snoozeUntil?: number;
   /** The requestId of the question or plan snoozed from its row (W8). */
@@ -32,11 +31,11 @@ export interface AttentionParts {
 
 /**
  * The v1 count (#144), kept because `load.sample.attention` must keep meaning it (§8.1):
- * sessions blocked on a prompt or `waiting` (archived ones excluded), plus mission attention.
+ * sessions blocked on a prompt or `waiting`, plus mission attention.
  * Leaves out Done and ignores read state. Not what the badge shows any more.
  */
-export function attentionV1(sessions: readonly { status: SessionStatus; archived?: boolean }[], missionAttention = 0): number {
-  const rows = sessions.filter((s) => !s.archived && (s.status === 'blocked' || s.status === 'waiting')).length;
+export function attentionV1(sessions: readonly { status: SessionStatus }[], missionAttention = 0): number {
+  const rows = sessions.filter((s) => s.status === 'blocked' || s.status === 'waiting').length;
   return rows + missionAttention;
 }
 
@@ -57,13 +56,11 @@ export function isUnreadTurn(s: AttentionRow, now: number): boolean {
 /**
  * D1 in parts. Asks are blocked sessions (a pending permission, question or plan is always
  * `blocked`), whatever their read state, except a question or plan the person snoozed (W8).
- * Archived sessions never count.
  */
 export function attentionParts(sessions: readonly AttentionRow[], missionAttention = 0, now = Date.now()): AttentionParts {
   let asks = 0;
   let turns = 0;
   for (const s of sessions) {
-    if (s.archived) continue;
     if (s.status === 'blocked') {
       // A question or plan snoozed from its row (#207, W8) leaves the count until the snooze
       // ends, and only that ask: a new one (another requestId) counts.
@@ -74,7 +71,7 @@ export function attentionParts(sessions: readonly AttentionRow[], missionAttenti
 }
 
 /**
- * Agents that need you (D1): asks + unread `waiting`/`done` − snoozed − archived + the missions
+ * Agents that need you (D1): asks + unread `waiting`/`done` − snoozed + the missions
  * the host counts as asking for you. The one number every surface shows.
  */
 export function attentionTotal(sessions: readonly AttentionRow[], missionAttention = 0, now = Date.now()): number {

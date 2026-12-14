@@ -39,7 +39,6 @@ describe('rowMenuItems', () => {
       'openInTab',
       'pause',
       'copyId',
-      'archive',
       'close',
     ]);
   });
@@ -50,12 +49,12 @@ describe('rowMenuItems', () => {
 
   it('drops Go-to and Close for an ended session, which has no process left', () => {
     const items = actions(session({ status: 'ended' }));
-    expect(items).toEqual(['rename', 'openInTab', 'copyId', 'archive']);
+    expect(items).toEqual(['rename', 'openInTab', 'copyId']);
   });
 
   it('keeps Rename, Copy id and Archive on every row, so the menu is never empty', () => {
     const bare = session({ transcriptPath: undefined, status: 'ended', pid: undefined });
-    expect(actions(bare)).toEqual(['rename', 'copyId', 'archive']);
+    expect(actions(bare)).toEqual(['rename', 'copyId']);
   });
 
   it('offers a rename on every row, and says so differently once one is set', () => {
@@ -64,10 +63,8 @@ describe('rowMenuItems', () => {
     expect(label(session({ nickname: 'my name for it' }))).toBe('Rename…');
   });
 
-  it('flips Archive to Unarchive for an archived row', () => {
-    const label = (s: SessionDTO) => rowMenuItems(s).find((i) => i.action === 'archive')!.label;
-    expect(label(session())).toBe('Archive');
-    expect(label(session({ archived: true }))).toBe('Unarchive');
+  it('has no Archive item (#222)', () => {
+    expect(rowMenuItems(session()).map((i) => i.label)).not.toContain('Archive');
   });
 
   it('marks only Close as dangerous, and puts it last', () => {
@@ -113,7 +110,6 @@ describe('rowMenuItems', () => {
       'openInTab',
       'unpause',
       'copyId',
-      'archive',
       'close',
     ]);
   });
@@ -121,22 +117,14 @@ describe('rowMenuItems', () => {
 
 describe('dismissAction', () => {
   it('ends the process when there is one — the × is not a hide button on a live row', () => {
-    expect(dismissAction(session(), 'status')).toBe('dismiss');
-    expect(dismissAction(session({ pid: undefined, runnerOwned: true }), 'status')).toBe('dismiss');
-    expect(dismissAction(session({ provider: 'codex', pid: undefined, runnerOwned: true }), 'status')).toBe('dismiss');
+    expect(dismissAction(session())).toBe('dismiss');
+    expect(dismissAction(session({ pid: undefined, runnerOwned: true }))).toBe('dismiss');
+    expect(dismissAction(session({ provider: 'codex', pid: undefined, runnerOwned: true }))).toBe('dismiss');
   });
 
-  // The Project tab groups by where a session ran, which a closed one still
-  // answers, so closing alone would leave the row exactly where it was.
-  it('also hides the row on the Project tab, where Ended is not a place to land', () => {
-    expect(dismissAction(session(), 'project')).toBe('dismissHide');
-    expect(dismissAction(session({ pid: undefined, runnerOwned: true }), 'project')).toBe('dismissHide');
-  });
-
-  it('falls back to archiving when nothing is left to stop, on either tab', () => {
-    expect(dismissAction(session({ status: 'ended' }), 'status')).toBe('archive');
-    expect(dismissAction(session({ pid: undefined }), 'status')).toBe('archive');
-    expect(dismissAction(session({ status: 'ended' }), 'project')).toBe('archive');
+  it('falls back to parking when nothing is left to stop (#222)', () => {
+    expect(dismissAction(session({ pid: undefined }))).toBe('park');
+    expect(dismissAction(session({ status: 'ended' }))).toBe('park');
   });
 });
 

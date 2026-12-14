@@ -222,19 +222,19 @@ export function keyActionApplies(action: KeyAction, s: KeySession): boolean {
     case 'deny':
       return permission;
     case 'review':
-      return finished && !isSnoozableAsk(s) && s.read !== 'reviewed' && !s.archived;
+      return finished && !isSnoozableAsk(s) && s.read !== 'reviewed';
     case 'snooze':
-      return !s.archived && s.status !== 'blocked' && (isSnoozableAsk(s) || finished);
+      return s.status !== 'blocked' && (isSnoozableAsk(s) || finished);
     case 'park':
       return canPark(s);
     case 'close':
-      return !s.archived && s.status !== 'ended';
+      return s.status !== 'ended';
   }
 }
 
 /**
  * When a key's row joins the skip list (the 15 s "just dealt with" list `nextItem` passes over):
- * - `now`: the action was posted (A, D, S, P; R that marked something; X that archives);
+ * - `now`: the action was posted (A, D, S, P; R that marked something; X that parks);
  * - `on-confirm`: X's close may still be declined at its confirm, so only once the host says it
  *   closed (`dismissResult` ok);
  * - `never`: nothing was done (R with nothing to mark, any key that does not apply).
@@ -243,7 +243,7 @@ export type KeySkip = 'now' | 'on-confirm' | 'never';
 
 export function keySkip(action: KeyAction, applies: boolean, closeAction?: string): KeySkip {
   if (!applies) return 'never';
-  if (action === 'close') return closeAction === 'archive' ? 'now' : 'on-confirm';
+  if (action === 'close') return closeAction === 'park' ? 'now' : 'on-confirm';
   return 'now';
 }
 

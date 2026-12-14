@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 import { Emitter, type Disposable, type Listener } from './events';
 import { createJob, editJob, parseStoredJobs, recordRun, setJobEnabled, type JobInput, type JobRun, type ScheduledJob } from '../shared/scheduledJobs';
 

@@ -101,7 +101,7 @@ export const onConversationShown = (l: Listener<ConversationAnnouncement>): (() 
 export interface SessionActionRequest {
   key: string;
   /** `park` (#210): the handoff card's *Park*. */
-  action: 'markReviewed' | 'markUnread' | 'snooze' | 'dismiss' | 'archive' | 'park';
+  action: 'markReviewed' | 'markUnread' | 'snooze' | 'dismiss' | 'park';
   /** `snooze`: when it ends (ms epoch). */
   until?: number;
   by?: 'button' | 'key' | 'swipe';

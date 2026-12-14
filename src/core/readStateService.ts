@@ -50,7 +50,7 @@
  * No Node imports: storage, clock and timers come in, so a test drives all of it.
  */
 import { Emitter, type Disposable, type Listener } from './events';
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 import type { AttentionClient } from '../shared/attention';
 import type { AgentSession } from '../shared/model';
 import {
@@ -104,7 +104,6 @@ export interface ReadStateServiceOptions {
 
 interface Seen {
   status: AgentSession['status'];
-  archived: boolean;
   runnerOwned: boolean;
   sessionId: string;
 }
@@ -144,6 +143,29 @@ export class ReadStateService implements Disposable {
 
   readonly onDidChange = (listener: Listener<void>): Disposable => this.emitter.event(listener);
 
+  /**
+   * The one-time migration for Archive's removal (#222): every key that was archived becomes a
+   * reviewed, parked session, so it neither reappears as unread nor in *Your turn*. `parkedAt` is
+   * set so no `session.parked` record is written for what is a migration, not a decision. How
+   * many entries it wrote.
+   */
+  parkArchived(keys: readonly string[]): number {
+    const at = this.now();
+    let n = 0;
+    for (const key of keys) {
+      const prev = this.entries.get(key);
+      const next = withRead(prev, 'reviewed', prev?.read === 'reviewed' ? prev.at : at);
+      this.entries.set(key, { ...next, parked: true, parkedAt: prev?.parkedAt ?? at });
+      n++;
+    }
+    if (n > 0) {
+      this.dirty = true;
+      this.changed = true;
+      this.flush();
+    }
+    return n;
+  }
+
   /** What the wire model shows for a live session: its entry, or `reviewed` when it has none. */
   view(key: string): ReadView {
     const e = this.entries.get(key);
@@ -167,7 +189,7 @@ export class ReadStateService implements Disposable {
     const live = new Set<string>();
     for (const s of sessions) {
       const prev = this.seen.get(s.key);
-      this.seen.set(s.key, { status: s.status, archived: s.archived === true, runnerOwned: s.runnerOwned === true, sessionId: s.sessionId });
+      this.seen.set(s.key, { status: s.status, runnerOwned: s.runnerOwned === true, sessionId: s.sessionId });
       if (s.status === 'ended') continue;
       live.add(s.key);
       this.goneSince.delete(s.key);
@@ -215,7 +237,6 @@ export class ReadStateService implements Disposable {
         }
         continue;
       }
-      if (!prev.archived && s.archived === true) this.change(s.key, 'reviewed', 'archive', { at });
     }
     const listed = new Set(sessions.map((s) => s.key));
     for (const key of [...this.seen.keys()]) if (!listed.has(key)) this.seen.delete(key);

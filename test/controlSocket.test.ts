@@ -30,7 +30,6 @@ const row: ControlSession = {
   status: 'busy',
   cwd: '/Users/test/proj',
   lastActivityAt: 0,
-  archived: false,
   runBy: 'hosted',
 };
 
@@ -59,8 +58,8 @@ function fakeBackend() {
   const backend: ControlBackend = {
     describe: () => ({ build: 'test', appPid: 1, startedAt: 0 }),
     status: () => ({ build: 'test', appPid: 1, startedAt: 0, byStatus: { busy: 1 }, running: { hosted: 1, app: 0 } }),
-    sessions: ({ all }) => {
-      calls.push(`sessions all=${all}`);
+    sessions: () => {
+      calls.push('sessions');
       return [row];
     },
     session: (ref) => {
@@ -244,7 +243,7 @@ describe('control socket', () => {
     expect((await client.request<ControlSessionsResult>('sessions', { all: true })).sessions).toEqual([row]);
     expect(await client.request('send', { ref: '1a2b', text: 'hi' })).toEqual({ outcome: 'applied' });
     expect(await client.request('stop', { ref: '1a2b' })).toEqual({ outcome: 'working' });
-    expect(fake.calls).toEqual(['sessions all=true', 'send 1a2b hi', 'stop 1a2b false']);
+    expect(fake.calls).toEqual(['sessions', 'send 1a2b hi', 'stop 1a2b false']);
     // Mutations are logged with the session and the client, never the content.
     expect(logs).toEqual([`control socket: send 1a2b by aw pid ${process.pid}`, `control socket: stop 1a2b by aw pid ${process.pid}`]);
     expect(await codeOf(client.request('send', { ref: '1a2b', text: '  ' }))).toBe(RPC_INVALID_PARAMS);
@@ -316,7 +315,7 @@ describe('control socket', () => {
     expect(await codeOf(client.request('send', { ref: '1a2b', text: 'hi' }))).toBe(RPC_UNSUPPORTED);
     expect(await codeOf(client.request('stop', { ref: '1a2b' }))).toBe(RPC_UNSUPPORTED);
     expect((await client.request<ControlSessionsResult>('sessions', {})).sessions).toEqual([row]);
-    expect(fake.calls).toEqual(['sessions all=false']);
+    expect(fake.calls).toEqual(['sessions']);
     client.close();
   });
 

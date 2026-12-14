@@ -145,8 +145,8 @@ function dismissRow(key: string, action: DashboardAction): void {
   post({ type: 'action', key, action });
   // Move the row now rather than when the process is gone (`pendingDismissals.ts`).
   const s = sessions.find((x) => x.key === key);
-  if ((action === 'dismiss' || action === 'dismissHide') && s && canDismissAhead(s)) {
-    dismissals.begin(key, action);
+  if (action === 'dismiss' && s && canDismissAhead(s)) {
+    dismissals.begin(key);
     applyDismissals();
     // A quiet machine may send no snapshot for a while; expiry must not wait for one.
     setTimeout(applyDismissals, MAX_AGE_MS + 1000);
@@ -156,7 +156,7 @@ function dismissRow(key: string, action: DashboardAction): void {
 // The conversation pane's handoff card acts through the table (#208): the same messages the
 // row menu and × send, so authorisation, confirms and the pending row move are all shared.
 handleSessionActions((r) => {
-  if (r.action === 'dismiss' || r.action === 'archive') dismissRow(r.key, r.action);
+  if (r.action === 'dismiss') dismissRow(r.key, r.action);
   else post({ type: 'action', key: r.key, action: r.action, ...(r.until !== undefined ? { until: r.until } : {}), ...(r.by ? { by: r.by } : {}) });
 });
 let hooks: HookHealth | undefined;
@@ -207,9 +207,9 @@ function saveColumns(next: ColumnPrefs): void {
   columns = next;
   post({ type: 'setColumns', prefs: next });
 }
-// Collapse state survives reloads via webview state; Archived starts collapsed.
+// Collapse state survives reloads via webview state.
 const saved = vscodeApi.getState();
-const collapsed = new Set<string>(saved?.collapsed ?? ['archived']);
+const collapsed = new Set<string>(saved?.collapsed ?? []);
 const expandedSubagents = new Set<string>(saved?.expandedSubagents ?? []);
 /**
  * Parents whose children are folded (#198). By the agent's id, not the row's
@@ -324,7 +324,7 @@ const inboxKeys = createInboxKeys({
   },
   post,
   close: (key, action) => dismissRow(key, action),
-  closeAction: (s) => dismissAction(s, sessionView()),
+  closeAction: (s) => dismissAction(s),
   menuOpen: () => rowMenu !== undefined || menuPosition !== undefined || menuOpen,
   render: () => render(),
 });
@@ -468,10 +468,6 @@ function renderJobs(force: boolean): void {
 }
 
 
-/** The grouping the session table uses: the Missions view has none of its own. */
-function sessionView(): 'status' | 'project' {
-  return tableView === 'project' ? 'project' : 'status';
-}
 
 function saveState(): void {
   vscodeApi.setState({ collapsed: [...collapsed], expandedSubagents: [...expandedSubagents], collapsedChildren: [...collapsedChildren], bannerDismissed, project, tableView });
@@ -566,20 +562,10 @@ const ICON_COLUMNS =
 const ICON_DISMISS =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 
-/** Says which of the three things the × is about to do, since they differ. */
+/** Says which of the two things the × is about to do, since they differ. */
 function dismissTitle(s: SessionDTO): string {
-  const kept = 'The transcript is kept, so it can be resumed. Asks first if it is working right now.';
-  switch (dismissAction(s, sessionView())) {
-    case 'dismiss':
-      return `Done with this agent: ends the process running it and drops the row to Ended, where it ages out. ${kept}`;
-    case 'dismissHide':
-      return `Done with this agent: ends the process running it and takes the row off this tab. ${kept} `
-        + 'It is still in the Status tab, under Archived.';
-    default:
-      return s.archived
-        ? 'Unarchive: bring it back into its status section'
-        : 'Remove from this table: moves it to the Archived section, out of the way. Reversible; nothing is running.';
-  }
+  if (dismissAction(s) === 'park') return 'Park it: out of Your turn and off the bell, nothing is running. It comes back when it works, asks or finishes another turn.';
+  return 'Done with this agent: ends the process running it and drops the row to Ended, where it ages out. The transcript is kept, so it can be resumed. Asks first if it is working right now.';
 }
 
 function clickHint(s: SessionDTO): string {
@@ -974,10 +960,10 @@ function progressTooltip(s: SessionDTO): string {
 
 function rowTitle(s: SessionDTO): string {
   const hint = clickHint(s);
-  // Pin and archive used to be buttons on the row and are now in the menu, so
+  // Pin used to be a button on the row and is now in the menu, so
   // the tooltip is what carries the discovery — nothing else on the row hints
   // that a right-click does anything.
-  const more = '\nRight-click to pin, rename, archive and more.';
+  const more = '\nRight-click to rename, park and more.';
   // The row shows the nickname instead of the title, so this is the only place
   // the name it came with is still readable.
   const renamed = s.nickname ? `\n\nRenamed by you. Its own title is "${s.title}".` : '';
@@ -1239,7 +1225,7 @@ function parentRowHtml(s: SessionDTO, span: number, isChild: boolean, childChevr
   const unc = s.statusUncertain ? ' unc' : '';
   // A tab stop, opened with Enter like a click (#133): keyboard-only use has to
   // reach a conversation. `data-fk` keeps focus on it across repaints.
-  return `<tr class="row st-${s.status}${isChild ? ' child' : ''}${s.archived ? ' archived' : ''}${s.paused ? ' paused' : ''}${est}${unc}" data-key="${esc(s.key)}" data-fk="row:${esc(s.key)}" tabindex="0" title="${esc(rowTitle(s))}">
+  return `<tr class="row st-${s.status}${isChild ? ' child' : ''}${s.paused ? ' paused' : ''}${est}${unc}" data-key="${esc(s.key)}" data-fk="row:${esc(s.key)}" tabindex="0" title="${esc(rowTitle(s))}">
   <td class="c-dot"><span class="dot" aria-hidden="true"></span></td>
   <td class="c-agent"><div class="agent">
     <div class="title">${childChevron}${subagentChevron}<span class="ttl">${titleLine}</span><span class="chips">${providerChip}${kidsChip}${durableAgentChip(s)}${childChip(s, isChild)}${taskChipsHtml(s)}${pausedChip(s)}${sharedChip(s)}${kindChip}${unknownChip(s)}${rateLimitChip(s)}${statusChip(s)}${delegatedChips(s)}</span></div>
@@ -1248,7 +1234,7 @@ function parentRowHtml(s: SessionDTO, span: number, isChild: boolean, childChevr
   ${cols()
     .map((c) => CELL[c.id](s))
     .join('')}
-  <td class="c-act"><button class="dismiss" data-row-action="${dismissAction(s, sessionView())}" title="${esc(dismissTitle(s))}">${ICON_DISMISS}</button></td>
+  <td class="c-act">${s.status === 'ended' ? '' : `<button class="dismiss" data-row-action="${dismissAction(s)}" title="${esc(dismissTitle(s))}">${ICON_DISMISS}</button>`}</td>
 </tr>${permissionRow(s, span)}${subagentSubrow(s, span)}`;
 }
 
@@ -1257,7 +1243,7 @@ function parentRowHtml(s: SessionDTO, span: number, isChild: boolean, childChevr
  * a guess), or installed while some live sessions still predate the install.
  */
 function bannerHtml(): string {
-  const estimatedLive = sessions.filter((s) => s.provider === 'claude' && s.status !== 'ended' && s.statusIsEstimated && !s.archived).length;
+  const estimatedLive = sessions.filter((s) => s.provider === 'claude' && s.status !== 'ended' && s.statusIsEstimated).length;
   const b = hookBanner(hooks, estimatedLive);
   if (!b) return '';
   if (b.dismissible && bannerDismissed === hooks?.kind) return '';
@@ -1944,15 +1930,10 @@ function render(): void {
   const span = cols().length + 3; // dot + agent + data columns + actions
   let html = `${bannerHtml()}${menuHtml()}${rowMenuHtml()}${tabsHtml()}<table>${headHtml()}`;
 
-  // The Project tab has no Archived group to put an archived row in — its
-  // groups are project names — so archived means gone from it, which is what
-  // its × relies on to take a finished agent off the table. The Status tab
-  // still shows them, collapsed, at the bottom, so nothing is unreachable.
-  const visible = tableView === 'project' ? sessions.filter((s) => !s.archived) : sessions;
   // Child conversations (#198) are not rows of their own groups: they sit
   // under their parent, whatever their own status. One whose parent is not
   // shown stays an ordinary row.
-  const nest = nestChildren(visible);
+  const nest = nestChildren(sessions);
   for (const kids of nest.children.values()) kids.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
   const groups = new Map<string, SessionDTO[]>();
   for (const s of nest.top) {
@@ -1964,8 +1945,7 @@ function render(): void {
   const groupOrder = tableView === 'status' ? SECTION_ORDER : projectGroups([...groups.values()].flat());
   for (const group of groupOrder) {
     const rows = groups.get(group) ?? [];
-    // A project whose every row was archived is not a project with no rows —
-    // it is one that is finished with, and an empty heading is noise.
+    // A group with no rows is an empty heading: skip it.
     if (rows.length === 0) continue;
     // Newest first, except that a permission prompt outranks activity inside
     // the Waiting section: it is the one row in the table where the agent is

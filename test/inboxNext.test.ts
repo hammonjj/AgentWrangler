@@ -225,7 +225,6 @@ describe('which rows a key acts on', () => {
     expect(keyActionApplies('park', perm)).toBe(false);
     expect(keyActionApplies('close', s('b', { status: 'busy' }))).toBe(true);
     expect(keyActionApplies('close', s('e', { status: 'ended' }))).toBe(false);
-    expect(keyActionApplies('close', s('a', { archived: true }))).toBe(false);
   });
 });
 

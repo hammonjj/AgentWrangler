@@ -666,14 +666,13 @@ export function toastAllowed(session: { status: SessionStatus; wait?: WaitInfo }
  * mission still in that phase stays out of the count; a new phase brings it back.
  */
 export function attentionCount(
-  sessions: readonly (SessionEvidence & { wait?: WaitInfo; archived?: boolean })[],
+  sessions: readonly (SessionEvidence & { wait?: WaitInfo })[],
   missions: readonly Mission[],
   reviewed: Readonly<Record<string, string>> = {},
 ): number {
   let n = 0;
   const counted = new Set<string>();
   for (const s of sessions) {
-    if (s.archived) continue;
     if (s.status !== 'blocked' && s.status !== 'waiting') continue;
     n++;
     if (s.wait?.ref) counted.add(s.wait.ref.missionId);

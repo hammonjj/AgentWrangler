@@ -51,10 +51,9 @@ describe('when the card shows', () => {
     }
   });
 
-  it('hides while a question or plan is open, and for an archived session', () => {
+  it('hides while a question or plan is open', () => {
     expect(showsHandoff(s({ status: 'waiting', pendingQuestion: { requestId: 'r', questions: [] } }))).toBe(false);
     expect(showsHandoff(s({ status: 'waiting', pendingPlan: { requestId: 'r', plan: 'p' } as AgentSession['pendingPlan'] }))).toBe(false);
-    expect(showsHandoff(s({ archived: true }))).toBe(false);
   });
 
   it('comes back unread with the next turn: the read style follows the daemon', () => {
@@ -135,9 +134,9 @@ describe('what the card says', () => {
 describe('Ticket done', () => {
   it('uses the row ×’s own action, so the same confirm rule applies', () => {
     for (const session of [s({ pid: 1 }), s({ pid: undefined, runnerOwned: true }), s({ pid: undefined })]) {
-      expect(handoffView(session, NOW)!.close.action).toBe(dismissAction(session, 'status'));
+      expect(handoffView(session, NOW)!.close.action).toBe(dismissAction(session));
     }
-    expect(handoffView(s({ pid: undefined }), NOW)!.close.label).toBe('Ticket done · archive');
+    expect(handoffView(s({ pid: undefined }), NOW)!.close.label).toBe('Ticket done · park');
     expect(handoffView(s(), NOW)!.close.label).toBe('Ticket done · close session');
   });
 });

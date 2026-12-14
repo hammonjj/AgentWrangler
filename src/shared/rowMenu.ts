@@ -47,29 +47,14 @@ export function canCloseSession(s: SessionDTO): boolean {
 }
 
 /**
- * What the row's hover-reveal × button does, which depends on whether there is
- * anything left to stop — and, for the row's fate afterwards, on which tab the
- * table is showing.
- *
- * The button means "I am done with this agent", so on a live session it ends
- * the process (`dismiss` — `close` with the confirm reserved for a turn in
- * flight). A session with no process to end cannot be *stopped* any further, so
- * there the same button falls back to `archive`.
- *
- * Where the row goes then differs by tab, because the tabs mean different
- * things. The Status tab groups by what the agent is doing, so a closed session
- * has somewhere to land — Ended, which ages out on its own, and is a true
- * statement about it. The Project tab groups by *where* it ran, which a closed
- * session still answers, so it would sit in its project for ever: there the ×
- * archives as well (`dismissHide`), which is the only way that tab can honour
- * "take it off my table".
+ * What the row's hover-reveal × button does. The button means "I am done with this agent", so
+ * on a live session it ends the process (`dismiss`: `close` with the confirm reserved for a
+ * turn in flight), and the row drops to Ended, where it ages out. A session with no process to
+ * end cannot be stopped any further, so the same button parks it instead (`park`, #222;
+ * parking is refused for a session that is ended, working or asking).
  */
-export function dismissAction(
-  s: SessionDTO,
-  view: 'status' | 'project',
-): Extract<DashboardAction, 'dismiss' | 'dismissHide' | 'archive'> {
-  if (!canCloseSession(s)) return 'archive';
-  return view === 'project' ? 'dismissHide' : 'dismiss';
+export function dismissAction(s: SessionDTO): Extract<DashboardAction, 'dismiss' | 'park'> {
+  return canCloseSession(s) ? 'dismiss' : 'park';
 }
 
 /**
@@ -88,8 +73,7 @@ export function canPauseSession(s: SessionDTO): boolean {
 /**
  * The row menu, in order: what the row *is* (rename it),
  * where to look at it (its own tab, or wherever it runs), what to do to the
- * agent (pause it), what to take off it (its id), then the two that change its
- * place in the world — archive, and close.
+ * agent (pause it), what to take off it (its id), then close.
  *
  * `pause` is not marked `danger` even though it stops a process, because it is
  * fully reversible by the same menu. `close` is offered even while a turn is in
@@ -141,15 +125,6 @@ export function rowMenuItems(s: SessionDTO, park?: ParkMenuContext): RowMenuItem
     });
   }
   items.push({ action: 'copyId', label: 'Copy session id' });
-  items.push(
-    s.archived
-      ? { action: 'archive', label: 'Unarchive', title: 'Move it back into its status section' }
-      : {
-          action: 'archive',
-          label: 'Archive',
-          title: 'Move it to the Archived section: no bell, no toasts, out of the way',
-        },
-  );
   if (canCloseSession(s)) {
     items.push({
       action: 'close',
@@ -201,7 +176,7 @@ export function isParkedRow(s: SessionDTO, park?: ParkMenuContext): boolean {
  * paused sessions are not offered it, they would come straight back), *Unpark* for one that is.
  */
 export function parkMenuItems(s: SessionDTO, park?: ParkMenuContext): RowMenuItem[] {
-  if (!s.read || s.status === 'ended' || s.archived) return [];
+  if (!s.read || s.status === 'ended') return [];
   if (isParkedRow(s, park)) {
     return [{ action: 'unpark', label: 'Unpark', title: 'Bring it back to Your turn, marked unread' }];
   }

@@ -74,7 +74,7 @@ Its competitor is a wall of terminal tabs.
   inference is the always-on fallback and renders with a hollow dot meaning *estimated*.
   Anything that claims certainty must say which tier it came from.
 - **Sections.** The *All sessions* table groups rows: Pinned / Waiting / Possibly stuck / Done / Busy /
-  Paused / Ended / Archived, plus a second "sections" view for the user's own named
+  Paused / Ended, plus a second "sections" view for the user's own named
   groupings (everything starts in *Uncategorized*). *Waiting* holds both the `blocked`
   and `waiting` statuses — one instruction, one heading — with permission prompts sorted
   to the top of it.
@@ -132,7 +132,7 @@ session on the machine, per-session pause from the row menu, pause state read fr
 than stored; auto-pause at a usage threshold (off by default, 98%).
 
 **Organisation** — user nicknames (stored on our side, never written into Claude's files),
-user-defined sections, pinning, archiving, hidden projects.
+user-defined sections, pinning, hidden projects.
 
 **Remote (experimental, off by default)** — the whole workbench on a paired phone or computer
 away from home, through the owner's own Supabase project: outbound only, every message

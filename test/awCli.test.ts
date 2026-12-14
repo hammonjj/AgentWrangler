@@ -38,7 +38,6 @@ function session(over: Partial<ControlSession> = {}): ControlSession {
     projectName: 'proj',
     cwd: '/Users/test/proj',
     lastActivityAt: NOW - 5 * 60_000,
-    archived: false,
     runBy: 'hosted',
     ...over,
   };
@@ -48,8 +47,10 @@ describe('parseArgs', () => {
   it('parses each command', () => {
     expect(parseArgs([])).toEqual({ kind: 'help' });
     expect(parseArgs(['status'])).toEqual({ kind: 'status', json: false });
-    expect(parseArgs(['sessions', '--all', '--json'])).toEqual({ kind: 'sessions', json: true, all: true });
-    expect(parseArgs(['ls'])).toEqual({ kind: 'sessions', json: false, all: false });
+    expect(parseArgs(['sessions', '--json'])).toEqual({ kind: 'sessions', json: true });
+    // `--all` only ever meant "archived too" (#222).
+    expect(parseArgs(['sessions', '--all'])).toHaveProperty('error');
+    expect(parseArgs(['ls'])).toEqual({ kind: 'sessions', json: false });
     expect(parseArgs(['session', '1a2b'])).toEqual({ kind: 'session', json: false, ref: '1a2b' });
     expect(parseArgs(['attach', '1a2b'])).toEqual({ kind: 'attach', ref: '1a2b' });
     expect(parseArgs(['stop', '1a2b', '--force'])).toEqual({ kind: 'stop', ref: '1a2b', force: true });
@@ -120,7 +121,7 @@ describe('formatting', () => {
     const text = formatSessions(
       [
         session(),
-        session({ sessionId: 'ffff0000-1', key: 'claude:ffff0000-1', status: 'blocked', blockedOn: 'Bash', runBy: 'external', title: 'x'.repeat(200), archived: true }),
+        session({ sessionId: 'ffff0000-1', key: 'claude:ffff0000-1', status: 'blocked', blockedOn: 'Bash', runBy: 'external', title: 'x'.repeat(200) }),
       ],
       NOW,
       100,
@@ -128,7 +129,7 @@ describe('formatting', () => {
     expect(text).toMatchInlineSnapshot(`
       "ID        STATUS         RUN BY     ACTIVE  PROJECT  TITLE
       1a2b3c4d  Busy           AW (host)  5m ago  proj     Fix the flaky test
-      ffff0000  Waiting: Bash  —          5m ago  proj     [archived] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+      ffff0000  Waiting: Bash  —          5m ago  proj     xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
     `);
     expect(text.split('\n').every((l) => l.length <= 100)).toBe(true);
     expect(formatSessions([], NOW)).toBe('No sessions.');

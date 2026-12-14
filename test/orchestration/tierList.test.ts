@@ -7,7 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { KeyValueStorage } from '../../src/core/archive';
+import type { KeyValueStorage } from '../../src/core/keyValueStorage';
 import { CapabilityCatalog, type CatalogSettings } from '../../src/core/capabilityCatalog';
 import { JsonSettings } from '../../src/core/jsonStore';
 import {

@@ -32,10 +32,6 @@ function s(over: Partial<AgentSession> = {}): AgentSession {
 }
 
 describe('inboxGroupOf: every row of the §3 table', () => {
-  it('archived: no group, whatever else is true', () => {
-    expect(inboxGroupOfSession(s({ archived: true, status: 'blocked' }), NOW, settings)).toBeUndefined();
-    expect(inboxGroupOfSession(s({ archived: true, read: 'unread' }), NOW, settings)).toBeUndefined();
-  });
 
   it('blocked, or an open question or plan: decision', () => {
     expect(inboxGroupOfSession(s({ status: 'blocked' }), NOW, settings)).toBe('decision');
@@ -153,7 +149,6 @@ describe('buildInbox', () => {
       s({ sessionId: 'rev', read: 'reviewed', projectName: 'beta', lastActivityAt: NOW - 40 * MIN }),
       s({ sessionId: 'b1', status: 'busy', projectName: 'alpha' }),
       s({ sessionId: 'b2', status: 'busy', projectName: 'gamma' }),
-      s({ sessionId: 'arch', archived: true, status: 'done', read: 'unread' }),
     ];
     for (let i = 0; i < 11; i++) list.push(s({ sessionId: `p${i}`, read: 'reviewed', lastActivityAt: NOW - (200 + i) * MIN }));
     for (let i = 0; i < 4; i++) list.push(s({ sessionId: `e${i}`, status: 'ended' }));
@@ -172,11 +167,6 @@ describe('buildInbox', () => {
     expect(inboxCountsText(view)).toBe('1 needs a decision · 3 to review · 2 running');
   });
 
-  it('archived sessions are in no group', () => {
-    const view = buildInbox(w1(), NOW, settings);
-    const all = Object.values(view.groups).flat().map((x) => x.sessionId);
-    expect(all).not.toContain('arch');
-  });
 
   it('a project filter keeps the chips counted across every project', () => {
     const view = buildInbox(w1(), NOW, settings, { project: 'beta' });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { KeyValueStorage } from '../src/core/archive';
+import type { KeyValueStorage } from '../src/core/keyValueStorage';
 import { CapabilityCatalog, type CatalogSettings } from '../src/core/capabilityCatalog';
 import { MODEL_POLICY_KEY, modelsInTierRange } from '../src/shared/orchestration/catalog';
 

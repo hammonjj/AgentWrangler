@@ -9,7 +9,7 @@
  */
 
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 import { Emitter, type Disposable, type Listener } from './events';
 import { addProposal, applyMemoryOp, type MemoryOp, type MemoryProposalInput } from '../shared/agentMemory';
 import {

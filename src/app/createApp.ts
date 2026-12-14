@@ -118,7 +118,7 @@ import { hookLogDir } from '../claude/hookLog';
 import { ProjectsService } from '../claude/projects';
 import { transcriptPathFor } from '../claude/transcriptHistory';
 import { fetchUsage } from '../claude/usageFetch';
-import { ArchiveService } from '../core/archive';
+import { takeLegacyArchivedKeys } from '../core/legacyArchive';
 import { ReadStateService } from '../core/readStateService';
 import { clientReadBy, unreadSinceOf, validSnoozeUntil } from '../shared/readState';
 import { attentionParts, type AttentionParts } from '../shared/tabAttention';
@@ -230,7 +230,6 @@ export interface AgentWranglerApp {
   /** Every session this app runs and what became of each, across restarts. */
   sessionRegistry: SessionRegistry;
   runnerOwnership: RunnerOwnership;
-  archive: ArchiveService;
   /** Triage read state (#203): unread, reviewed, snoozed; decorated onto the store. */
   readState: ReadStateService;
   nicknames: NicknameService;
@@ -586,7 +585,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
       ?? stoppedCodexSession(session, sessionRegistry.get(session.sessionId));
   });
   host.subscribe(codexRunners.onDidChange(() => void store.refresh()));
-  const archive = new ArchiveService(host.globalState);
   // Which agents are frozen. Nothing is persisted: the answer is the process
   // state itself, which every window reads the same way and which a reload
   // cannot lose. See the header of pauseService.ts for why the persisted
@@ -599,7 +597,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     },
     log,
   );
-  // The names the user gave sessions. Global state like the archive: both are
+  // The names the user gave sessions. Global state like the read state: both are
   // about the session, not about the window looking at it.
   const nicknames = new NicknameService(host.globalState);
   // Applied in the store rather than at each render, because the dashboard, the
@@ -787,6 +785,11 @@ export function createApp(host: HostServices): AgentWranglerApp {
     log,
   });
   host.subscribe(readState);
+  // Archive was removed (#222): what it had archived is parked once, then the old key is forgotten.
+  {
+    const archived = takeLegacyArchivedKeys(host.globalState);
+    if (archived.length > 0) log(`archive: parked ${readState.parkArchived(archived)} session(s) that were archived (#222)`);
+  }
   // A changed idle line parks, or lets go of, what it now says, without waiting for a list.
   host.subscribe(
     host.settings.onDidChange((affects) => {
@@ -2032,7 +2035,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     sessions,
     registry: sessionRegistry,
     launchDefaults,
-    archive,
+    pathExists: (p) => fs.existsSync(p),
     stopSession: stopSessionByKey,
     // Typing to an idle child resumes it, as the pane does; `actions` is defined below and only called later.
     resumeAndSend: (key, text) => actions.adoptAndSend(key, text, undefined, new AbortController().signal),
@@ -2831,11 +2834,11 @@ export function createApp(host: HostServices): AgentWranglerApp {
   const files = new FileSuggestService();
 
   /**
-   * The store as its consumers must see it: with the archive and the pause
+   * The store as its consumers must see it: with the pause
    * state applied.
    *
    * Those two fields are decorations on the raw store sessions, and the notification
-   * policy, attention records and read state all skip archived and paused sessions.
+   * policy, attention records and read state all skip paused sessions.
    *
    * It also carries what this process's own runners are parked on. A question or
    * a plan never reaches the `PermissionRequest` hook, so the store has no way
@@ -2851,7 +2854,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
   const decoratedSessions = new DecoratedSessions(
     store,
     {
-      isArchived: (key) => archive.isArchived(key),
       isPaused: (pid) => pause.isPaused(pid),
       runnerOwned: (id) => runnerOwnership.owns(id),
       pendingQuestion: (id) => runnerOwnership.pendingQuestion?.(id),
@@ -2859,12 +2861,12 @@ export function createApp(host: HostServices): AgentWranglerApp {
       rateLimit: (id) => runnerOwnership.rateLimit?.(id),
       pendingPermission: (id) => runnerOwnership.pendingPermission?.(id),
     },
-    [archive, pause, runnerOwnership],
+    [pause, runnerOwnership],
   );
   host.subscribe(decoratedSessions);
-  // Attention records (#201) diff the decorated list: archive, pause and runner state included.
+  // Attention records (#201) diff the decorated list: pause and runner state included.
   host.subscribe(decoratedSessions.onDidUpdate(() => attention.observe(decoratedSessions.sessions)));
-  // Read state (#203) watches the same list: turns ending, archives, ended sessions to prune.
+  // Read state (#203) watches the same list: turns ending, ended sessions to prune.
   host.subscribe(decoratedSessions.onDidUpdate(() => readState.observe(decoratedSessions.sessions)));
   /**
    * The one notification policy (#211, D5): asks right away, finished work only once it has
@@ -2925,7 +2927,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
     // The app's own notice, not part of whichever request changed the store (#126).
     store.onDidUpdate((u) => outsideRequest(() => {
       for (const s of u.becameWaiting) {
-        if (archive.isArchived(s.key)) continue; // archived sessions stay quiet
         const kind = noticeKindOf(s);
         if (kind === 'ask') notices.ask(s);
         else if (kind === 'finished') notices.finished(s);
@@ -3243,7 +3244,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
     },
     restartCodexServer,
     runnerOwnership,
-    archive,
     readState,
     nicknames,
     columns,

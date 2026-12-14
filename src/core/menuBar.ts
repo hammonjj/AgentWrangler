@@ -12,7 +12,6 @@ import { displayTitle, type AgentSession, type SessionStatus } from '../shared/m
 /** The parts of the app `menuBarSessions` reads: structural, so core does not depend on `createApp`. */
 export interface MenuBarSource {
   store: { readonly sessions: readonly AgentSession[] };
-  archive: { isArchived(key: string): boolean };
   runners: { owns(sessionId: string): boolean };
   codexRunners: { owns(sessionId: string): boolean };
 }
@@ -26,7 +25,6 @@ export function menuBarSessions(app: MenuBarSource): MenuBarSession[] {
     status: s.status,
     title: displayTitle(s),
     projectName: s.projectName,
-    archived: app.archive.isArchived(s.key),
     owned: app.runners.owns(s.sessionId) || app.codexRunners.owns(s.sessionId),
     pid: s.pid,
     blockedReason: s.blockedReason,
@@ -40,7 +38,6 @@ export interface MenuBarSession {
   /** `displayTitle`: the nickname when there is one. */
   title: string;
   projectName?: string;
-  archived?: boolean;
   owned: boolean;
   pid?: number;
   blockedReason?: string;

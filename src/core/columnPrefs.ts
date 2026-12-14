@@ -1,6 +1,6 @@
 import { COLUMN_PREFS_VERSION, migrateColumnPrefs, sanitizeColumnPrefs, type ColumnPrefs } from '../shared/columns';
 import { Emitter, type Disposable, type Listener } from './events';
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 
 const STORAGE_KEY = 'agentWrangler.columnPrefs';
 

@@ -98,7 +98,7 @@ export interface ControlSubscription extends Disposable {
 export interface ControlBackend {
   describe(): Omit<ControlHelloResult, 'protocol' | 'capabilities'>;
   status(): ControlStatusResult;
-  sessions(opts: { all: boolean }): ControlSession[];
+  sessions(): ControlSession[];
   session(ref: string): ControlSessionResult;
   subscribe(
     ref: string,
@@ -305,7 +305,7 @@ export class ControlServer implements Disposable {
       case 'status':
         return backend.status();
       case 'sessions':
-        return { sessions: backend.sessions({ all: p.all === true }) };
+        return { sessions: backend.sessions() };
       case 'session':
         return backend.session(ref(p));
       case 'subscribe': {

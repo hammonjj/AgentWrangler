@@ -54,7 +54,7 @@ export function inboxSettingsOf(raw: { enabled?: unknown; parkAfterMinutes?: unk
 
 /** What `inboxGroupOf` reads off a session. */
 export type InboxSession = Pick<AgentSession, 'status' | 'lastActivityAt'> &
-  Partial<Pick<AgentSession, 'archived' | 'paused' | 'pendingQuestion' | 'pendingPlan' | 'read' | 'snoozeUntil' | 'snoozedAsk' | 'parked' | 'turnDigest' | 'progress'>>;
+  Partial<Pick<AgentSession, 'paused' | 'pendingQuestion' | 'pendingPlan' | 'read' | 'snoozeUntil' | 'snoozedAsk' | 'parked' | 'turnDigest' | 'progress'>>;
 
 /** An ask is open: a permission prompt (`blocked`), or a question or plan a runner holds. */
 export function hasOpenAsk(s: Pick<InboxSession, 'status' | 'pendingQuestion' | 'pendingPlan'>): boolean {
@@ -81,13 +81,12 @@ export function sessionReadView(s: Pick<InboxSession, 'read' | 'snoozeUntil' | '
 }
 
 /**
- * Which Inbox group a session belongs to (§3), first match wins. Undefined for archived.
+ * Which Inbox group a session belongs to (§3), first match wins.
  *
  * A snooze whose time has passed counts as unread here, without waiting for the daemon's
  * timer to flip it: the row comes back the moment the clock says so.
  */
-export function inboxGroupOf(s: InboxSession, read: ReadView, now: number, settings: Pick<InboxSettings, 'parkAfterMinutes'>): InboxGroup | undefined {
-  if (s.archived) return undefined;
+export function inboxGroupOf(s: InboxSession, read: ReadView, now: number, settings: Pick<InboxSettings, 'parkAfterMinutes'>): InboxGroup {
   const snoozed = read.read === 'snoozed' && read.snoozeUntil !== undefined && read.snoozeUntil > now;
   // The question or plan the person snoozed from its row waits in Snoozed (W8, #207); a later
   // ask (another requestId) does not. A permission prompt cannot be snoozed: it holds the
@@ -110,7 +109,7 @@ export function inboxGroupOf(s: InboxSession, read: ReadView, now: number, setti
 }
 
 /** `inboxGroupOf` with the read state the session itself carries. */
-export function inboxGroupOfSession(s: InboxSession, now: number, settings: Pick<InboxSettings, 'parkAfterMinutes'>): InboxGroup | undefined {
+export function inboxGroupOfSession(s: InboxSession, now: number, settings: Pick<InboxSettings, 'parkAfterMinutes'>): InboxGroup {
   return inboxGroupOf(s, sessionReadView(s), now, settings);
 }
 
@@ -185,7 +184,7 @@ export interface InboxView<S extends InboxSession = InboxSession> {
 }
 
 /**
- * The whole Inbox for one snapshot: every non-archived session in its group and order, after
+ * The whole Inbox for one snapshot: every session in its group and order, after
  * the project filter. The project chips are counted before the filter, so they don't vanish.
  */
 export function buildInbox<S extends InboxSession & Pick<AgentSession, 'projectName'>>(

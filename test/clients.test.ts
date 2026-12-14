@@ -407,9 +407,9 @@ describe('DashboardHost over two clients', () => {
     const make = (ctx: RequestContext) => {
       const pane = paneChannel();
       new DashboardHost(
-        pane, anything(), anything(), actions, anything(), anything(), anything(), anything(),
+        pane, anything(), actions, anything(), anything(), anything(), anything(),
         anything(), anything(), launcher, anything(), anything(), dialogs, anything(),
-        { context: ctx, gate }, anything(), anything(), anything(),
+        { context: ctx, gate }, anything(), anything(),
       );
       return pane;
     };

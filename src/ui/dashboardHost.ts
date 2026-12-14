@@ -1,4 +1,3 @@
-import type { ArchiveService } from '../core/archive';
 import type { ColumnPrefsService } from '../core/columnPrefs';
 import { readInboxSettings } from '../core/config';
 import type { Disposable } from '../core/events';
@@ -133,7 +132,6 @@ export class DashboardHost {
   constructor(
     private webview: PaneChannel,
     private store: SessionStore,
-    private archive: ArchiveService,
     private actions: SessionActions,
     private health: HookHealthSource,
     private usage: UsageSource,
@@ -170,7 +168,6 @@ export class DashboardHost {
         // The Inbox's grouping and the default route read these (#205).
         if (affects('inbox.enabled') || affects('inbox.parkAfterMinutes')) void this.pushSnapshot();
       }),
-      this.archive.onDidChange(() => this.pushSnapshot()),
       // The store only fires on material session changes, so an install that
       // changes nothing about any session still has to reach the banner.
       this.health.onDidChangeHookHealth(() => this.pushSnapshot()),
@@ -250,7 +247,6 @@ export class DashboardHost {
       const rateLimit = this.runners.rateLimit?.(s.sessionId) ?? s.rateLimit;
       return {
         ...s,
-        archived: this.archive.isArchived(s.key),
         paused: this.pause.isPaused(s.pid) || undefined,
         runnerOwned: runnerOwned || undefined,
         pendingQuestion,
@@ -391,20 +387,12 @@ export class DashboardHost {
         // Adopting an ended session is resuming it here; `adopt` refuses a
         // session something else is running, so nothing ends up with two owners.
         else if (m.action === 'resumeHere') this.actions.adopt(m.key);
-        else if (m.action === 'archive') {
-          this.archive.toggle(m.key);
-        }
         else if (m.action === 'copyId') this.actions.copyId(m.key);
         else if (m.action === 'close') this.actions.closeSession(m.key);
         // The row's × button. Same close, minus the modal on a session that is
-        // not mid-turn: the gesture is meant to cost one click. `dismissHide`
-        // is the Project tab's version — that tab has no Ended section to drop
-        // the row into, so it archives too, but only once the close has really
-        // happened: a declined confirm must not hide a running agent. The
-        // table has already moved the row; `dismissResult` tells it whether
-        // to put it back.
-        else if (m.action === 'dismiss' || m.action === 'dismissHide') {
-          const hide = m.action === 'dismissHide';
+        // not mid-turn: the gesture is meant to cost one click. The table has
+        // already moved the row; `dismissResult` tells it whether to put it back.
+        else if (m.action === 'dismiss') {
           const key = m.key;
           void this.actions
             .closeSession(key, { confirmOnlyIfWorking: true })
@@ -413,7 +401,6 @@ export class DashboardHost {
               return false;
             })
             .then((closed) => {
-              if (closed && hide) this.archive.set(key, true);
               void this.webview.postMessage({ type: 'dismissResult', key, ok: closed } satisfies HostToDashboard);
             });
         }
@@ -632,11 +619,9 @@ const ROW_ACTIONS: Record<DashboardAction, ActionName> = {
   rename: 'session.rename',
   resume: 'session.resume',
   resumeHere: 'session.adopt',
-  archive: 'session.archive',
   copyId: 'host.open',
   close: 'session.close',
   dismiss: 'session.close',
-  dismissHide: 'session.close',
   pause: 'session.pause',
   unpause: 'session.pause',
   allow: 'session.decide',

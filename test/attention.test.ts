@@ -203,12 +203,12 @@ describe('the recorder', () => {
     expect(t.written[1]).toMatchObject({ action: 'started', where: 'aw' });
     t.advance(1000);
     t.rec.observe([
-      session({ key: K1, status: 'done', archived: true }),
       session({ key: 'codex:0000aaaa', provider: 'codex', status: 'waiting' }),
+      session({ key: K1, status: 'done', paused: true }),
       session({ key: K2, status: 'blocked', runnerOwned: true, permissionRequestId: 'req-1' }),
     ]);
     expect(t.written.slice(2).map((r) => r.kind)).toEqual(['session.lifecycle', 'status.changed', 'ask.opened']);
-    expect(t.written[2]).toMatchObject({ action: 'archived' });
+    expect(t.written[2]).toMatchObject({ action: 'paused' });
     expect(t.written[4]).toMatchObject({ ask: 'permission', askId: 'req-1' });
     const text = JSON.stringify(t.written);
     expect(text).not.toContain('secret');

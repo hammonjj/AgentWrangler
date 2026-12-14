@@ -22,7 +22,7 @@
  * rather than saving this window's whole map, which would drop it.
  */
 
-import type { KeyValueStorage } from './archive';
+import type { KeyValueStorage } from './keyValueStorage';
 import { Emitter, type Disposable, type Listener } from './events';
 
 const STORAGE_KEY = 'agentWrangler.nicknames';

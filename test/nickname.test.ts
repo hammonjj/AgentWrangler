@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { KeyValueStorage } from '../src/core/archive';
+import type { KeyValueStorage } from '../src/core/keyValueStorage';
 import { cleanNickname, MAX_NICKNAME_LENGTH, NicknameService } from '../src/core/nicknameService';
 import { displayTitle } from '../src/shared/model';
 

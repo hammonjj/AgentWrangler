@@ -40,8 +40,6 @@ import type { AgentSession } from '../shared/model';
  * around it.
  */
 export interface SessionDecorations {
-  /** The user shoved this row out of the way (`ArchiveService`). */
-  isArchived(key: string): boolean;
   /** Its process is stopped and spending nothing (`PauseService`). */
   isPaused(pid: number | undefined): boolean;
   /** This window runs the session itself, so its in-process asks are answerable here. */
@@ -110,14 +108,12 @@ export interface ChangeSource {
  */
 export function decorateSession(input: AgentSession, d: SessionDecorations): AgentSession {
   const s = withHostedPermission(input, d.pendingPermission?.(input.sessionId));
-  const archived = d.isArchived(s.key) || undefined;
   const paused = d.isPaused(s.pid) || undefined;
   const runnerOwned = d.runnerOwned?.(s.sessionId) || undefined;
   const pendingQuestion = d.pendingQuestion?.(s.sessionId);
   const pendingPlan = d.pendingPlan?.(s.sessionId);
   const rateLimit = d.rateLimit?.(s.sessionId) ?? s.rateLimit;
   if (
-    archived === undefined &&
     paused === undefined &&
     runnerOwned === undefined &&
     pendingQuestion === undefined &&
@@ -126,7 +122,7 @@ export function decorateSession(input: AgentSession, d: SessionDecorations): Age
   ) {
     return s;
   }
-  return { ...s, archived, paused, runnerOwned, pendingQuestion, pendingPlan, rateLimit };
+  return { ...s, paused, runnerOwned, pendingQuestion, pendingPlan, rateLimit };
 }
 
 /**

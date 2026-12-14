@@ -30,7 +30,7 @@ export type ParkBy = 'auto' | 'manual' | 'sweep' | 'woke';
 
 /**
  * What a park action did. `gone`: no live session by that key. `unchanged`: it already was.
- * `refused`: it is working, asking, paused or archived, so there is nothing to put away.
+ * `refused`: it is working, asking or paused, so there is nothing to put away.
  */
 export type ParkOutcome = 'applied' | 'unchanged' | 'gone' | 'refused';
 
@@ -39,11 +39,11 @@ export type ParkSession = InboxSession;
 
 /**
  * Whether the person may park this session by hand: a live, finished turn (`waiting`/`done`),
- * not paused, not archived, with no ask open. Read state does not matter: parking an unread
+ * not paused, with no ask open. Read state does not matter: parking an unread
  * session marks it reviewed too.
  */
 export function canPark(s: ParkSession): boolean {
-  if (s.archived || s.paused) return false;
+  if (s.paused) return false;
   if (hasOpenAsk(s)) return false;
   return s.status === 'waiting' || s.status === 'done';
 }
@@ -63,7 +63,7 @@ export function wakesPark(s: Pick<ParkSession, 'status' | 'pendingQuestion' | 'p
  */
 export function autoParkAt(s: ParkSession, read: ReadView, parkAfterMinutes: number): number | undefined {
   if (parkAfterMinutes <= 0 || read.read !== 'reviewed' || read.parked) return undefined;
-  if (s.archived || s.paused || hasOpenAsk(s)) return undefined;
+  if (s.paused || hasOpenAsk(s)) return undefined;
   if (s.status !== 'waiting' && s.status !== 'done') return undefined;
   return turnEndedAt(s) + parkAfterMinutes * 60_000;
 }
