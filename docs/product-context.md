@@ -59,7 +59,7 @@ Its competitor is a wall of terminal tabs.
   transcript says what a finished turn did, what it needs and its evidence. N / R / J / K and
   friends work the queue on a desktop; swipes do on a phone. **Notifications** follow one
   policy: asks right away, finished work only once unread for 30 min and batched, one channel
-  per event, *Mute 1h* everywhere. *All sessions* and its status sections stay as they were.
+  per event. *All sessions* and its status sections stay as they were.
 - **Phones are first-class.** Below a breakpoint the page shows one pane at a time with a Back
   button, 44px touch targets and long-press for row menus; the Inbox gets a bottom bar and
   swipes (#212). Any feature proposal must work on a phone or say why it is Mac-only.

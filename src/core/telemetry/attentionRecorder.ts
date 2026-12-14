@@ -293,11 +293,6 @@ export class AttentionRecorder implements Disposable {
     this.write(this.now(), { ...(key ? this.who(key) : {}), client: 'daemon', kind: 'notify.suppressed', reason });
   }
 
-  /** *Mute* was turned on for `ms` (#211), from `client`. */
-  notifyMuted(ms: number, client?: AttentionClient): void {
-    this.write(this.now(), { ...(client ? { client } : {}), kind: 'notify.muted', ms: Math.max(0, Math.round(ms)) });
-  }
-
   /**
    * A prompt reached a session (#202): a `UserPromptSubmit` hook (`outside` unless Agent
    * Wrangler runs the process), or a send through Agent Wrangler. No text.

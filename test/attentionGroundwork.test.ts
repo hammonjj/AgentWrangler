@@ -142,17 +142,14 @@ describe('the new records carry their §8.2 fields and nothing else', () => {
     expect(t.written.find((r) => r.kind === 'notify.clicked')).toMatchObject({ nid });
   });
 
-  it('notify.suppressed and notify.muted (#211): the reason, the length, and nothing else', () => {
+  it('notify.suppressed (#211): the reason and nothing else', () => {
     const t = rig();
     t.rec.observe([session({ key: K1, status: 'done' })]);
     t.rec.notifySuppressed(K1, 'stale-wait');
     t.rec.notifySuppressed(undefined, 'muted');
-    t.rec.notifyMuted(3_600_000, 'loopback');
-    const [held, muted, mute] = t.written;
+    const [held, muted] = t.written;
     expect(keys(held)).toEqual([...BASE, 'session', 'project', 'provider', 'client', 'reason'].sort());
     expect(keys(muted)).toEqual([...BASE, 'client', 'reason'].sort());
-    expect(keys(mute)).toEqual([...BASE, 'client', 'ms'].sort());
-    expect(mute).toMatchObject({ ms: 3_600_000, client: 'loopback' });
   });
 });
 

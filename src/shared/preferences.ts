@@ -214,14 +214,8 @@ export function revokeWebDeviceId(message: unknown): string | undefined {
 }
 
 /** The actions Preferences can invoke. A closed set: the host switches on it. */
-export type SettingActionId = RelayActionId | MuteActionId;
+export type SettingActionId = RelayActionId;
 
-/** Mute every notification for an hour, or end a mute (#211). */
-export type MuteActionId = 'muteNotifications' | 'unmuteNotifications';
-
-export function isMuteActionId(id: SettingActionId): id is MuteActionId {
-  return id === 'muteNotifications' || id === 'unmuteNotifications';
-}
 
 /** The actions remote control over the relay owns (#173, #187); the rest are the app's. */
 export type RelayActionId = 'connectRelay' | 'setRelayPassword' | 'clearRelayPassword' | 'pairRelayDevice' | 'testRelayPush' | 'disconnectRelay';
@@ -230,8 +224,6 @@ const RELAY_ACTION_IDS: RelayActionId[] = ['connectRelay', 'setRelayPassword', '
 
 export const SETTING_ACTION_IDS: SettingActionId[] = [
   ...RELAY_ACTION_IDS,
-  'muteNotifications',
-  'unmuteNotifications',
 ];
 
 export function isRelayActionId(id: SettingActionId): id is RelayActionId {

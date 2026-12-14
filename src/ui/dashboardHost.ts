@@ -12,7 +12,7 @@ import { archivePage, subagentPath } from '../claude/conversationArchive';
 import { subagentSteps } from '../claude/subagentSteps';
 import { transcriptPathFor } from '../claude/transcriptHistory';
 import { sessionRef, type AccessRequest, type ActionName, type BoundAccess, type ResourceRef } from '../core/access';
-import { currentRequest, runInRequest } from '../core/requestScope';
+import { runInRequest } from '../core/requestScope';
 import type { TaskBadge } from '../shared/orchestration/taskView';
 import type { MissionOp, MissionsSnapshot } from '../shared/orchestration/missionView';
 import { displayTitle, GLOBAL_PROJECT_DIR, type AgentSession, type HookHealth, type ProjectDTO } from '../shared/model';
@@ -21,9 +21,6 @@ import { occupantsOf, occupiesCheckout, sharedCheckouts, type CheckoutEntry } fr
 import type { QuestionView } from '../shared/conversation';
 import { clientReadBy, snoozeUntilFor } from '../shared/readState';
 import type { UsageState } from '../shared/usage';
-import type { AttentionClient } from '../shared/attention';
-import { validMuteMs } from '../shared/notifyPolicy';
-import { clientOf } from '../core/telemetry/attentionRecorder';
 import type { SessionActions } from './actions';
 import type { AgentDirectory } from './agentDirectory';
 import type { JobDirectory } from './jobDirectory';
@@ -34,18 +31,6 @@ import { openTargetFor } from './openTarget';
  * Where the banner's facts come from — the Claude provider, in practice. Kept
  * as an interface so the dashboard never imports provider internals.
  */
-function muteView(until: number | undefined): { until?: number } {
-  return until !== undefined ? { until } : {};
-}
-
-/** The notification policy's mute (#211), as the toolbar needs it. */
-export interface NotifyMuteSource {
-  mutedUntil(): number | undefined;
-  /** `ms` 0 unmutes. `client` is who did it, for the `notify.muted` record. */
-  mute(ms: number, client?: AttentionClient): void;
-  onDidChange(listener: () => void): Disposable;
-}
-
 export interface HookHealthSource {
   readonly hookHealth: HookHealth | undefined;
   onDidChangeHookHealth(listener: () => void): Disposable;
@@ -169,10 +154,7 @@ export class DashboardHost {
     private agents?: AgentDirectory,
     /** Scheduled jobs (#166). */
     private jobs?: JobDirectory,
-    /** The notification policy's mute (#211): the toolbar's bell. */
-    private notices?: NotifyMuteSource,
   ) {
-    if (notices) this.subs.push(notices.onDidChange(() => void this.pushSnapshot()));
     this.subs.push(
       webview.onDidReceiveMessage((m: DashboardToHost) => this.onMessage(m)),
       this.store.onDidUpdate(() => this.pushSnapshot()),
@@ -317,7 +299,6 @@ export class DashboardHost {
       usage: this.usage.enabled ? this.usage.usage : undefined,
       codexUsage: this.codexUsage.enabled ? this.codexUsage.usage : undefined,
       columns: this.columns.value,
-      ...(this.notices ? { notifyMute: muteView(this.notices.mutedUntil()) } : {}),
       launcher: {
         tasks: this.launcher.taskMenu !== undefined,
         models: this.models.value,
@@ -468,12 +449,6 @@ export class DashboardHost {
       case 'installHooks':
         this.actions.installHooks();
         break;
-      case 'muteNotifications': {
-        // The toolbar's bell, or a push notice's *Mute 1h* tapped on a phone (#211).
-        const ms = validMuteMs(m.ms);
-        if (ms !== undefined) this.notices?.mute(ms, clientOf(currentRequest()));
-        break;
-      }
       case 'setRunnerModel':
         if (typeof m.model === 'string') {
           void this.writeSetting('runner.provider', m.provider);
@@ -707,8 +682,6 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
       return { action: 'host.open' };
     case 'installHooks':
       return { action: 'hooks.install' };
-    case 'muteNotifications':
-      return { action: 'notify.mute', resource: setting('notify.mute') };
     case 'setRunnerModel':
       return { action: 'settings.write', resource: setting(m.provider === 'openai' ? 'codexRunner.model' : 'runner.model') };
     case 'setRunnerEffort':

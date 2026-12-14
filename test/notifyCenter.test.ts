@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { HostNotice, HostStorage } from '../src/host/hostServices';
-import { NotifyCenter, type NotifyChannels } from '../src/app/notifyCenter';
+import { MUTE_KEY, NotifyCenter, type NotifyChannels } from '../src/app/notifyCenter';
 import type { AgentSession } from '../src/shared/model';
 import type { PresenceState } from '../src/shared/attention';
 import { DEFAULT_NOTIFY_POLICY, type NotifyPolicySettings, type NotifySwitches } from '../src/shared/notifyPolicy';
@@ -64,7 +64,6 @@ function rig(over: { settings?: Partial<NotifyPolicySettings>; storage?: ReturnT
       sent: (key, notify, channel) => void r.records.push({ kind: 'sent', key, notify, channel }),
       digest: (count, channel) => void r.records.push({ kind: 'digest', count, channel }),
       suppressed: (key, reason) => void r.records.push({ kind: 'suppressed', ...(key ? { key } : {}), reason }),
-      muted: (ms) => void r.records.push({ kind: 'muted', ms }),
     },
     storage: r.storage,
     sessions: () => r.sessions,
@@ -229,38 +228,13 @@ describe('NotifyCenter (#211)', () => {
     expect(t.sent.map((s) => s.channel)).toEqual(['push']);
   });
 
-  it('Mute 1h suppresses every notice, asks included, for an hour, each logged as muted', () => {
-    const t = rig();
-    t.center.mute(60 * MIN, 'loopback');
-    expect(t.records).toEqual([{ kind: 'muted', ms: 60 * MIN }]);
-    t.center.ask(session('a', 'blocked'));
-    t.center.other({ title: 'Task proposal', body: 'x', tag: 'proposal:1' });
-    finish(t, 'b');
-    t.advance(31 * MIN);
-    t.center.check();
-    expect(deliveries(t)).toBe(0);
-    expect(t.records.filter((r) => r.reason === 'muted')).toEqual([
-      { kind: 'suppressed', key: 'claude:a', reason: 'muted' },
-      { kind: 'suppressed', reason: 'muted' },
-      { kind: 'suppressed', key: 'claude:b', reason: 'muted' },
-    ]);
-    // An hour on, it is over by itself.
-    t.advance(30 * MIN);
-    expect(t.center.mutedUntil()).toBeUndefined();
-    t.center.ask(session('c', 'blocked'));
-    expect(t.sent).toHaveLength(1);
-  });
-
-  it('mute survives a restart, and unmute ends it', () => {
+  it('a mute stored by an older build is ignored and cleared (#223)', () => {
     const storage = memoryStorage();
-    const a = rig({ storage });
-    a.center.mute(60 * MIN);
-    const b = rig({ storage, startAt: a.now() + 10 * MIN });
-    expect(b.center.mutedUntil()).toBe(a.now() + 60 * MIN);
-    b.center.mute(0);
-    expect(b.center.mutedUntil()).toBeUndefined();
-    b.center.ask(session('a', 'blocked'));
-    expect(b.sent).toHaveLength(1);
+    storage.update(MUTE_KEY, Date.now() + 60 * MIN);
+    const t = rig({ storage });
+    expect(storage.data.has(MUTE_KEY)).toBe(false);
+    t.center.ask(session('a', 'blocked'));
+    expect(t.sent).toHaveLength(1);
   });
 
   it('a restart does not repeat a digest already sent', () => {

@@ -872,7 +872,7 @@ function formatAttentionV2(s: AttentionSummary): string[] {
   out.push(`  ${n.deliveries} delivered for ${n.events} event(s); by kind: ${counts(n.byKind)}; by channel: ${counts(n.byChannel)}`);
   out.push(`  digests ${n.digests}, counting ${n.digestSessions} session(s)`);
   out.push(`  held back: ${counts(n.suppressed)}`);
-  out.push(`  muted ${n.mutes} time(s), ${formatDuration(n.mutedMs)} in all`);
+  out.push(`  muted ${n.mutes} time(s), ${formatDuration(n.mutedMs)} in all (feature removed 2026-12-14, #223)`);
 
   out.push('', 'By hour of day (local)');
   if (s.byHour.length === 0) out.push('  no data');

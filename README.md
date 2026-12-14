@@ -1412,7 +1412,7 @@ BadJwtToken`).
 What an iPhone does not do:
 
 - **No buttons on the notification.** iOS shows no notification actions, so there is no Allow or
-  Deny (and no *Mute 1h*) on the lock screen. Tap the notification: the app opens on the Inbox at
+  Deny on the lock screen. Tap the notification: the app opens on the Inbox at
   that row, and Allow is one more tap.
 - **Every push is shown.** iOS revokes a subscription whose pushes show nothing, so the service
   worker shows every one; never add a silent push.
@@ -1440,13 +1440,9 @@ The push goes from the Mac straight to Apple's push service, encrypted to the ph
   control on. *mac*: the core daemon has no banner of its own (#161), so
   this is never available today. The app's own notices (missions, jobs, task proposals, PR
   sweeps, and the auto-pause announcement) follow the same order.
-- **Mute 1h** silences every notice, asks included, for an hour: the bell in the toolbar (click
-  it again to unmute), *Mute 1 hour* under Preferences → Notifications, and *Mute 1h* on a Web
-  Push notice (where the browser shows notification actions; iPhone does not). The counts in
-  Agent Wrangler keep updating. A mute
-  survives a daemon restart. When the push notice's *Mute 1h* has to open a new window, the page
-  asks *Mute notifications for 1 hour?* (Mute / Cancel) rather than muting by itself, since any
-  link could carry the address it uses. A paused session's finished work is not in the digest.
+- **No mute control.** *Mute 1h* (the toolbar bell, the Preferences button and the push action) was
+  removed (#223, 2026-12-14): turn notifications off in Preferences instead. A mute stored by an older
+  build is ignored and cleared at startup. A paused session's finished work is not in the digest.
 
 How the older switches combine with it: each still turns its own channel off.
 
@@ -1461,7 +1457,7 @@ side by side, the conversation opens with the row revealed. A digest opens the I
 `inbox.enabled` off, a tap opens its conversation (`#/c/<key>`) as before and a digest opens
 *All sessions*. Records: `notify.sent` (with `digestOf` for a digest, which has no
 session), `notify.suppressed {reason: stale-wait | digest-window | muted | channel-dedupe |
-finished-off | no-channel}` and `notify.muted {ms}`; `aw metrics attention` shows them under
+finished-off | no-channel}` and `notify.muted {ms}` (both still readable; `muted` and `notify.muted` are no longer written since #223); `aw metrics attention` shows them under
 *Notifications (v2)*.
 
 **Dictation.** In a browser the mic button records with the browser's own microphone
@@ -1534,8 +1530,8 @@ notices goes out through the notification policy (no buttons, just the threshold
 how many agents were paused and on which machine). It is the one thing worth knowing from away
 from the desk that nobody is waiting on you for: everything has stopped and stays stopped until
 you resume it in the app. It is sent once, when it happens. A pause *you* pressed sends
-nothing: you are sitting in front of the machine that did it. *Mute 1h* silences it like any
-other notice.
+nothing: you are sitting in front of the machine that did it. Turning notifications off
+silences it like any other notice.
 
 **What leaves the machine.** Only what a paired device is shown, encrypted to it: the
 workbench's own messages over the relay, and a short notice over Web Push (a title of up to 80

@@ -65,7 +65,6 @@ import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, ROW_ME
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
 import { onLongPress, trackTouch } from '../common/phone';
 import { noteInboxAction, noteInboxFilter, noteOpenCause, noteRowPeek } from '../common/attentionCause';
-import { muteParamOf, onNoticeMute } from '../common/noticeTap';
 import {
   askLine,
   capitalize,
@@ -1486,7 +1485,7 @@ bar.innerHTML = `<div class="launch"><button id="proj" class="projbtn" aria-hasp
 <select id="launcheffort" class="launchsel" title="How hard Claude thinks, for the next conversation"></select>
 <button id="new" class="newbtn" title="Start a Claude Code conversation in this folder, running in this window">+ New</button>
 <button id="tasks" class="newbtn taskbtn" hidden title="Run a task in its own worktree and branch of this folder's repository, on this model and effort — or see the tasks already running">Tasks</button></div>
-<div id="ctl" class="ctlgroup"><button id="notifymute" class="ctlbtn mutebtn" hidden aria-pressed="false"></button><button id="pauseall" class="ctlbtn"></button></div>
+<div id="ctl" class="ctlgroup"><button id="pauseall" class="ctlbtn"></button></div>
 <div id="projmenu" class="projmenu" role="listbox" hidden></div>`;
 // First in the body, above the usage strip, which is itself above the scrolling
 // `#app` — the three are a flex column, so only the last one moves.
@@ -1620,7 +1619,6 @@ launchModel.addEventListener('change', () => {
 });
 launchEffort.addEventListener('change', () => post({ type: 'setRunnerEffort', provider: launchProvider, effort: launchEffort.value }));
 const pauseBtn = bar.querySelector<HTMLButtonElement>('#pauseall')!;
-const muteBtn = bar.querySelector<HTMLButtonElement>('#notifymute')!;
 
 let projects: ProjectDTO[] = [];
 let menuOpen = false;
@@ -1835,82 +1833,6 @@ function renderControls(): void {
 pauseBtn.addEventListener('click', () => {
   post({ type: 'pauseAll', pause: !sessions.some((s) => s.paused) });
 });
-
-/**
- * The bell (#211): *Mute 1h* for every notification, on every channel, asks included. Lit
- * while muted, with the time it ends; a click then unmutes. The counts keep updating either
- * way: only notices stop.
- */
-const BELL = `<svg class="micon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>`;
-const BELL_OFF = `<svg class="micon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6.17V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66a6.9 6.9 0 0 0-2.62 1.2L19 16.83ZM3.4 2.6 2 4l3.2 3.2A6.96 6.96 0 0 0 5 11v5l-2 2v1h14.8l2.2 2.2 1.4-1.4L3.4 2.6Z"/></svg>`;
-let notifyMute: { until?: number } | undefined;
-
-function renderMute(): void {
-  muteBtn.hidden = notifyMute === undefined;
-  if (!notifyMute) return;
-  const until = notifyMute.until;
-  const muted = until !== undefined && until > Date.now();
-  muteBtn.innerHTML = muted ? BELL_OFF : BELL;
-  muteBtn.classList.toggle('on', muted);
-  muteBtn.setAttribute('aria-pressed', String(muted));
-  muteBtn.title = muted
-    ? `Notifications muted until ${new Date(until!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, permission prompts included. Click to unmute.`
-    : 'Mute every notification for an hour, permission prompts included. The counts here keep updating.';
-  muteBtn.setAttribute('aria-label', muteBtn.title);
-}
-
-muteBtn.addEventListener('click', () => {
-  const muted = notifyMute?.until !== undefined && notifyMute.until > Date.now();
-  // Answered now; the next snapshot confirms it.
-  notifyMute = muted ? {} : { until: Date.now() + 60 * 60_000 };
-  renderMute();
-  post({ type: 'muteNotifications', ms: muted ? 0 : 60 * 60_000 });
-});
-
-/** *Mute 1h* pressed on a phone's push notice (#211): sent as this pane's own, so it is resent after a drop. */
-function muteFromNotice(): void {
-  notifyMute = { until: Date.now() + 60 * 60_000 };
-  renderMute();
-  post({ type: 'muteNotifications', ms: 60 * 60_000 });
-}
-onNoticeMute(muteFromNotice);
-/**
- * `?awMute=1` (a phone's push notice opened a window): any link on any site can carry it, so it
- * never mutes by itself. It asks in the page, and only *Mute* sends the mute (and logs it).
- */
-function confirmMuteFromLink(): void {
-  const box = document.createElement('div');
-  box.className = 'banner warn mutelink';
-  box.setAttribute('role', 'alertdialog');
-  box.setAttribute('aria-label', 'Mute notifications');
-  const txt = document.createElement('span');
-  txt.className = 'txt';
-  txt.textContent = 'Mute notifications for 1 hour?';
-  const mute = document.createElement('button');
-  mute.type = 'button';
-  mute.className = 'bact';
-  mute.textContent = 'Mute';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'bsec';
-  cancel.textContent = 'Cancel';
-  mute.addEventListener('click', () => {
-    box.remove();
-    muteFromNotice();
-  });
-  cancel.addEventListener('click', () => box.remove());
-  box.append(txt, mute, cancel);
-  bar.insertAdjacentElement('afterend', box);
-  cancel.focus();
-}
-{
-  const param = muteParamOf(location.search);
-  if (param) {
-    // Stripped either way, so a reload or a shared link does not ask again.
-    history.replaceState(history.state, '', `${location.pathname}${param.rest}${location.hash}`);
-    confirmMuteFromLink();
-  }
-}
 
 // Before the first snapshot there is nothing to pause, and a blank button that
 // still takes a click is worse than a disabled one that says so.
@@ -2176,14 +2098,12 @@ vscodeApi.onMessage((body) => {
     codexUsage = m.codexUsage;
     // Our own drag already drew this; anything else is another dashboard's.
     if (m.columns) columns = m.columns;
-    notifyMute = m.notifyMute;
     if (m.launcher) {
       renderLaunchDefaults(m.launcher);
       renderLauncher();
     }
     // The bar lives outside #app, so `render()` never touches it.
     renderControls();
-    renderMute();
     render();
     refreshOpenSubagentRows();
     tryReveal();

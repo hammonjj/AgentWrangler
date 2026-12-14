@@ -10,18 +10,17 @@
  *   `notify.digestIntervalMinutes`.
  * - `other(notice)`: the app's own notices (missions, jobs, proposals, PR sweeps), which
  *   reach it as `host.notify`. Right away, to one channel.
- * - `mute(ms)`: every notice is suppressed until it ends. Persisted, so a restart keeps it.
  *
  * Channels are attached by whoever owns them: browser tabs and Web Push by the daemon's
  * clients (`attachChannels`).
  *
- * The rules are pure (`src/shared/notifyPolicy.ts`); this keeps the state they need (mute, what
+ * The rules are pure (`src/shared/notifyPolicy.ts`); this keeps the state they need (what
  * the digest has counted, recent tags) and the attention records (`notify.sent`,
- * `notify.suppressed`, `notify.muted`).
+ * `notify.suppressed`).
  */
 import type { HostNotice, HostStorage } from '../host/hostServices';
-import { Emitter, type Disposable } from '../core/events';
-import type { AttentionClient, NotifyKind, PresenceState } from '../shared/attention';
+import type { Disposable } from '../core/events';
+import type { NotifyKind, PresenceState } from '../shared/attention';
 import type { AgentSession } from '../shared/model';
 import {
   NOTICE_REPEAT_MS,
@@ -59,7 +58,6 @@ export interface NotifyRecorder {
   sent(key: string, notify: NotifyKind, channel: NotifyChannel, tag?: string): void;
   digest(count: number, channel: NotifyChannel, tag?: string): void;
   suppressed(key: string | undefined, reason: SuppressReason): void;
-  muted(ms: number, client?: AttentionClient): void;
 }
 
 export interface NotifyCenterOptions {
@@ -68,7 +66,7 @@ export interface NotifyCenterOptions {
   switches: () => NotifySwitches;
   presence: () => PresenceState | undefined;
   record: NotifyRecorder;
-  /** Where mute and the digest's memory are kept across restarts (`state.json`). */
+  /** Where the digest's memory is kept across restarts (`state.json`). */
   storage: HostStorage;
   /** The live, decorated list: read state applied. */
   sessions: () => readonly AgentSession[];
@@ -103,17 +101,13 @@ export class NotifyCenter implements Disposable {
   /** Stale sessions already logged as held by the digest window, by `unreadSince`. */
   private readonly held = new Map<string, number>();
   private memory: DigestMemory;
-  private mutedUntilAt: number | undefined;
   private timer: unknown;
-  private readonly emitter = new Emitter<void>();
 
-  /** Mute changed (on, off, or ran out at the next look). */
-  readonly onDidChange = (listener: () => void): Disposable => this.emitter.event(listener);
 
   constructor(private readonly opts: NotifyCenterOptions) {
     this.now = opts.now ?? (() => Date.now());
-    const until = Number(opts.storage.get<number>(MUTE_KEY, 0));
-    this.mutedUntilAt = Number.isFinite(until) && until > this.now() ? until : undefined;
+    // *Mute 1h* was removed (#223): a mute stored by an older build is ignored and cleared.
+    if (opts.storage.get<number | undefined>(MUTE_KEY, undefined) !== undefined) void opts.storage.update(MUTE_KEY, undefined);
     const raw = opts.storage.get<DigestMemory | undefined>(DIGEST_KEY, undefined);
     this.memory = {
       ...(raw && typeof raw.lastAt === 'number' ? { lastAt: raw.lastAt } : {}),
@@ -130,42 +124,12 @@ export class NotifyCenter implements Disposable {
   dispose(): void {
     if (this.timer !== undefined) (this.opts.clearInterval ?? ((h) => clearInterval(h as NodeJS.Timeout)))(this.timer);
     this.timer = undefined;
-    this.emitter.dispose();
   }
 
   /** The daemon's clients hand over browser tabs and Web Push (and a Mac banner, were there one). */
   attachChannels(channels: NotifyChannels): Disposable {
     this.channels = channels;
     return { dispose: () => (this.channels === channels ? (this.channels = {}) : undefined) };
-  }
-
-  // ---- mute ----
-
-  mutedUntil(): number | undefined {
-    if (this.mutedUntilAt !== undefined && this.mutedUntilAt <= this.now()) {
-      this.mutedUntilAt = undefined;
-      void this.opts.storage.update(MUTE_KEY, undefined);
-      this.emitter.fire();
-    }
-    return this.mutedUntilAt;
-  }
-
-  /** Mute every notice for `ms` from now; `0` unmutes. */
-  mute(ms: number, client?: AttentionClient): void {
-    const now = this.now();
-    if (ms <= 0) {
-      if (this.mutedUntilAt === undefined) return;
-      this.mutedUntilAt = undefined;
-      void this.opts.storage.update(MUTE_KEY, undefined);
-      this.opts.log?.(`notify: unmuted`);
-      this.emitter.fire();
-      return;
-    }
-    this.mutedUntilAt = now + ms;
-    void this.opts.storage.update(MUTE_KEY, this.mutedUntilAt);
-    this.opts.record.muted(ms, client);
-    this.opts.log?.(`notify: muted for ${Math.round(ms / 60_000)} min`);
-    this.emitter.fire();
   }
 
   // ---- events ----
@@ -195,11 +159,7 @@ export class NotifyCenter implements Disposable {
   other(notice: HostNotice): void {
     if (notice.tag !== undefined && this.repeated(notice.tag)) return;
     const decision = decideDelivery('other', this.context('other'));
-    if ('suppress' in decision) {
-      // Logged only when muted: the app's own notices were never `notify.sent` records.
-      if (decision.suppress === 'muted') this.opts.record.suppressed(undefined, 'muted');
-      return;
-    }
+    if ('suppress' in decision) return;
     this.channels[decision.deliver]?.send(notice);
   }
 
@@ -228,7 +188,6 @@ export class NotifyCenter implements Disposable {
     const plan = planDigest({
       now,
       settings,
-      mutedUntil: this.mutedUntil(),
       lastDigestAt: this.memory.lastAt,
       candidates,
       sent: new Map(Object.entries(this.memory.counted)),
@@ -245,13 +204,6 @@ export class NotifyCenter implements Disposable {
           this.opts.record.suppressed(key, 'digest-window');
         }
         if (pruned) this.save();
-        return;
-      case 'muted':
-        for (const key of plan.fresh) {
-          this.memory.counted[key] = since.get(key)!;
-          this.opts.record.suppressed(key, 'muted');
-        }
-        this.save();
         return;
       case 'send': {
         const decision = decideDelivery('digest', this.context('digest'));
@@ -302,7 +254,6 @@ export class NotifyCenter implements Disposable {
   private context(kind: NoticeEventKind) {
     return {
       now: this.now(),
-      mutedUntil: this.mutedUntil(),
       settings: this.opts.settings(),
       available: channelAvailability(kind, this.opts.switches(), this.facts(kind)),
     };

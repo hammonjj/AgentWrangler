@@ -88,19 +88,3 @@ describe('review #7: the handoff card keeps its DOM (and focus) when only the cl
   });
 });
 
-describe('review #3: ?awMute=1 never mutes by itself', () => {
-  it('the address asks in the page (no window.confirm) and only Mute sends the mute', () => {
-    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'webview', 'dashboard', 'main.ts'), 'utf8');
-    const block = main.slice(main.indexOf('const param = muteParamOf(location.search);'));
-    const handled = block.slice(0, block.indexOf('\n}\n'));
-    expect(handled).toContain('history.replaceState');
-    expect(handled).toContain('confirmMuteFromLink()');
-    expect(handled).not.toContain('muteFromNotice()');
-    const confirm = main.slice(main.indexOf('function confirmMuteFromLink'), main.indexOf('const param = muteParamOf'));
-    expect(confirm).toContain('Mute notifications for 1 hour?');
-    expect(confirm).not.toMatch(/window\.confirm|\bconfirm\(/);
-    // The mute (and its notify.muted record) is behind the Mute button only.
-    expect(confirm.match(/muteFromNotice\(\)/g)).toHaveLength(1);
-    expect(confirm.indexOf('muteFromNotice()')).toBeGreaterThan(confirm.indexOf("mute.addEventListener('click'"));
-  });
-});

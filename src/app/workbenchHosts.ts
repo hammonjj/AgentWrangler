@@ -59,7 +59,6 @@ export function createWorkbenchHosts(
     app.missions,
     app.agents,
     app.jobs,
-    app.notices,
   );
   const conversation = new ConversationHost(
     paneChannel(transport, 'conversation'),
