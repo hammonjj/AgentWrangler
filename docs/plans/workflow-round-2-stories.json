@@ -1,0 +1,185 @@
+[
+{
+"key": "M1",
+"title": "Work-hours lens for the attention report",
+"effort": "S",
+"labels": [
+"feature",
+"metrics"
+],
+"blockedBy": [],
+"body": "## Purpose\n Most long waits happen off hours, when they don't matter to James. Report work\nand off hours separately, without touching notifications (E1).\n\n## Scope\n\n- Setting `metrics.workHours` (§4), editable in Preferences.\n- `aw metrics attention` and `--json` gain a `workHours` / `offHours` split for: time to first\n  look (wall clock and active), unread backlog, attention v2 backlog, decision latency, time to\n  review, left sitting, and notifications.\n- A weekday table (Mon–Sun: first looks, median, backlog).\n- Notifications by hour of day.\n- `--hours work|off|all` (default `all`, which prints both).\n- The success targets in `triage-inbox.md` §8.4 are judged on work hours from now on. Update\n  that section.\n\n## Acceptance criteria\n\n- [ ] Changing `metrics.workHours` changes no notification, delivery or count (test: the notify policy has no dependency on it).\n- [ ] A synthetic stream with looks at 10:00, 18:00 and 02:00 Denver splits 1/2. Daylight-saving boundaries are handled (test a March and a November date).\n- [ ] With `--hours all`, the v1 sections and the golden test are unchanged.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 M1 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "M2",
+"title": "Feature-usage tracking for every UI action, with who did it",
+"effort": "M",
+"labels": [
+"feature",
+"metrics"
+],
+"blockedBy": [],
+"body": "## Purpose\n Base removal decisions on a report, not on guesses. Today only routes and `aw`\nsubcommands are counted, and agents' `aw` calls count as James's.\n\n## Scope\n\n- A feature registry in `src/shared/features.ts` (id, label, surface).\n- `feature.used {feature, actor, via}` from: every row-menu item, toolbar button, handoff\n  action, composer control (dictation, attach, `@` mention, model and permission dropdowns),\n  Pause / auto-pause firing, Take over, Resume here, Close, Open in tab, column picker,\n  status/sections/project view switch, file viewer, side-by-side diff, child conversations,\n  durable-agent memory approve/reject, leases, jobs (create/edit/run now), pairing, and every\n  `aw` subcommand.\n- `actor` is `agent` when the `aw` process runs with `AGENTWRANGLER_HOSTED=1` or inside a\n  session's process tree, otherwise `person`.\n- The report gains *Feature usage* (by actor) and *Unused in 30 days*: every registered feature\n  with zero person uses in the window.\n- The existing `route.*` and `cli.*` counts keep their names and meaning.\n\n## Acceptance criteria\n\n- [ ] A test enumerates the registry and fails when a UI action listed above has no `feature.used` emission.\n- [ ] `aw rename` run from a hosted session records `actor: agent`; from James's terminal, `person`.\n- [ ] *Unused in 30 days* lists a registered feature with no uses, and leaves out one used only by agents if `--actor person` (the default) is given.\n- [ ] No feature id, label or field carries text, paths or names.\n\n## Effort\n M: many small call sites. Uncertainty: low.\n\nSpec: `docs/plans/workflow-round-2.md` §6 M2 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "M3",
+"title": "Report correctness fixes",
+"effort": "S",
+"labels": [
+"bug",
+"metrics"
+],
+"blockedBy": [],
+"body": "## Purpose\n Several figures mislead today. Fix them before using them for decisions.\n\n## Scope\n\n- **Answered \"outside\":** split into `person` (Claude Code's own dialog answered by someone) and\n  `rule` (resolved with no human: an allow rule, or the parent's rules covering a subagent ask).\n  Classify `rule` when the ask closes in under 1 s with no `UserPromptSubmit`/interaction\n  evidence, or when the hook payload says it was auto-allowed. Document the rule.\n- **Per-day figures** (*All caught up a day* and any other `…/day`): divide by days with records\n  for that feature, not by the window length.\n- **\"via other\" opens** (13 in 7 days, median 25 min): find what causes them (a reload, a\n  reconnect, a pushed route, a phone resume) and give each its own `via`. Keep `other` only for\n  the truly unknown.\n- **Unknown project:** confirm it no longer occurs, and add a test.\n\n## Acceptance criteria\n\n- [ ] The *Decision latency* and *Where actions happen* sections show `outside (person)` and `outside (rule)` separately, and their sum equals the old `outside`.\n- [ ] A 30-day window with 7 days of Inbox records reports per-day rates over 7.\n- [ ] A replayed stream with each newly named cause produces its own `via`, and `other` drops to unexplained cases.\n- [ ] The golden v1 fixture is updated only for the per-day denominator, noted in the commit.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 M3 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "M4",
+"title": "Glances vs fast reviews, and what follows a review",
+"effort": "S",
+"labels": [
+"feature",
+"metrics"
+],
+"blockedBy": [],
+"body": "## Purpose\n 42% \"quick opens\" mostly look like 10-second reviews. Measure them as that, and\nsee where James goes after reviewing, now that *Mark reviewed* stays put and *Next* is a\nseparate button (commit 629b347).\n\n## Scope\n\n- Split quick opens into *quick review* (a review, reply or close within 10 s of opening) and\n  *glance* (nothing).\n- `review.after {next: next-button | row | route | stay | other, withinMs}` for the first\n  navigation after a review.\n- Report sections for both. The v1 *Glances* line stays.\n\n## Acceptance criteria\n\n- [ ] The sum of quick reviews and glances equals v1 quick opens.\n- [ ] The report shows the share of reviews followed by *Next*, by a row click, or by staying.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 M4 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "R1",
+"title": "Remove the Missions page and `aw mission*`",
+"effort": "M",
+"labels": [
+"tech-debt",
+"removal"
+],
+"blockedBy": [
+"M2"
+],
+"body": "## Purpose\n 0 visits in 30 days. The CLI was used once, to clean up. James decided to remove\nit. Note: mission cancel/remove/read-state landed in the last week (commits 8c0b635, ebf4928, 9433cae). Confirm with\n`aw metrics attention` (M2's *Unused*) that nothing else now uses missions, then remove.\n\n## Scope\n\n- Remove the `#/missions` route and its nav entry, `dashboard/missions.ts`, the mission read\n  state and mission attention count (`missionAttention` in `attentionTotal` goes to 0 and the\n  parameter is removed), the `aw mission`, `aw missions`, `aw mission cancel|finish|remove`\n  commands, and their README sections.\n- Finished mission records on disk are left alone. Document how to delete them by hand.\n- The orchestration engine itself is R3.\n\n## Acceptance criteria\n\n- [ ] `#/missions` redirects to the home route. No nav item, no CLI command, no README mention remains.\n- [ ] `aw status` and the tab count are unchanged for a fleet with no missions.\n- [ ] Attention records that referenced missions still parse, and the report notes the removal (§0).\n- [ ] Typecheck and tests green with mission tests removed, not skipped.\n\n## Effort\n M.\n\nSpec: `docs/plans/workflow-round-2.md` §6 R1 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "R2",
+"title": "Remove the Analytics page",
+"effort": "S",
+"labels": [
+"tech-debt",
+"removal"
+],
+"blockedBy": [],
+"body": "## Purpose\n 2 visits in 30 days. `aw metrics attention` is the place for numbers.\n\n## Scope\n Remove `#/analytics`, `dashboard/analytics.ts`, the nav entry and the conversation\npane's analytics detail. Keep the per-turn telemetry and its indexes, which the session Usage\ncolumn and the attention report read. If an analytics-only index (`routingEvidenceIndex`, the\nanalytics view model) has no other reader, it moves to R3's audit rather than being deleted here.\n\n## Acceptance criteria\n\n- [ ] `#/analytics` redirects home, and no nav item remains.\n- [ ] The Usage column and conversation header usage are unchanged.\n- [ ] `orchestration/telemetry/*.jsonl` keeps being written exactly as before.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 R2 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "R3",
+"title": "Audit, then remove, the orchestration engine",
+"effort": "L",
+"labels": [
+"tech-debt",
+"removal"
+],
+"blockedBy": [
+"R1",
+"R2"
+],
+"body": "## Purpose\n With Missions and Analytics gone, see what of `src/orchestration` (planner,\nrouter, tiers, local models, policies, mission grants, verification, worktree manager) still\nhas a person-facing use, and remove the rest.\n\n## Scope\n\n1. **Audit first:** write `docs/plans/orchestration-removal.md`, listing every import of\n   `src/orchestration` from outside it, what each gives a person today (for example, does the\n   runner's model choice or delegation suggestion depend on the router; do Jobs or durable\n   agents?), and a keep/remove call for each. Post it on the issue and **set the card Blocked\n   for James's sign-off.**\n2. After sign-off, remove what was agreed: code, Preferences tabs (`orch*`), settings (cleaned\n   from `settings.json` at startup, like #147 did), tests and README sections.\n\n## Acceptance criteria\n\n- [ ] The audit doc exists and James approved it on the issue before any deletion commit.\n- [ ] Per-turn telemetry, the Usage column, attention metrics, Jobs and durable agents work exactly as before.\n- [ ] No `src/orchestration` import remains outside what the audit kept. Typecheck and tests green.\n- [ ] Removed settings are cleaned from an existing `settings.json` without error.\n\n## Effort\n L. Uncertainty: high until the audit. Orchestration types are imported by\ntelemetry, approvals, the session store and the conversation pane.\n\nSpec: `docs/plans/workflow-round-2.md` §6 R3 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "R4",
+"title": "Remove Archive",
+"effort": "S",
+"labels": [
+"tech-debt",
+"removal"
+],
+"blockedBy": [],
+"body": "## Purpose\n 0 archives in 30 days. Close and parking cover \"off my table\".\n\n## Scope\n\n- Remove *Archive*/*Unarchive* from the row menu and `aw`, the Archived section, the\n  `archived` decoration, and the ×-archives fallback. Where × can't close (no pid), it parks\n  instead.\n- Migration at startup: sessions archived today are unarchived and parked. They don't\n  reappear as unread.\n- `session.lifecycle` `archived`/`unarchived` stay readable. The report section keeps its row at\n  0 with the removal note.\n\n## Acceptance criteria\n\n- [ ] No Archive item or section anywhere (desktop, phone, `aw`).\n- [ ] A previously archived session shows up parked after upgrade, not in *Your turn*.\n- [ ] × on a live session with no known pid parks it.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 R4 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "R5",
+"title": "Remove *Mute 1h* and the bell",
+"effort": "S",
+"labels": [
+"tech-debt",
+"removal"
+],
+"blockedBy": [],
+"body": "## Purpose\n 0 uses. Turning notifications off in Preferences is the way to silence them.\n\n## Scope\n Remove the toolbar bell, the push notice's *Mute 1h* action, the mute state and its\naccess action (#211). `notify.muted` and `notify.suppressed {muted}` stay readable, with\nreport rows at 0 and the removal note.\n\n## Acceptance criteria\n\n- [ ] No mute control on desktop, phone or push notices. A stored mute from before the upgrade is ignored and cleared.\n- [ ] Push notices still show their open action.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 R5 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "R6",
+"title": "Remove *Park everything reviewed*",
+"effort": "S",
+"labels": [
+"tech-debt",
+"removal"
+],
+"blockedBy": [],
+"body": "## Purpose\n 2 uses in 30 days, 0 in the last 7. Auto-park does the job.\n\n## Scope\n Remove the footer ⋯ menu item, the access action and `readStateService`'s sweep\n(#210). Keep manual *Park* and auto-park. `session.parked {by: sweep}` stays readable.\n\n## Acceptance criteria\n\n- [ ] No sweep item or action remains. Manual Park (row menu, P) and auto-park still work.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 R6 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "D1",
+"title": "Correct Done vs Waiting in one tap, and measure accuracy",
+"effort": "M",
+"labels": [
+"feature",
+"metrics"
+],
+"blockedBy": [],
+"body": "## Purpose\n E2: get ground truth for every later change.\n\n## Scope\n\n- On the handoff card and the row menu: *Was this really waiting on you?* / *Actually done*\n  (wording to taste). One tap flips the status and the Inbox group.\n- The flip lasts until the next turn.\n- Record `status.corrected {from, to, rule, features}`. `features` is a fixed set of booleans\n  and buckets computed by the classifier, never text, for example: `endsWithQuestion`,\n  `questionInLastParagraph`, `offerPhrase`, `askPhrase`, `requestLine`, `codeBlockAtEnd`,\n  `lengthBucket`, `outcome`.\n- Report: a *Done/Waiting accuracy* section, with corrections per 100 finished turns by\n  direction and by rule, and work-hours split once M1 lands.\n- Replace the \"probably misfiled\" line's label with *continued within 5 min* (same number,\n  honest name).\n\n## Acceptance criteria\n\n- [ ] One tap on a desktop or phone flips the status everywhere within one snapshot, and the next turn re-classifies.\n- [ ] Each correction writes one record whose fields are in the documented feature list only (test enumerates them).\n- [ ] The accuracy section shows rates by rule. The v1 heuristic line keeps its number.\n\n## Effort\n M.\n\nSpec: `docs/plans/workflow-round-2.md` §6 D1 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "D2",
+"title": "Three outcomes: needs input, offer, done",
+"effort": "M",
+"labels": [
+"feature"
+],
+"blockedBy": [
+"D1"
+],
+"body": "## Purpose\n E3: stop optional next steps (\"Want me to also…?\") from reading as blocks, and\nshow them for what they are.\n\n## Scope\n\n- `finishedTurn` returns `outcome: needs-input | offer | done`, plus `reason`.\n- Offer patterns are matched only when the reply also reports completed work, e.g. \"want me to\n  (also)\", \"would you like me to\", \"if you'd like, I can\", \"I can also\", \"happy to … if\",\n  \"next, I could\". They move out of `ASK_PHRASES`.\n- Session status: `needs-input` → `waiting`; `offer` and `done` → `done`.\n- The turn digest gains `offer` (the sentence). The handoff card's *What it needs from you*\n  shows *Nothing blocking. Suggests: …*, and the row shows a small *offer* chip.\n- Grow the synthetic corpus in `test/` to at least 60 cases, covering each class and the\n  confusing ones. Every case from a correction James shares is re-written synthetically,\n  never pasted.\n- `status.changed` gains `outcome`.\n\n## Acceptance criteria\n\n- [ ] The corpus passes, including: \"All tests pass. Want me to also update the README?\" → offer; \"Which of the two schemas should I use?\" → needs-input; \"Done — merged to main.\" → done; a failed turn → needs-input.\n- [ ] On James's local data, `aw classify eval` (D4) shows fewer corrections for the offer rule than before. Record the before/after numbers on the issue (numbers only).\n- [ ] Offers don't trigger a waiting-kind notification.\n\n## Effort\n M.\n\nSpec: `docs/plans/workflow-round-2.md` §6 D2 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "D3",
+"title": "Ask with the tool in sessions Agent Wrangler runs",
+"effort": "M",
+"labels": [
+"feature"
+],
+"blockedBy": [
+"D1"
+],
+"body": "## Purpose\n E4: make \"it's waiting on you\" exact instead of inferred, for the sessions where we\ncan.\n\n## Scope\n\n- When `runner.askWithTool` is on, append a short instruction through `conversationInstructions`\n  for Claude sessions Agent Wrangler runs, kept under ~60 words and reviewed on the issue. It\n  says: use `AskUserQuestion` when blocked on the user's decision; when finished, report and\n  stop, ending on a question only for an optional offer. Merge it with durable agents'\n  instructions; don't replace them.\n- Codex: the equivalent through its instructions if its app server supports a structured ask;\n  otherwise document that Codex stays heuristic.\n- A pending `AskUserQuestion` already shows as a question card. Confirm it counts as Waiting\n  with `ask.via: tool`, and that a text-inferred Waiting is `ask.via: text`.\n- Also honour Claude Code's `Notification` hook types that mean input is needed (the\n  `agent_needs_input` family in `hookEvents.ts`) as exact Waiting for sessions run elsewhere.\n- Report: the share of Waiting turns by `ask.via`, and the correction rate for each.\n\n## Acceptance criteria\n\n- [ ] A new Agent Wrangler session's launch options include the instruction when the setting is on, and not when it is off. Durable-agent instructions are still present.\n- [ ] A simulated `AskUserQuestion` turn is Waiting with `ask.via: tool` and never re-filed by the text heuristic.\n- [ ] After a week, the report shows tool vs text shares. Post the numbers on the issue.\n\n## Effort\n M. Uncertainty: moderate. How consistently models follow the instruction is\nmeasured, not assumed.\n\nSpec: `docs/plans/workflow-round-2.md` §6 D3 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "D4",
+"title": "Local classifier evaluation: `aw classify eval`",
+"effort": "S",
+"labels": [
+"feature",
+"metrics"
+],
+"blockedBy": [
+"D1"
+],
+"body": "## Purpose\n Tune against James's real turns without any of them leaving his Mac or entering\nthe repo.\n\n## Scope\n\n- `aw classify eval [--since 30d]`: for every finished turn with a `status.corrected` record,\n  re-read its final reply from the local transcript, run the current classifier, and print a\n  confusion matrix and precision/recall per class, plus per-rule error counts.\n- Numbers only. No text is printed or written.\n- Refuses in an agent's shell, like `aw web url`, so an agent can't pipe transcripts somewhere.\n\n## Acceptance criteria\n\n- [ ] Output contains numbers and rule names only (a test scans for anything else).\n- [ ] It refuses when `AGENTWRANGLER_HOSTED=1`.\n- [ ] It runs on a synthetic transcript fixture in tests.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 D4 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "F1",
+"title": "Notifications follow presence: desktop at the Mac, push when away",
+"effort": "M",
+"labels": [
+"feature"
+],
+"blockedBy": [],
+"body": "## Purpose\n E6: 143 of 145 notifications went to a phone that was never picked up while James\nsat at the Mac. Work hours don't silence anything (E1).\n\n## Scope\n\n- With `notify.presenceRouting` on: when `presence` is `active` (a visible workbench tab, or\n  Mac HID idle < 2 min), deliver to the desktop; when idle, away or asleep, deliver push.\n- Desktop delivery:\n  - a Notifications API notice from the workbench tab or installed app window that **opens the\n    conversation** when clicked;\n  - the Badging API (`navigator.setAppBadge`) on the installed app's Dock icon, kept in step\n    with the attention count;\n  - the daemon's Mac banner only when no tab can show one.\n- `notify.presentNudgeMinutes`: while present, unread finished work gets one desktop notice\n  after N minutes (default 15). Asks remain immediate.\n- `notify.sent` gains `presence`.\n\n## Acceptance criteria\n\n- [ ] Present at the Mac: an ask produces a desktop notice and no push. Away: push and no desktop notice.\n- [ ] Clicking the desktop notice opens that conversation in the tab or app window (`pane.opened via: notification`).\n- [ ] The Dock badge equals the tab count, and clears at zero.\n- [ ] No setting or time of day suppresses notifications except the existing on/off switches.\n\n## Effort\n M. Uncertainty: the Badging API needs the installed app window (#162). Document the\nbehaviour in a plain tab.\n\nSpec: `docs/plans/workflow-round-2.md` §6 F1 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+},
+{
+"key": "F2",
+"title": "Optionally close sessions that stay parked",
+"effort": "S",
+"labels": [
+"feature"
+],
+"blockedBy": [],
+"body": "## Purpose\n Sessions live a median of ~24 h, and parked ones keep their processes. Offer a\ntidy-up, off by default.\n\n## Scope\n\n- `inbox.closeParkedAfterHours` (default 0 = off). When set, a session parked that long, idle,\n  and not owned by a scheduled job that will wake it, is closed the way × closes it.\n- Record `session.closed {by: parked-timeout}`.\n\n## Acceptance criteria\n\n- [ ] Off by default. With 24, a session parked 25 h closes and resumes normally afterwards.\n- [ ] A session a scheduled job targets is never auto-closed.\n\n## Effort\n S.\n\nSpec: `docs/plans/workflow-round-2.md` §6 F2 (data §1, decisions §2, Done/Waiting approach §3, settings §4, metrics §5). Keep every existing metric (§0)."
+}
+]
