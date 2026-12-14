@@ -17,11 +17,11 @@ export type PhoneTab = 'inbox' | 'sessions' | 'agents' | 'jobs' | 'more';
 export const PHONE_TABS: readonly PhoneTab[] = ['inbox', 'sessions', 'agents', 'jobs', 'more'];
 
 /** The routes *More* holds: everything the bar has no tab for. */
-export type MoreRoute = 'missions' | 'analytics' | 'preferences';
+export type MoreRoute = 'missions' | 'preferences';
 
 /**
  * Which tab is lit for what is on screen. A conversation belongs to the view that opened it,
- * as in the top bar; Jobs, Missions, Analytics and the pages are under *More*.
+ * as in the top bar; Jobs, Missions and the pages are under *More*.
  */
 export function currentPhoneTab(route: AppRoute, tableView: TableRouteView | undefined): PhoneTab {
   const kind = route.kind === 'conversation' ? (tableView ?? 'sessions') : route.kind;
@@ -37,7 +37,7 @@ export function inboxTabLabel(count: number): string {
 
 /** The bar shows on a table screen only: a conversation needs the room for its composer. */
 export function phoneTabsShown(surface: ShellSurface): boolean {
-  return surface === 'table' || surface === 'analytics' || surface === 'page';
+  return surface === 'table' || surface === 'page';
 }
 
 // ---- a tapped notification ----

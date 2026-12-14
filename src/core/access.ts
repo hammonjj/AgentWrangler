@@ -230,7 +230,6 @@ export const ACTIONS = {
   'child.read': 'read',
   'child.stop': 'mutate',
   'child.done': 'mutate',
-  'routing.decide': 'mutate',
   /** Mint a single-use browser login link (`aw web open`, #127). */
   'web.link': 'mutate',
   /** Exchange a login link, or a device cookie at `/login`, for a signed-in browser (#127). */

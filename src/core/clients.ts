@@ -27,7 +27,6 @@ import type { Disposable } from './events';
 import { currentRequest } from './requestScope';
 import type { SessionHandle } from './session/sessionHandle';
 import type { HostDialogs, HostShell, InputOptions, PickItem, WorkbenchSurface } from '../host/hostServices';
-import type { AnalyticsDetail } from '../shared/orchestration/analyticsView';
 import type { ShellPrompt, ShellPromptValue } from '../shared/shellProtocol';
 
 /** Where a client's conversation pane should go. */
@@ -35,8 +34,7 @@ export type NavigateTarget =
   | { kind: 'open'; preserveFocus?: boolean }
   | { kind: 'session'; key: string; preserveFocus?: boolean }
   | { kind: 'handle'; handle: SessionHandle; preserveFocus?: boolean }
-  | { kind: 'tab'; key: string }
-  | { kind: 'detail'; detail: AnalyticsDetail };
+  | { kind: 'tab'; key: string };
 
 /**
  * A prompt as the app asks it: the wire shape, plus what cannot cross a wire.
@@ -340,7 +338,6 @@ export class ClientRegistry {
       show: (key, options) => go({ kind: 'session', key, ...options }),
       showSession: (handle, options) => go({ kind: 'handle', handle, ...options }),
       openInTab: (key) => go({ kind: 'tab', key }),
-      showDetail: (detail) => go({ kind: 'detail', detail }),
     };
   }
 }

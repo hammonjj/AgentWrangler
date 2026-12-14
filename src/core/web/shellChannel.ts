@@ -18,7 +18,6 @@ import type { Disposable } from '../events';
 import type { HostShell } from '../../host/hostServices';
 import type { SessionHandle } from '../session/sessionHandle';
 import type { ClientChannel, ClientPrompt, NavigateTarget } from '../clients';
-import type { AnalyticsDetail } from '../../shared/orchestration/analyticsView';
 import { SHELL_PANE, parseShellToHost, type AppActionName, type HostToShell, type ShellPrompt, type ShellPromptValue } from '../../shared/shellProtocol';
 import type { NotificationState } from '../../shared/webCapabilities';
 
@@ -26,7 +25,6 @@ import type { NotificationState } from '../../shared/webCapabilities';
 export interface ShellConversation {
   show(key: string): void;
   showSession(handle: SessionHandle): void;
-  showDetail(detail: AnalyticsDetail): void;
 }
 
 export interface ShellChannelOptions {
@@ -114,10 +112,6 @@ export function createShellChannel(opts: ShellChannelOptions): ShellChannel {
         return;
       case 'handle':
         conversation?.showSession(target.handle);
-        send({ type: 'navigate', target: 'conversation' });
-        return;
-      case 'detail':
-        conversation?.showDetail(target.detail);
         send({ type: 'navigate', target: 'conversation' });
         return;
     }

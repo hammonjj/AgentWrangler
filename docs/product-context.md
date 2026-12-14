@@ -46,7 +46,7 @@ Its competitor is a wall of terminal tabs.
 - **One page, two panes, a draggable divider.** Left: the Inbox or the session table. Right:
   the conversation. They are one web page, deliberately, so neither can be closed or rearranged
   away from the other. Routes in the page's bar: Agents (durable, configured identities, #179),
-  **Inbox** (the default, #205), All sessions (the table), Jobs, Missions, Analytics,
+  **Inbox** (the default, #205), All sessions (the table), Jobs, Missions,
   Preferences. A second browser tab is the way to watch one agent while browsing others.
 - **Triage, not a status board** (the triage inbox, #202–#213, `docs/plans/triage-inbox.md`).
   The Inbox groups live sessions by what the person has to do: *Needs a decision* (asks),

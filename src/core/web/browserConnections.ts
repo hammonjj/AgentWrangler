@@ -77,7 +77,7 @@ export interface SendMeta {
   cid?: string;
 }
 
-const BULK_TYPES = new Set(['snapshot', 'init', 'archive', 'subagent', 'blockText', 'analyticsDetail']);
+const BULK_TYPES = new Set(['snapshot', 'init', 'archive', 'subagent', 'blockText']);
 const LIVE_TYPES = new Set(['append', 'patch', 'composer', 'session']);
 /** Anything this long is bulk whatever it is: a long line must not hold a click's reply behind it. */
 const BULK_LINE_CHARS = 32 * 1024;

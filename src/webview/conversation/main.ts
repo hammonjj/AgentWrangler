@@ -57,8 +57,6 @@ import { onUploadAck, uploadFile } from '../common/upload';
 import { trackTouch } from '../common/phone';
 import { CONV_NARROW_PX, isNarrowWidth } from '../../shared/phoneLayout';
 import { announceConversation } from '../common/shellBus';
-import type { AnalyticsDetail } from '../../shared/orchestration/analyticsView';
-import { renderAnalyticsDetail } from './analyticsDetail';
 import { createMemoryStrip } from './agentMemory';
 import { createHandoffCard } from './handoff';
 import { mountUpNext } from './upNext';
@@ -105,7 +103,6 @@ const MODES: { value: PermissionModeName; label: string }[] = [
 
 const app = document.getElementById('convApp')!;
 app.innerHTML = `
-<div id="analyticsDetail" hidden></div>
 <div id="hdr">
   <span id="pill" class="pill"></span>
   <span id="ttl"></span>
@@ -3088,28 +3085,6 @@ blocksEl.addEventListener('click', (e) => {
   else if (href.startsWith('/')) post({ type: 'openFile', path: href });
 });
 
-// ---- the analytics detail (#49): the pane's one mode that is not a session ----
-
-const analyticsDetailEl = document.getElementById('analyticsDetail')!;
-
-function showAnalyticsDetail(detail: AnalyticsDetail): void {
-  // Back is offered only when there is a conversation under the detail to go back to.
-  renderAnalyticsDetail(analyticsDetailEl, detail, activeSession ? () => {
-    leaveAnalyticsDetail();
-    post({ type: 'closeDetail' });
-  } : undefined);
-  analyticsDetailEl.hidden = false;
-  app.classList.add('detail-mode');
-  analyticsDetailEl.scrollTop = 0;
-}
-
-function leaveAnalyticsDetail(): void {
-  if (!app.classList.contains('detail-mode')) return;
-  app.classList.remove('detail-mode');
-  analyticsDetailEl.hidden = true;
-  analyticsDetailEl.replaceChildren();
-}
-
 // ---- opening another conversation (before the host's init arrives) ----
 
 const openingEl = document.getElementById('opening')!;
@@ -3217,12 +3192,8 @@ vscodeApi.onMessage((body) => {
         }
       }
       break;
-    case 'analyticsDetail':
-      showAnalyticsDetail(m.detail);
-      break;
     case 'init':
       endSwitch(false);
-      leaveAnalyticsDetail();
       renderDelegationOffer(document.getElementById('convDelegationOffer')!, undefined, () => {});
       if (activeSession !== m.session.key) {
         if (activeSession) drafts.set(activeSession, { text: msgEl.value, images: [...attachments], files: [...fileChips] });

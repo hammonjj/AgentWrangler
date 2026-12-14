@@ -23,8 +23,7 @@ export type AppRoute =
   | { kind: 'missions' }
   /** Scheduled jobs (#166): work the daemon starts at a set time. */
   | { kind: 'jobs' }
-  | { kind: 'analytics' }
-  /** No key: whatever the conversation pane is showing (an analytics detail has none). */
+  /** No key: whatever the conversation pane is showing. */
   | { kind: 'conversation'; key?: string }
   /** Preferences, mounted by `webview/preferences/pane.ts` (#135). */
   | { kind: 'preferences' }
@@ -35,17 +34,17 @@ export type AppRoute =
 
 export type RouteKind = AppRoute['kind'];
 
-/** The routes the table pane draws: Agents, the Inbox, its session views, Missions and Analytics. */
-export type TableRoute = Extract<AppRoute, { kind: 'agents' | 'inbox' | 'sessions' | 'jobs' | 'missions' | 'analytics' }>;
+/** The routes the table pane draws: Agents, the Inbox, its session views and Missions. */
+export type TableRoute = Extract<AppRoute, { kind: 'agents' | 'inbox' | 'sessions' | 'jobs' | 'missions' }>;
 
 /**
  * The table's views as the shell names them. `sessions` is Status or Project,
  * whichever the table last used: the URL does not care how rows are grouped.
  */
-export type TableRouteView = 'agents' | 'inbox' | 'sessions' | 'jobs' | 'missions' | 'analytics';
+export type TableRouteView = 'agents' | 'inbox' | 'sessions' | 'jobs' | 'missions';
 
 /** The dashboard's own view names (`TableView` in `dashboard/main.ts`). */
-export type DashboardTableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions' | 'analytics';
+export type DashboardTableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions';
 
 /** What the bare URL (`#/`) opens: the Inbox while `inbox.enabled` is on (#205), else the session table. */
 export type HomeRoute = 'inbox' | 'sessions';
@@ -53,6 +52,14 @@ export type HomeRoute = 'inbox' | 'sessions';
 /** The URL names no route at all (`#/`, `#`, nothing): it opens the home route. */
 export function isBareHash(hash: string): boolean {
   return hash.replace(/^#/, '').replace(/^\/+/, '').replace(/\/+$/, '') === '';
+}
+
+/** Routes that no longer exist; `parseRoute` sends them home and the shell rewrites the URL. */
+const REMOVED_ROUTES: readonly string[] = ['analytics'];
+
+export function isRemovedRoute(hash: string): boolean {
+  const head = hash.replace(/^#/, '').replace(/^\/+/, '').split('/')[0] ?? '';
+  return REMOVED_ROUTES.includes(head);
 }
 
 export function parseRoute(hash: string, home: HomeRoute = 'sessions'): AppRoute {
@@ -74,7 +81,8 @@ export function parseRoute(hash: string, home: HomeRoute = 'sessions'): AppRoute
     case 'missions':
       return { kind: 'missions' };
     case 'analytics':
-      return { kind: 'analytics' };
+      // Removed (#220): an old bookmark opens the home route.
+      return { kind: home };
     case 'preferences':
       return rest[0] === 'pair' ? { kind: 'pair' } : { kind: 'preferences' };
     case 'pair':
@@ -123,8 +131,6 @@ export function routeTitle(route: AppRoute): string {
       return 'Jobs';
     case 'missions':
       return 'Missions';
-    case 'analytics':
-      return 'Analytics';
     case 'conversation':
       return 'Conversation';
     case 'preferences':
@@ -137,7 +143,7 @@ export function routeTitle(route: AppRoute): string {
 }
 
 export function isTableRoute(route: AppRoute): route is TableRoute {
-  return route.kind === 'agents' || route.kind === 'inbox' || route.kind === 'sessions' || route.kind === 'jobs' || route.kind === 'missions' || route.kind === 'analytics';
+  return route.kind === 'agents' || route.kind === 'inbox' || route.kind === 'sessions' || route.kind === 'jobs' || route.kind === 'missions';
 }
 
 export function tableViewOf(route: TableRoute): TableRouteView {
@@ -145,12 +151,12 @@ export function tableViewOf(route: TableRoute): TableRouteView {
 }
 
 export function routeOfTableView(view: TableRouteView | DashboardTableView): TableRoute {
-  if (view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'missions' || view === 'analytics') return { kind: view };
+  if (view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'missions') return { kind: view };
   return { kind: 'sessions' };
 }
 
 export function shellTableView(view: DashboardTableView): TableRouteView {
-  return view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'missions' || view === 'analytics' ? view : 'sessions';
+  return view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'missions' ? view : 'sessions';
 }
 
 // ---- layout ----
@@ -170,17 +176,10 @@ export function layoutFor(viewportWidth: number): ShellLayout {
 }
 
 /** What is on screen: both panes, one of them, or a page of the shell's own. */
-export type ShellSurface = 'split' | 'table' | 'conversation' | 'page' | 'analytics';
+export type ShellSurface = 'split' | 'table' | 'conversation' | 'page';
 
-/**
- * `tableView`: the table's view as it last said. Analytics is a page of its own
- * with no conversation beside it; an item's detail (a keyless conversation
- * route reached from it) takes the whole window rather than reopening the split.
- */
-export function surfaceFor(route: AppRoute, layout: ShellLayout, tableView?: TableRouteView): ShellSurface {
+export function surfaceFor(route: AppRoute, layout: ShellLayout): ShellSurface {
   if (route.kind === 'preferences' || route.kind === 'connect' || route.kind === 'pair') return 'page';
-  if (route.kind === 'analytics') return 'analytics';
-  if (route.kind === 'conversation' && !route.key && tableView === 'analytics') return 'conversation';
   if (layout === 'split') return 'split';
   return route.kind === 'conversation' ? 'conversation' : 'table';
 }

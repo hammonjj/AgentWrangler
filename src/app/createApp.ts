@@ -74,16 +74,10 @@ import { ClaudeCodeHarness } from '../orchestration/harness/claudeCodeHarness';
 import { CONVERSATION_DELEGATION_INSTRUCTIONS, withConversationDelegation } from '../shared/conversationDelegation';
 import { LocalMetricsIndex } from '../core/telemetry/localMetricsIndex';
 import { RoutingEvidenceIndex } from '../core/telemetry/routingEvidenceIndex';
-import { AnalyticsIndex } from '../core/telemetry/telemetryIndex';
 import { comparisonReport, effectiveMode, evaluateGate, type ComparisonReport, type GateResult } from '../shared/orchestration/autoRouting';
-import { analyticsDetail, analyticsView, type AnalyticsSelection } from '../shared/orchestration/analyticsView';
 import { CORPUS_STATUS } from '../orchestration/policy/corpusStatus';
 import { ROUTER_VERSION } from '../orchestration/policy/router';
 import { LearnedRuleStore, learnedRulesFile } from '../orchestration/policy/learnedRuleStore';
-import { proposalVeto } from '../orchestration/policy/learnedVeto';
-import { buildDataset } from '../shared/orchestration/analytics';
-import { currentProposals, type RoutingProposalDecision } from '../shared/orchestration/proposalsView';
-import type { LearnedRule } from '../shared/orchestration/routingProposals';
 import { ASSESSOR_VERSION } from '../orchestration/policy/assessment';
 import type { Mission } from '../shared/orchestration/types';
 import { createMissionGrants, type MissionGrants } from './missionGrants';
@@ -163,7 +157,6 @@ import type {
   StopOutcome,
 } from '../core/control/protocol';
 import type {
-  AnalyticsSource,
   ConversationLauncher,
   MissionSource,
   ProjectSource,
@@ -252,8 +245,6 @@ export interface AgentWranglerApp {
   autoRouting: () => { gate: GateResult; report: ComparisonReport };
   /** Fires when a routing or attempt record is added: the gate and the report may have moved. */
   onDidChangeRoutingEvidence: (listener: () => void) => { dispose(): void };
-  /** The table's Analytics view (#49), computed from the telemetry log. Read-only. */
-  analytics: AnalyticsSource;
   pause: PauseService;
   usage: UsageSource;
   codexUsage: UsageSource;
@@ -813,64 +804,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
   const routingEvidence = new RoutingEvidenceIndex();
   host.subscribe(routingEvidence);
   void routingEvidence.load(telemetryDir).catch((err) => log(`telemetry: could not read routing evidence: ${String(err)}`));
-  // Routing analytics (§17, #49): every record the analytics view reads, read-only.
-  const analyticsIndex = new AnalyticsIndex();
-  host.subscribe(analyticsIndex);
-  {
-    // The load time is the storage decision's revisit signal (plan §23.1): over a second, look again.
-    const started = Date.now();
-    void analyticsIndex
-      .load(telemetryDir)
-      .then(() => log(`telemetry: analytics index loaded ${analyticsIndex.size} records in ${Date.now() - started} ms`))
-      .catch((err) => log(`telemetry: could not read analytics records: ${String(err)}`));
-  }
-  /**
-   * What the Analytics view is computed from. Repository is joined through the
-   * mission store's index (`missionId` → `repoRoot`, §17): no record carries a
-   * path. With orchestration off there is no store, and every task's
-   * repository is `unknown`.
-   */
-  const analyticsInput = (selection: AnalyticsSelection) => {
-    let repos: Map<string, string> | undefined;
-    const repoOf = (missionId: string): string | undefined => {
-      repos ??= new Map((orchestration.store?.list() ?? []).map((e) => [e.id, e.repoRoot]));
-      return repos.get(missionId);
-    };
-    return {
-      records: analyticsIndex.records(),
-      tiers: models.catalog.tiers.map((t) => t.name),
-      repoOf,
-      selection,
-      now: Date.now(),
-      // Routing proposals (§20, #52): the router asks for the routable tiers only, so the cohorts are measured against those.
-      proposals: {
-        rules: learnedRules.rules(),
-        rejected: learnedRules.rejected(),
-        tiers: models.catalog.tiers.filter((t) => t.reachableBy === 'route').map((t) => t.name),
-        veto: (rule: LearnedRule) => proposalVeto(rule, models.catalog.tiers),
-      },
-    };
-  };
-  /** A person's click on a proposal or an accepted rule. Only a proposal the history supports right now can be accepted or rejected. */
-  const decideProposal = (id: string, decision: RoutingProposalDecision): void => {
-    if (decision === 'revoke') {
-      if (learnedRules.revoke(id)) log(`routing: revoked learned rule ${id}`);
-      return;
-    }
-    const input = analyticsInput({});
-    const ds = buildDataset({ records: input.records, tiers: input.tiers, repoOf: input.repoOf });
-    const proposal = currentProposals(ds, input.proposals, input.now).find((p) => p.id === id);
-    if (!proposal) {
-      log(`routing: proposal ${id} is no longer supported by the data`);
-      return;
-    }
-    if (decision === 'reject') {
-      learnedRules.reject(id, input.now);
-      return;
-    }
-    const accepted = learnedRules.accept(proposal, input.now);
-    log(accepted.ok ? `routing: accepted proposal ${id}` : `routing: refused ${id}: ${accepted.reasons[0]}`);
-  };
   // What a person decided on routing proposals (§20, #52): the accepted rules the router reads, and the rejections.
   const learnedRules = new LearnedRuleStore(learnedRulesFile(host.dataDir), undefined, log);
   const autoRouting = (): { gate: GateResult; report: ComparisonReport } => {
@@ -886,7 +819,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
     if (written) {
       localMetrics.add(record);
       routingEvidence.add(record);
-      analyticsIndex.add(record);
     }
     return written;
   };
@@ -3322,18 +3254,6 @@ export function createApp(host: HostServices): AgentWranglerApp {
     localMetrics,
     autoRouting,
     onDidChangeRoutingEvidence: (listener) => routingEvidence.onDidChange(listener),
-    analytics: {
-      view: (selection) => analyticsView(analyticsInput(selection)),
-      showDetail: (selection, ref) => {
-        const detail = analyticsDetail(analyticsInput(selection), ref);
-        if (detail) surface?.showDetail(detail);
-      },
-      decideProposal,
-      onDidChange: (listener) => {
-        const subs = [analyticsIndex.onDidChange(listener), learnedRules.onDidChange(listener)];
-        return { dispose: () => subs.forEach((s) => s.dispose()) };
-      },
-    },
     pause,
     usage,
     codexUsage,
