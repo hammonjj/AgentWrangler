@@ -11,7 +11,7 @@
  * that has no key yet, #187) → connecting → (Mac unreachable) → running the workbench. Each
  * says what to do next. A QR pairing link still works and skips the setup.
  */
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 import { importRelayKey, parsePairingFragment, type RelayProject } from '../../shared/relay';
 import { RelayConnection, RelayWebSocket, type RelayDevice } from './connection';
 import { signInWithPassword } from './enroll';
@@ -223,7 +223,19 @@ function passwordForm(client: SupabaseClient, project: RelayProject, device: Sto
   }
 }
 
+/** `getSession`, retried while the failure is only the network (a phone waking up). */
+async function readSession(client: SupabaseClient) {
+  let r = await client.auth.getSession();
+  for (let i = 0; i < 3 && !r.data.session && r.error && isAuthRetryableFetchError(r.error); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)));
+    r = await client.auth.getSession();
+  }
+  return r;
+}
+
 async function main(): Promise<void> {
+  // Ask the browser not to evict the sign-in (session and device key) under storage pressure.
+  void navigator.storage?.persist?.().catch(() => undefined);
   const device = (await pairFromFragment()) ?? (await loadDevice().catch(() => undefined));
   const project = device?.project ?? (await siteProject());
   if (!project) {
@@ -236,7 +248,15 @@ async function main(): Promise<void> {
   const client = createClient(project.url, project.anonKey, {
     auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
   });
-  const { data } = await client.auth.getSession();
+  const { data, error: sessionError } = await readSession(client);
+  if (device && !data.session && sessionError && isAuthRetryableFetchError(sessionError)) {
+    // The token refresh could not reach Supabase (a phone waking with no network yet). The
+    // stored session is intact, so a password form would only make the user type it again.
+    show('Reconnecting…', ['Could not reach the sign-in service. Your sign-in is kept.'], [
+      { label: 'Try again', run: () => location.reload() },
+    ]);
+    return;
+  }
   if (!device || !data.session) {
     // Signed in (by GitHub, say) but with no device: sign out first, so the form sets it up.
     if (!device && data.session) await client.auth.signOut({ scope: 'local' });
