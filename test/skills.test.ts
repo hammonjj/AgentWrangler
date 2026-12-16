@@ -1,8 +1,8 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scanSkills } from '../src/node/skillScanner';
+import { MAX_SKILL_BYTES, readSkillText, scanSkills, writeSkillText } from '../src/node/skillScanner';
 import { filterSkills, parseSkillFrontmatter, skillChips, skillView, type SkillView } from '../src/shared/skills';
 
 describe('parseSkillFrontmatter', () => {
@@ -84,6 +84,32 @@ describe('scanSkills', () => {
     );
     const found = await scanSkills(home);
     expect(found.map((s) => s.command)).toEqual(['/mine', '/p:theirs']);
+  });
+
+  it('reads and rewrites a skill by id, never by path', async () => {
+    skill(path.join(home, 'skills'), 'mine', '---\nname: mine\ndescription: Old\n---\nbody');
+    expect(await readSkillText('user:mine', home)).toContain('description: Old');
+    await writeSkillText('user:mine', '---\nname: mine\ndescription: New\n---\nbody', home);
+    expect((await scanSkills(home))[0]!.description).toBe('New');
+    await expect(readSkillText('../../etc/passwd', home)).rejects.toThrow(/no longer installed/);
+    await expect(writeSkillText('user:nope', 'x', home)).rejects.toThrow(/no longer installed/);
+  });
+
+  it('refuses empty and oversized text', async () => {
+    skill(path.join(home, 'skills'), 'mine', '---\nname: mine\n---');
+    await expect(writeSkillText('user:mine', '  \n', home)).rejects.toThrow(/empty/);
+    await expect(writeSkillText('user:mine', 'x'.repeat(MAX_SKILL_BYTES + 1), home)).rejects.toThrow(/too large/);
+  });
+
+  it('keeps a symlinked skill a symlink when it is saved', async () => {
+    const repo = path.join(home, 'repo', 'linked');
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(path.join(repo, 'SKILL.md'), '---\nname: linked\n---');
+    mkdirSync(path.join(home, 'skills'), { recursive: true });
+    symlinkSync(repo, path.join(home, 'skills', 'linked'));
+    await writeSkillText('user:linked', '---\nname: linked\ndescription: Edited\n---', home);
+    expect(readFileSync(path.join(repo, 'SKILL.md'), 'utf8')).toContain('Edited');
+    expect(lstatSync(path.join(home, 'skills', 'linked')).isSymbolicLink()).toBe(true);
   });
 
   it('returns nothing for an empty or missing home', async () => {

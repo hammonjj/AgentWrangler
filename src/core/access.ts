@@ -196,6 +196,8 @@ export const ACTIONS = {
   'agent.propose': 'mutate',
   /** Create, edit, enable, disable or delete a scheduled job (#165). Never a session or a permission. */
   'job.write': 'mutate',
+  /** Rewrite an installed skill's SKILL.md (the Skills view). Changes what Claude Code runs, so it is audited. */
+  'skill.write': 'mutate',
   /** Run a scheduled job now (#165). Starts a session the way `session.start` does. */
   'job.run': 'mutate',
   /** A PR sweep job that opted in posts a finished review as a PENDING GitHub review the user submits (#170). Never an approval. */
@@ -253,7 +255,7 @@ export function actionKind(action: ActionName): ActionKind {
 
 /** What an action is about, by id. Never a path or any content: it is written to the audit log. */
 export interface ResourceRef {
-  readonly kind: 'session' | 'mission' | 'setting' | 'proposal' | 'device' | 'file' | 'agent' | 'job';
+  readonly kind: 'session' | 'mission' | 'setting' | 'proposal' | 'device' | 'file' | 'agent' | 'job' | 'skill';
   readonly id: string;
   /** A file's size in bytes (#139). A number says nothing about what is in it. */
   readonly size?: number;
