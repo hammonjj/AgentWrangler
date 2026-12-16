@@ -22,6 +22,7 @@ import type { AgentMemoryPaneView, DurableAgentInput, DurableAgentView } from '.
 import type { MemoryOp } from './agentMemory';
 import type { JobInput, JobView } from './scheduledJobs';
 import type { SweepItem } from './prSweep';
+import type { SkillView } from './skills';
 import type { InboxSettings } from './inbox';
 
 // ---- Dashboard ----
@@ -84,6 +85,8 @@ export type HostToDashboard =
     }
   /** A Jobs view request was carried out, or refused (`error`, shown in the view). `id` is the saved job. */
   | { type: 'jobResult'; requestId: string; id?: string; error?: string }
+  /** The Skills view's list: every installed skill, answering `listSkills`. `error` when the scan failed. */
+  | { type: 'skills'; skills: SkillView[]; error?: string }
   /** A PR sweep's preview (#168): what it would review now, or why it could not look. */
   | { type: 'jobPreview'; requestId: string; id: string; repo?: string; items?: SweepItem[]; error?: string }
   /** A `saveAgent` was carried out (`id`), or refused (`error`, shown in the form). */
@@ -204,6 +207,8 @@ export type DashboardToHost =
   /** The launcher's dropdowns: the default a *new* conversation starts on. */
   | { type: 'setRunnerModel'; provider: 'anthropic' | 'openai'; model: string }
   | { type: 'setRunnerEffort'; provider: 'anthropic' | 'openai'; effort: string }
+  /** The Skills view was opened: scan for installed skills. Answered with `skills`. */
+  | { type: 'listSkills' }
   /** "Browse…" was chosen: open the folder dialog. A choice comes back as `projectPicked`. */
   | { type: 'browseProject' }
   /** The X on a dropdown row: stop offering this folder. Browsing back to it undoes this. */

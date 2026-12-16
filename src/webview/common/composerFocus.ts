@@ -19,3 +19,17 @@ export function takeComposerFocus(): boolean {
   requestedAt = 0;
   return fresh;
 }
+
+let draft: { text: string; at: number } | undefined;
+
+/** The Skills view: the next conversation opens with `text` already typed in its composer. Expires like the focus request. */
+export function requestComposerDraft(text: string): void {
+  draft = { text, at: Date.now() };
+}
+
+/** The text asked for, once, while it is fresh. */
+export function takeComposerDraft(): string | undefined {
+  const fresh = draft && Date.now() - draft.at < WINDOW_MS ? draft.text : undefined;
+  draft = undefined;
+  return fresh;
+}

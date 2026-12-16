@@ -176,6 +176,8 @@ import { runSessionKey } from '../shared/scheduledJobs';
 import { createPrSweep } from './prSweep';
 import { ScheduledJobStore } from '../core/scheduledJobStore';
 import type { JobDirectory } from '../ui/jobDirectory';
+import type { SkillDirectory } from '../ui/skillDirectory';
+import { scanSkills } from '../node/skillScanner';
 import type { AgentConversations, AgentDirectory } from '../ui/agentDirectory';
 import { agentIdOfDraftKey } from '../shared/durableAgents';
 
@@ -261,6 +263,8 @@ export interface AgentWranglerApp {
   agentConversations: AgentConversations;
   /** Scheduled jobs (#164): the daemon's scheduler and the Jobs view. */
   jobs: JobDirectory;
+  /** Installed skills: the Skills view. */
+  skills: SkillDirectory;
   dictation: DictationService;
   files: FileSuggestService;
   /**
@@ -3261,6 +3265,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     missions: missionSource,
     agents: durableAgents.directory,
     jobs: jobDirectory,
+    skills: { list: () => scanSkills() },
     agentConversations: durableAgents.conversations,
     dictation,
     files,

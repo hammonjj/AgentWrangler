@@ -50,7 +50,7 @@ import {
 } from '../../shared/orchestration/delegatedLabels';
 import { resetsInText } from '../../shared/usage';
 import { isRemoteHost, paneApi } from '../common/paneApi';
-import { takeComposerFocus } from '../common/composerFocus';
+import { takeComposerDraft, takeComposerFocus } from '../common/composerFocus';
 import { onSwitch } from '../common/conversationSwitch';
 import { renderSideBySide } from '../common/sideBySide';
 import { onUploadAck, uploadFile } from '../common/upload';
@@ -3247,7 +3247,16 @@ vscodeApi.onMessage((body) => {
       // And so the browser's URL names it (#133).
       announceConversation({ key: m.session.key });
       // "+ New" asked for the cursor to be ready to type the first prompt.
-      if (takeComposerFocus()) msgEl.focus();
+      if (takeComposerFocus()) {
+        // The Skills view starts a conversation with the skill's command typed in.
+        const draft = takeComposerDraft();
+        if (draft && !msgEl.value) {
+          msgEl.value = draft;
+          msgEl.dispatchEvent(new Event('input'));
+        }
+        msgEl.focus();
+        msgEl.setSelectionRange(msgEl.value.length, msgEl.value.length);
+      }
       break;
     case 'append':
       appendBlocks(m.blocks);

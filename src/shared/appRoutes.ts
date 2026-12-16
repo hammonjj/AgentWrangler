@@ -23,6 +23,8 @@ export type AppRoute =
   | { kind: 'missions' }
   /** Scheduled jobs (#166): work the daemon starts at a set time. */
   | { kind: 'jobs' }
+  /** Installed skills: find one and start a conversation with it. */
+  | { kind: 'skills' }
   /** No key: whatever the conversation pane is showing. */
   | { kind: 'conversation'; key?: string }
   /** Preferences, mounted by `webview/preferences/pane.ts` (#135). */
@@ -35,16 +37,16 @@ export type AppRoute =
 export type RouteKind = AppRoute['kind'];
 
 /** The routes the table pane draws: Agents, the Inbox, its session views and Missions. */
-export type TableRoute = Extract<AppRoute, { kind: 'agents' | 'inbox' | 'sessions' | 'jobs' | 'missions' }>;
+export type TableRoute = Extract<AppRoute, { kind: 'agents' | 'inbox' | 'sessions' | 'jobs' | 'skills' | 'missions' }>;
 
 /**
  * The table's views as the shell names them. `sessions` is Status or Project,
  * whichever the table last used: the URL does not care how rows are grouped.
  */
-export type TableRouteView = 'agents' | 'inbox' | 'sessions' | 'jobs' | 'missions';
+export type TableRouteView = 'agents' | 'inbox' | 'sessions' | 'jobs' | 'skills' | 'missions';
 
 /** The dashboard's own view names (`TableView` in `dashboard/main.ts`). */
-export type DashboardTableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions';
+export type DashboardTableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'skills' | 'missions';
 
 /** What the bare URL (`#/`) opens: the Inbox while `inbox.enabled` is on (#205), else the session table. */
 export type HomeRoute = 'inbox' | 'sessions';
@@ -78,6 +80,8 @@ export function parseRoute(hash: string, home: HomeRoute = 'sessions'): AppRoute
       return { kind: 'agents' };
     case 'jobs':
       return { kind: 'jobs' };
+    case 'skills':
+      return { kind: 'skills' };
     case 'missions':
       return { kind: 'missions' };
     case 'analytics':
@@ -129,6 +133,8 @@ export function routeTitle(route: AppRoute): string {
       return 'All sessions';
     case 'jobs':
       return 'Jobs';
+    case 'skills':
+      return 'Skills';
     case 'missions':
       return 'Missions';
     case 'conversation':
@@ -143,7 +149,7 @@ export function routeTitle(route: AppRoute): string {
 }
 
 export function isTableRoute(route: AppRoute): route is TableRoute {
-  return route.kind === 'agents' || route.kind === 'inbox' || route.kind === 'sessions' || route.kind === 'jobs' || route.kind === 'missions';
+  return route.kind === 'agents' || route.kind === 'inbox' || route.kind === 'sessions' || route.kind === 'jobs' || route.kind === 'skills' || route.kind === 'missions';
 }
 
 export function tableViewOf(route: TableRoute): TableRouteView {
@@ -151,12 +157,12 @@ export function tableViewOf(route: TableRoute): TableRouteView {
 }
 
 export function routeOfTableView(view: TableRouteView | DashboardTableView): TableRoute {
-  if (view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'missions') return { kind: view };
+  if (view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'skills' || view === 'missions') return { kind: view };
   return { kind: 'sessions' };
 }
 
 export function shellTableView(view: DashboardTableView): TableRouteView {
-  return view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'missions' ? view : 'sessions';
+  return view === 'agents' || view === 'inbox' || view === 'jobs' || view === 'skills' || view === 'missions' ? view : 'sessions';
 }
 
 // ---- layout ----
