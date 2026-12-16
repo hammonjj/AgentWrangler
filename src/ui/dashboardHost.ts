@@ -357,6 +357,10 @@ export class DashboardHost {
       if (m.type === 'saveAgent' && typeof m.requestId === 'string') void this.webview.postMessage({ type: 'agentSaved', requestId: m.requestId, error: 'Not permitted.' } satisfies HostToDashboard);
       if (m.type === 'agentMemory' || m.type === 'agentMakeCurrent' || m.type === 'assignSession') this.agentResult(m.requestId, { error: 'Not permitted.' });
       if (m.type === 'saveJob' || m.type === 'jobEnable' || m.type === 'runJob') this.jobResult(m.requestId, { error: 'Not permitted.' });
+      if (m.type === 'saveSkill' && typeof m.requestId === 'string') void this.webview.postMessage({ type: 'skillSaved', requestId: m.requestId, error: 'Not permitted.' } satisfies HostToDashboard);
+      if (m.type === 'readSkill' && typeof m.requestId === 'string' && typeof m.id === 'string') {
+        void this.webview.postMessage({ type: 'skillText', requestId: m.requestId, id: m.id, error: 'Not permitted.' } satisfies HostToDashboard);
+      }
       if (m.type === 'previewJob' && typeof m.requestId === 'string' && typeof m.id === 'string') {
         void this.webview.postMessage({ type: 'jobPreview', requestId: m.requestId, id: m.id, error: 'Not permitted.' } satisfies HostToDashboard);
       }
@@ -485,6 +489,30 @@ export class DashboardHost {
           (error: unknown) => this.webview.postMessage({ type: 'skills', skills: [], error: error instanceof Error ? error.message : String(error) } satisfies HostToDashboard),
         );
         break;
+      case 'readSkill': {
+        if (typeof m.id !== 'string' || typeof m.requestId !== 'string') break;
+        const { id, requestId } = m;
+        const failure = (error: unknown) => ({ type: 'skillText', requestId, id, error: error instanceof Error ? error.message : String(error) }) satisfies HostToDashboard;
+        void (this.skills ? this.skills.read(id) : Promise.reject(new Error('Skills are not available.'))).then(
+          (text) => this.webview.postMessage({ type: 'skillText', requestId, id, text } satisfies HostToDashboard),
+          (error: unknown) => this.webview.postMessage(failure(error)),
+        );
+        break;
+      }
+      case 'saveSkill': {
+        if (typeof m.id !== 'string' || typeof m.text !== 'string' || typeof m.requestId !== 'string') break;
+        const { id, text, requestId } = m;
+        void (this.skills ? this.skills.write(id, text) : Promise.reject(new Error('Skills are not available.'))).then(
+          async () => {
+            void this.webview.postMessage({ type: 'skillSaved', requestId } satisfies HostToDashboard);
+            // The name or description may have changed: send the list again.
+            const skills = await this.skills!.list();
+            void this.webview.postMessage({ type: 'skills', skills } satisfies HostToDashboard);
+          },
+          (error: unknown) => this.webview.postMessage({ type: 'skillSaved', requestId, error: error instanceof Error ? error.message : String(error) } satisfies HostToDashboard),
+        );
+        break;
+      }
       case 'refreshProjects':
         void this.refreshProjects();
         break;
@@ -646,7 +674,9 @@ const ROW_ACTIONS: Record<DashboardAction, ActionName> = {
 const setting = (id: string): ResourceRef => ({ kind: 'setting', id });
 /** An agent by its id: a UUID, never its name or instructions, since this is audited. */
 const agentRef = (id: unknown): ResourceRef | undefined => (typeof id === 'string' && id ? { kind: 'agent', id } : undefined);
-const jobRef = (id: unknown): ResourceRef | undefined => (typeof id === 'string' && id ? { kind: 'job', id } : undefined);
+/** A skill by its id (`user:<name>`, `plugin:<plugin>:<name>`), never its text. */
+const skillRef = (id: unknown): ResourceRef | undefined => (typeof id === 'string' && id ? { kind: 'skill', id } : undefined);
+const jobRef =(id: unknown): ResourceRef | undefined => (typeof id === 'string' && id ? { kind: 'job', id } : undefined);
 
 /**
  * What a table message asks to do, for `authorize`. Exhaustive: a message type
@@ -661,6 +691,10 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
     case 'refreshProjects':
     case 'listSkills':
       return { action: 'view.read' };
+    case 'readSkill':
+      return { action: 'view.read', resource: skillRef(m.id) };
+    case 'saveSkill':
+      return { action: 'skill.write', resource: skillRef(m.id) };
     case 'rowClick':
       return { action: 'session.open', resource: sessionRef(m.key) };
     case 'subagentProgress':

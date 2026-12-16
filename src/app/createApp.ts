@@ -177,7 +177,7 @@ import { createPrSweep } from './prSweep';
 import { ScheduledJobStore } from '../core/scheduledJobStore';
 import type { JobDirectory } from '../ui/jobDirectory';
 import type { SkillDirectory } from '../ui/skillDirectory';
-import { scanSkills } from '../node/skillScanner';
+import { readSkillText, scanSkills, writeSkillText } from '../node/skillScanner';
 import type { AgentConversations, AgentDirectory } from '../ui/agentDirectory';
 import { agentIdOfDraftKey } from '../shared/durableAgents';
 
@@ -3265,7 +3265,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     missions: missionSource,
     agents: durableAgents.directory,
     jobs: jobDirectory,
-    skills: { list: () => scanSkills() },
+    skills: { list: () => scanSkills(), read: (id) => readSkillText(id), write: (id, text) => writeSkillText(id, text) },
     agentConversations: durableAgents.conversations,
     dictation,
     files,

@@ -135,6 +135,8 @@ const DASHBOARD: Samples<DashboardToHost> = {
   setProjectFavourite: [{ type: 'setProjectFavourite', dir: '/Users/test/proj', favourite: true }],
   refreshProjects: [{ type: 'refreshProjects' }],
   listSkills: [{ type: 'listSkills' }],
+  readSkill: [{ type: 'readSkill', id: 'user:pr', requestId: 'r1' }],
+  saveSkill: [{ type: 'saveSkill', id: 'user:pr', text: '---\nname: pr\n---', requestId: 'r2' }],
   pauseAll: [{ type: 'pauseAll', pause: true }],
   openAgent: [{ type: 'openAgent', id: 'a1' }],
   saveAgent: [{ type: 'saveAgent', agent: { name: 'PO', role: 'Owns the backlog', scope: { kind: 'global' }, provider: 'claude' }, requestId: 'r1' }],
@@ -322,6 +324,8 @@ describe('DashboardHost: every message is authorised before it acts', () => {
         jobEnable: { type: 'jobResult', requestId: 'r1', error: 'Not permitted.' },
         runJob: { type: 'jobResult', requestId: 'r1', error: 'Not permitted.' },
         previewJob: { type: 'jobPreview', requestId: 'r1', id: 'j1', error: 'Not permitted.' },
+        readSkill: { type: 'skillText', requestId: 'r1', id: 'user:pr', error: 'Not permitted.' },
+        saveSkill: { type: 'skillSaved', requestId: 'r2', error: 'Not permitted.' },
       };
       expect(rig.webview.posted).toEqual(answers[m.type] ? [answers[m.type]] : []);
       expect(rig.acc.audit).toHaveLength(1);

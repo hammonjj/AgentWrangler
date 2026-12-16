@@ -3290,3 +3290,61 @@ dialog.aw-shortcuts .ibtn.quiet { background: transparent; color: var(--vscode-d
 }
 #app .skills .skill-desc.none { font-style: italic; }
 #app.narrow .skills .skill-desc { -webkit-line-clamp: 2; }
+/* Edit sits beside the row, so the row can stay one button. */
+#app .skills .skill-item { display: flex; align-items: stretch; gap: 4px; }
+#app .skills .skill-item .skill-row { flex: 1 1 auto; min-width: 0; width: auto; }
+#app .skills .skill-edit {
+  flex: none;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 3px;
+}
+#app .skills .skill-edit:hover { background: var(--vscode-button-secondaryHoverBackground); }
+/* The editor takes the row's place. */
+#app .skills .skill-item.editing { display: block; }
+#app .skills .skill-editor {
+  padding: 8px;
+  border: 1px solid var(--vscode-focusBorder, var(--vscode-panel-border, rgba(128, 128, 128, 0.5)));
+  border-left: 3px solid var(--vscode-textLink-foreground, #569cd6);
+  border-radius: 3px;
+}
+#app .skills .skill-edit-label { margin-left: auto; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+#app .skills .skill-text {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 8px;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.9em;
+  line-height: 1.4;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  resize: vertical;
+  overflow: auto;
+}
+#app .skills .skill-text:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+#app .skills .skill-note,
+#app .skills .skill-warn { margin: 6px 0 0; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+#app .skills .skill-warn { color: var(--aw-blocked); }
+#app .skills .skill-err { margin: 6px 0 0; color: var(--aw-stuck); }
+#app .skills .skill-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#app .skills .skill-hint { font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+#app .skills .sk-btn {
+  padding: 2px 12px;
+  font: inherit;
+  cursor: pointer;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+}
+#app .skills .sk-btn.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+#app .skills .sk-btn:disabled { cursor: default; opacity: 0.5; }

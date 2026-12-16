@@ -2079,6 +2079,10 @@ vscodeApi.onMessage((body) => {
     jobsView.preview(m);
     return;
   }
+  if (m.type === 'skillText' || m.type === 'skillSaved') {
+    skillsView.result(m);
+    return;
+  }
   if (m.type === 'skills') {
     if (skillsView.receive(m) && tableView === 'skills') {
       // The view keeps what was typed while the scan ran.
@@ -2807,6 +2811,7 @@ function agentRequestId(): string {
 // A memory box (#180) is a form of its own: Return remembers, or saves the edit.
 app.addEventListener('submit', (event) => {
   if (jobsView.submit(event)) return;
+  if (tableView === 'skills' && skillsView.submit(event)) return;
   const memForm = (event.target as HTMLElement | null)?.closest<HTMLFormElement>('.agents form[data-mem-form]');
   if (memForm) {
     event.preventDefault();

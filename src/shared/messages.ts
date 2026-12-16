@@ -87,6 +87,10 @@ export type HostToDashboard =
   | { type: 'jobResult'; requestId: string; id?: string; error?: string }
   /** The Skills view's list: every installed skill, answering `listSkills`. `error` when the scan failed. */
   | { type: 'skills'; skills: SkillView[]; error?: string }
+  /** A skill's SKILL.md, answering `readSkill`; `error` when it could not be read. */
+  | { type: 'skillText'; requestId: string; id: string; text?: string; error?: string }
+  /** A `saveSkill` was carried out, or refused (`error`, shown in the editor). */
+  | { type: 'skillSaved'; requestId: string; error?: string }
   /** A PR sweep's preview (#168): what it would review now, or why it could not look. */
   | { type: 'jobPreview'; requestId: string; id: string; repo?: string; items?: SweepItem[]; error?: string }
   /** A `saveAgent` was carried out (`id`), or refused (`error`, shown in the form). */
@@ -209,6 +213,10 @@ export type DashboardToHost =
   | { type: 'setRunnerEffort'; provider: 'anthropic' | 'openai'; effort: string }
   /** The Skills view was opened: scan for installed skills. Answered with `skills`. */
   | { type: 'listSkills' }
+  /** The Skills view's Edit: send this skill's SKILL.md. Answered with `skillText`. */
+  | { type: 'readSkill'; id: string; requestId: string }
+  /** The skill editor's Save: replace this skill's SKILL.md with `text`. Answered with `skillSaved`, then a fresh `skills`. */
+  | { type: 'saveSkill'; id: string; text: string; requestId: string }
   /** "Browse…" was chosen: open the folder dialog. A choice comes back as `projectPicked`. */
   | { type: 'browseProject' }
   /** The X on a dropdown row: stop offering this folder. Browsing back to it undoes this. */
