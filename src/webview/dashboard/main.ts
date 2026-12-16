@@ -33,7 +33,7 @@ const PENDING_MAX_AGE_MS = 10 * 60_000;
 import { agentsHtml, blankForm, formFor, formInput, newAgentsUiState, readForm, readMemoryForm } from './agents';
 import { createJobsController } from './jobs';
 import { inboxClick, inboxHtml, inboxSignature, newInboxUiState, saveInboxFilter } from './inbox';
-import { DEFAULT_INBOX_SETTINGS, buildInbox, inboxGroupOfSession, type InboxGroup, type InboxSettings } from '../../shared/inbox';
+import { DEFAULT_INBOX_SETTINGS, buildInbox, inboxGroupOfSession, isUnread, type InboxGroup, type InboxSettings } from '../../shared/inbox';
 import { ThrottledAnnouncer } from '../../shared/inboxNext';
 import { createInboxKeys } from './inboxKeys';
 import { createInboxSwipe } from './inboxSwipe';
@@ -48,7 +48,8 @@ import { childNeedsYou, nestChildren } from '../../shared/childConversations';
 import type { MemoryOp } from '../../shared/agentMemory';
 import { orderProjects } from '../../shared/projectOrder';
 import { paneApi } from '../common/paneApi';
-import { requestComposerFocus } from '../common/composerFocus';
+import { requestComposerDraft, requestComposerFocus } from '../common/composerFocus';
+import { createSkillsController } from './skills';
 import { announceSwitch } from '../common/conversationSwitch';
 import {
   announceAttention,
@@ -99,7 +100,7 @@ import {
 } from '../../shared/usage';
 
 /** The table pane's views: durable agents (#179), the Inbox (#205), status sections, project sections, missions (#43). */
-type TableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'missions';
+type TableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'skills' | 'missions';
 
 interface WebviewState {
   collapsed?: string[];
@@ -224,7 +225,7 @@ const subagentProgress = new Map<string, { steps: SubagentStep[]; error?: string
 let bannerDismissed = saved?.bannerDismissed;
 let project = saved?.project;
 // A saved view that no longer exists (Analytics, removed in #220) opens the session table.
-const SAVED_VIEWS: readonly string[] = ['agents', 'inbox', 'status', 'project', 'jobs', 'missions'];
+const SAVED_VIEWS: readonly string[] = ['agents', 'inbox', 'status', 'project', 'jobs', 'skills', 'missions'];
 let tableView: TableView = saved?.tableView && SAVED_VIEWS.includes(saved.tableView) ? saved.tableView : 'status';
 /** Status or Project, whichever the session table last used: where the shell's Agents route goes back to. */
 let sessionGrouping: 'status' | 'project' = tableView === 'project' ? 'project' : 'status';
@@ -247,6 +248,17 @@ let jobViews: JobView[] | undefined;
 const jobsView = createJobsController(app, (m) => post(m), () => renderJobs(true));
 /** A snapshot arrived while the job form had focus; draw once it lets go. */
 let jobRenderDeferred = false;
+/**
+ * The Skills view: drawn once per visit, then only its list changes (typing, chips), so the
+ * two-second snapshots do not repaint the search box under the caret.
+ */
+const skillsView = createSkillsController(
+  app,
+  (m) => post(m),
+  (command) => startSkillConversation(command),
+  () => renderSkills(true),
+);
+let skillsPainted = false;
 /** The Inbox (#205): its filter and fold, and the `inbox.*` settings the host last sent. */
 const inboxUi = newInboxUiState();
 let inboxSettings: InboxSettings = DEFAULT_INBOX_SETTINGS;
@@ -453,6 +465,29 @@ onConversationShown((a) => {
   inboxUi.selectedKey = a.key;
   if (tableView === 'inbox') render();
 });
+
+/** Draw the Skills view: on arrival (`force` false: asks the host for a fresh scan), or when its chips change. */
+function renderSkills(force: boolean): void {
+  if (tableView !== 'skills') return;
+  if (skillsPainted && !force) return;
+  const arriving = !skillsPainted;
+  skillsPainted = true;
+  menuPosition = undefined;
+  rowMenu = undefined;
+  paint(`${bannerHtml()}${skillsView.html()}`);
+  if (arriving) {
+    skillsView.load();
+    skillsView.focusSearch();
+  }
+}
+
+/** A skill's row: a new Claude conversation in the launcher's folder with its command typed in the composer. */
+function startSkillConversation(command: string): void {
+  requestComposerFocus();
+  requestComposerDraft(`${command} `);
+  announceSwitch({ title: 'New conversation' });
+  post({ type: 'newConversation', cwd: currentProject(), provider: 'claude' });
+}
 
 /** Draw the Jobs view. A snapshot (`force` false) waits while a form field has focus. */
 function renderJobs(force: boolean): void {
@@ -1898,6 +1933,11 @@ function render(): void {
     renderJobs(false);
     return;
   }
+  if (tableView === 'skills') {
+    renderSkills(false);
+    return;
+  }
+  skillsPainted = false;
   if (tableView === 'missions' && missionsSnap) {
     // Typing in the plan editor: a snapshot must not replace the field under the caret.
     const active = document.activeElement;
@@ -2037,6 +2077,14 @@ vscodeApi.onMessage((body) => {
   }
   if (m.type === 'jobPreview') {
     jobsView.preview(m);
+    return;
+  }
+  if (m.type === 'skills') {
+    if (skillsView.receive(m) && tableView === 'skills') {
+      // The view keeps what was typed while the scan ran.
+      renderSkills(true);
+      skillsView.focusSearch();
+    }
     return;
   }
   if (m.type === 'snapshot') {
@@ -2345,6 +2393,9 @@ app.addEventListener('click', (e) => {
       // The table's own row-click path, and its `pane.opened` `via: row`.
       rowPeeks.opened();
       openRow(intent.key);
+      // Opening an unread row is reading it, nine times in ten: mark it reviewed (the R key's action).
+      const opened = sessions.find((x) => x.key === intent.key);
+      if (opened && isUnread(opened, Date.now())) post({ type: 'action', key: opened.key, action: 'markReviewed', by: 'button' });
       return;
     }
     if (intent?.type === 'ask') {
@@ -2368,6 +2419,7 @@ app.addEventListener('click', (e) => {
   }
 
   if (tableView === 'jobs' && jobsView.click(target, jobViews, currentProject())) return;
+  if (tableView === 'skills' && skillsView.click(target)) return;
 
   if (tableView === 'agents' && target.closest('.agents')) {
     const button = target.closest<HTMLElement>('[data-ag]');
@@ -2812,6 +2864,12 @@ const keepAgentDrafts = (event: Event) => {
 };
 app.addEventListener('input', keepAgentDrafts);
 app.addEventListener('change', keepAgentDrafts);
+app.addEventListener('input', (event) => {
+  if (tableView === 'skills') skillsView.input(event);
+});
+app.addEventListener('keydown', (event) => {
+  if (tableView === 'skills') skillsView.keydown(event);
+});
 app.addEventListener('input', (event) => jobsView.input(event));
 app.addEventListener('change', (event) => jobsView.input(event));
 

@@ -47,7 +47,7 @@ export type NotifyChannel = 'tab' | 'mac' | 'push';
 export type RecordedNotifyChannel = NotifyChannel | 'discord';
 export type PaneVia = 'row' | 'notification' | 'keyboard' | 'deeplink' | 'auto-ask' | 'new-tab' | 'back' | 'other';
 /** `analytics` is only in old records: the page was removed (#220), and a tab no longer reports it. */
-export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'missions' | 'analytics' | 'preferences' | 'conversation' | 'inbox';
+export type TabRoute = 'sessions' | 'agents' | 'jobs' | 'skills' | 'missions' | 'analytics' | 'preferences' | 'conversation' | 'inbox';
 export type TabState = 'visible' | 'hidden' | 'focus' | 'blur';
 export type FeatureVia = 'route' | 'cli';
 /** Where a prompt was typed (#202): through Agent Wrangler, or in a terminal or editor it does not run. */
@@ -71,7 +71,7 @@ export type InboxNextVia = 'key' | 'button' | 'after-review' | 'upnext';
 export type InboxNextTarget = 'decision' | 'turn' | 'none';
 
 export const PANE_VIAS: readonly PaneVia[] = ['row', 'notification', 'keyboard', 'deeplink', 'auto-ask', 'new-tab', 'back', 'other'];
-export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'missions', 'analytics', 'preferences', 'conversation', 'inbox'];
+export const TAB_ROUTES: readonly TabRoute[] = ['sessions', 'agents', 'jobs', 'skills', 'missions', 'analytics', 'preferences', 'conversation', 'inbox'];
 const TAB_STATES: readonly TabState[] = ['visible', 'hidden', 'focus', 'blur'];
 export const INBOX_FILTER_KINDS: readonly InboxFilterKind[] = ['all', 'project'];
 export const INBOX_ACTION_KINDS: readonly InboxActionKind[] = ['allow', 'deny', 'always', 'reply', 'review', 'snooze', 'close', 'park'];

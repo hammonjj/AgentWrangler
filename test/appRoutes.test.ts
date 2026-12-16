@@ -35,6 +35,7 @@ describe('routes in the URL', () => {
     ['#/agents', { kind: 'agents' }],
     ['#/missions', { kind: 'missions' }],
     ['#/jobs', { kind: 'jobs' }],
+    ['#/skills', { kind: 'skills' }],
     // Removed (#220): an old bookmark opens the home route.
     ['#/analytics/', { kind: 'sessions' }],
     ['#/preferences', { kind: 'preferences' }],
@@ -60,6 +61,7 @@ describe('routes in the URL', () => {
       { kind: 'sessions' },
       { kind: 'missions' },
       { kind: 'jobs' },
+      { kind: 'skills' },
       { kind: 'preferences' },
       { kind: 'pair' },
       { kind: 'connect' },

@@ -17,7 +17,7 @@ export type PhoneTab = 'inbox' | 'sessions' | 'agents' | 'jobs' | 'more';
 export const PHONE_TABS: readonly PhoneTab[] = ['inbox', 'sessions', 'agents', 'jobs', 'more'];
 
 /** The routes *More* holds: everything the bar has no tab for. */
-export type MoreRoute = 'missions' | 'preferences';
+export type MoreRoute = 'skills' | 'missions' | 'preferences';
 
 /**
  * Which tab is lit for what is on screen. A conversation belongs to the view that opened it,

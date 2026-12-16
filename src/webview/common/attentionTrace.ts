@@ -67,7 +67,7 @@ export function routeOfHash(hash: string | undefined, home: 'inbox' | 'sessions'
   const h = (hash ?? '').replace(/^#\/?/, '');
   const first = h.split(/[/?]/)[0] ?? '';
   if (first === 'c') return 'conversation';
-  if (first === 'agents' || first === 'inbox' || first === 'jobs' || first === 'missions' || first === 'preferences') return first;
+  if (first === 'agents' || first === 'inbox' || first === 'jobs' || first === 'skills' || first === 'missions' || first === 'preferences') return first;
   if (first === 'pair' || first === 'connect') return 'preferences';
   return first === '' ? home : 'sessions';
 }

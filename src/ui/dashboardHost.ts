@@ -23,6 +23,7 @@ import type { UsageState } from '../shared/usage';
 import type { SessionActions } from './actions';
 import type { AgentDirectory } from './agentDirectory';
 import type { JobDirectory } from './jobDirectory';
+import type { SkillDirectory } from './skillDirectory';
 import type { PaneChannel } from './paneChannel';
 import { openTargetFor } from './openTarget';
 
@@ -152,6 +153,8 @@ export class DashboardHost {
     private agents?: AgentDirectory,
     /** Scheduled jobs (#166). */
     private jobs?: JobDirectory,
+    /** Installed skills: the Skills view. */
+    private skills?: SkillDirectory,
   ) {
     this.subs.push(
       webview.onDidReceiveMessage((m: DashboardToHost) => this.onMessage(m)),
@@ -476,6 +479,12 @@ export class DashboardHost {
         // Same path as a removal: re-orders the cache and fires.
         this.projects.setFavourite(m.dir, m.favourite);
         break;
+      case 'listSkills':
+        void (this.skills ? this.skills.list() : Promise.resolve([])).then(
+          (skills) => this.webview.postMessage({ type: 'skills', skills } satisfies HostToDashboard),
+          (error: unknown) => this.webview.postMessage({ type: 'skills', skills: [], error: error instanceof Error ? error.message : String(error) } satisfies HostToDashboard),
+        );
+        break;
       case 'refreshProjects':
         void this.refreshProjects();
         break;
@@ -650,6 +659,7 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
     case 'ready':
     case 'refresh':
     case 'refreshProjects':
+    case 'listSkills':
       return { action: 'view.read' };
     case 'rowClick':
       return { action: 'session.open', resource: sessionRef(m.key) };

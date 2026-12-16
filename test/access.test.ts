@@ -134,6 +134,7 @@ const DASHBOARD: Samples<DashboardToHost> = {
   removeProject: [{ type: 'removeProject', dir: '/Users/test/proj' }],
   setProjectFavourite: [{ type: 'setProjectFavourite', dir: '/Users/test/proj', favourite: true }],
   refreshProjects: [{ type: 'refreshProjects' }],
+  listSkills: [{ type: 'listSkills' }],
   pauseAll: [{ type: 'pauseAll', pause: true }],
   openAgent: [{ type: 'openAgent', id: 'a1' }],
   saveAgent: [{ type: 'saveAgent', agent: { name: 'PO', role: 'Owns the backlog', scope: { kind: 'global' }, provider: 'claude' }, requestId: 'r1' }],

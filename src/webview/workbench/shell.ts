@@ -229,6 +229,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     inbox: link({ kind: 'inbox' }, 'Inbox'),
     sessions: link({ kind: 'sessions' }, 'All sessions'),
     jobs: link({ kind: 'jobs' }, 'Jobs'),
+    skills: link({ kind: 'skills' }, 'Skills'),
     preferences: link({ kind: 'preferences' }, 'Preferences'),
   };
   // The Inbox's count: decisions plus unread finished work. Hidden at zero.
@@ -319,8 +320,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   morePanel.className = 'aw-more';
   morePanel.setAttribute('role', 'menu');
   morePanel.hidden = true;
-  const moreLinks: Partial<Record<'preferences', HTMLAnchorElement>> = {};
-  for (const kind of ['preferences'] as const) {
+  const moreLinks: Partial<Record<'skills' | 'preferences', HTMLAnchorElement>> = {};
+  for (const kind of ['skills', 'preferences'] as const) {
     const a = document.createElement('a');
     a.className = 'aw-more-item';
     a.setAttribute('role', 'menuitem');
@@ -419,7 +420,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       route.kind === 'pair'
         ? 'preferences'
         : route.kind === 'conversation'
-          ? state.tableView === 'agents' || state.tableView === 'inbox' || state.tableView === 'jobs' || state.tableView === 'missions'
+          ? state.tableView === 'agents' || state.tableView === 'inbox' || state.tableView === 'jobs' || state.tableView === 'skills' || state.tableView === 'missions'
             ? state.tableView
             : 'sessions'
           : route.kind;
