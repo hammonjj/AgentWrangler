@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSummaryLines } from '../src/claude/transcriptTail';
+import { mergeSummaries, parseSummaryLines, type TranscriptSummary } from '../src/claude/transcriptTail';
 
 // Test data structure: matches Claude Code transcript format
 const line = (type: string, message: unknown) => JSON.stringify({ type, message, timestamp: '2024-01-01T12:00:00Z' });
@@ -77,5 +77,51 @@ describe('Claude transcript subagent extraction', () => {
     expect(partial.subagentListOpened).toEqual([
       { id: 'toolu_abcdefgh1234', label: 'toolu_ab', agentType: undefined, background: false, launchedAtMs },
     ]);
+  });
+
+  describe('a SendMessage to a finished subagent', () => {
+    const stat = { sizeBytes: 1, mtimeMs: 0, byteOffset: 1 };
+    const launch = [
+      line('assistant', { content: [use('Agent', 'toolu_1', { description: 'Lane B', run_in_background: true })] }),
+      JSON.stringify({
+        type: 'user',
+        timestamp: '2024-01-01T12:00:01Z',
+        message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'started' }] },
+        toolUseResult: { isAsync: true, agentId: 'agent_b', status: 'async_launched' },
+      }),
+    ];
+    const finish = [
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'enqueue',
+        timestamp: '2024-01-01T12:05:00Z',
+        content: '<task-notification><task-id>agent_b</task-id><status>completed</status></task-notification>',
+      }),
+    ];
+    const message = (to: string) => [line('assistant', { content: [use('SendMessage', 'toolu_2', { to, message: 'fix it' })] })];
+    const run = (...chunks: string[][]): TranscriptSummary => {
+      let s: TranscriptSummary | undefined;
+      for (const c of chunks) s = mergeSummaries(s, parseSummaryLines(c), stat);
+      return s!;
+    };
+
+    it('puts it back to working and counts it as background work', () => {
+      const s = run(launch, finish, message('agent_b'));
+      expect(s.subagentList?.[0].status).toBe('working');
+      expect(s.backgroundTasks?.map((t) => t.id)).toEqual(['agent_b']);
+    });
+
+    it('is done again when its next task notification arrives', () => {
+      const s = run(launch, finish, message('agent_b'), finish);
+      expect(s.subagentList?.[0].status).toBe('done');
+      expect(s.backgroundTasks ?? []).toEqual([]);
+    });
+
+    it('ignores a message to a name that is not a tracked agent id, or to one still working', () => {
+      expect(run(launch, finish, message('lane-a')).subagentList?.[0].status).toBe('done');
+      const s = run(launch, message('agent_b'));
+      expect(s.subagentList?.[0].status).toBe('working');
+      expect(s.backgroundTasks?.map((t) => t.id)).toEqual(['agent_b']);
+    });
   });
 });
