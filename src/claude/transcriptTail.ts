@@ -164,6 +164,8 @@ export type SummaryPartial = Pick<
   subagentListClosed?: string[];
   /** Launches whose result named the subagent's own transcript, by tool-use id. */
   subagentListBound?: Array<{ id: string; agentId: string }>;
+  /** Agent ids a `SendMessage` in this chunk addressed: a finished subagent so addressed is working again. */
+  subagentListReopened?: Array<{ agentId: string; atMs?: number }>;
 };
 
 type SubagentLaunch = { id: string; label: string; agentType?: string; background?: boolean; launchedAtMs?: number };
@@ -283,6 +285,12 @@ function extractSubagentLaunches(content: unknown, launchedAtMs: number | undefi
   for (const block of content) {
     if (block?.type === 'tool_use') {
       const toolName = block.name;
+      // A message to a finished subagent starts it working again under the same
+      // agent id; its next task notification ends it. Unknown ids are dropped
+      // at merge time (a teammate name, or an agent this transcript never ran).
+      if (toolName === 'SendMessage' && typeof block.input?.to === 'string' && block.input.to) {
+        (out.subagentListReopened ??= []).push({ agentId: block.input.to, atMs: launchedAtMs });
+      }
       if (toolName === 'Agent' || toolName === 'Task') {
         const input = block.input;
         if (input && typeof input === 'object') {
@@ -333,6 +341,7 @@ function applySubagentChanges(
   opened: SubagentLaunch[],
   closed: string[],
   bound: Array<{ id: string; agentId: string }> = [],
+  reopened: Array<{ agentId: string; atMs?: number }> = [],
 ): import('../shared/model').SubagentInfo[] | undefined {
   const map = new Map((prev ?? []).map((s) => [s.id, s]));
   const now = Date.now();
@@ -361,6 +370,15 @@ function applySubagentChanges(
     const existing = id ? map.get(id) : undefined;
     if (id && existing && existing.status === 'working') {
       map.set(id, { ...existing, status: 'done' as const, lastActivityAt: now });
+    }
+  }
+
+  // After the closes: a chunk holds the completion that came first, then the message that revives it.
+  for (const r of reopened) {
+    const id = byAgentId.get(r.agentId);
+    const existing = id ? map.get(id) : undefined;
+    if (id && existing && existing.status === 'done') {
+      map.set(id, { ...existing, status: 'working' as const, launchedAtMs: r.atMs ?? existing.launchedAtMs, lastActivityAt: now });
     }
   }
 
@@ -447,7 +465,14 @@ export function mergeSummaries(
   // means "keep the old one" when the chunk saw no prompt or reply at all.
   const sawTurnBoundary = next.lastMeaningful !== undefined;
   // Apply subagent list updates
-  const subagentList = applySubagentChanges(prev?.subagentList, next.subagentListOpened ?? [], next.subagentListClosed ?? [], next.subagentListBound ?? []);
+  const subagentList = applySubagentChanges(prev?.subagentList, next.subagentListOpened ?? [], next.subagentListClosed ?? [], next.subagentListBound ?? [], next.subagentListReopened ?? []);
+  // A revived subagent is background work again, so the turn is not Done while it runs.
+  const revived: BackgroundTaskRef[] = [];
+  for (const r of next.subagentListReopened ?? []) {
+    const was = prev?.subagentList?.find((s) => s.agentId === r.agentId);
+    const now = subagentList?.find((s) => s.agentId === r.agentId);
+    if (now?.status === 'working' && (!was || was.status === 'done')) revived.push({ id: r.agentId, kind: 'subagent', launchedAtMs: r.atMs });
+  }
   return {
     lastMeaningful: next.lastMeaningful ?? prev?.lastMeaningful,
     lastAssistantText: sawTurnBoundary ? next.lastAssistantText : prev?.lastAssistantText,
@@ -459,7 +484,7 @@ export function mergeSummaries(
     gitBranch: next.gitBranch ?? prev?.gitBranch,
     prLink: next.prLink ?? prev?.prLink,
     lastResultError: next.lastResultError ?? prev?.lastResultError,
-    backgroundTasks: applyTaskChanges(prev?.backgroundTasks, next.tasksOpened ?? [], next.tasksClosed ?? []),
+    backgroundTasks: applyTaskChanges(prev?.backgroundTasks, [...(next.tasksOpened ?? []), ...revived], next.tasksClosed ?? []),
     subagentList,
     // Folded separately by `readTranscriptSummary` (it needs the previous state).
     turn: prev?.turn,
