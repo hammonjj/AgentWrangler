@@ -28,6 +28,7 @@ import { PRICE_FIELDS, type PriceField, type StoredPrice } from './orchestration
 import type { TierListDraftEntry, TierRename } from './orchestration/tierListSave';
 import type { OPEN_TAB_MESSAGE, OrchestrationTabTarget } from './orchestration/orchestrationTabs';
 import type { MissionGrantAgentView } from './orchestration/missionGrant';
+import type { QuickReply } from './replyShortcuts';
 
 export type PreferencesToHost =
   /** The window has rendered and wants the current values. */
@@ -65,6 +66,11 @@ export type PreferencesToHost =
   | { type: 'revokeWebDevice'; id: string }
   /** Turn one durable agent's mission grant on or off (agent mission control). Off by default. */
   | { type: 'missionGrant'; agentId: string; enabled: boolean }
+  /**
+   * The pinned reply chips (#231), whole, in order. `'default'` puts the shipped ones back.
+   * Checked by `quickRepliesChange`: one bad entry refuses the write.
+   */
+  | { type: 'quickReplies'; replies: QuickReply[] | 'default' }
   | { type: 'close' };
 
 /** A `missionGrant` message's change, or nothing if it is not well formed. The host still checks the agent exists. */
@@ -255,6 +261,8 @@ export type HostToPreferences =
   | { type: 'webDevices'; devices: WebDeviceView[] }
   /** Every durable agent and whether its mission grant is on, whenever one changes. `error`: the last change was refused. */
   | { type: 'missionGrants'; agents: MissionGrantAgentView[]; error?: string }
+  /** The pinned reply chips (#231) as stored, whenever they change. `error`: the last write was refused. */
+  | { type: 'quickReplies'; replies: QuickReply[]; error?: string }
   /**
    * What an action did, shown in the window that asked rather than in a dialog
    * over it. A check with six separate results is a thing to read next to the

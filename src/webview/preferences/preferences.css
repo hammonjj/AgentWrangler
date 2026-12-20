@@ -798,6 +798,56 @@
   color: var(--vscode-errorForeground, #f48771);
 }
 
+/* Conversations → Quick replies (#231): one card per chip, fields stacked. */
+#prefsApp .pf-qr-row {
+  align-items: flex-start;
+}
+
+#prefsApp .pf-qr-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#prefsApp .pf-qr-fields input.pf-input {
+  max-width: none;
+}
+
+#prefsApp .pf-qr-label {
+  font-weight: 600;
+}
+
+#prefsApp .pf-qr-where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#prefsApp .pf-qr-where .pf-select {
+  min-width: 0;
+}
+
+#prefsApp .pf-qr-where input.pf-qr-path {
+  flex: 1 1 18ch;
+  width: auto;
+}
+
+#prefsApp .pf-qr-buttons {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+#prefsApp .pf-qr-btn {
+  padding: 2px 8px;
+}
+
+#prefsApp .pf-qr-actions {
+  margin-top: 8px;
+}
+
 /*
  * As a route of the browser shell (#135). The shell's page (`#awPage`) gives
  * the settings the whole window, so the sidebar and the settings scroll

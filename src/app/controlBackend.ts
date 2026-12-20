@@ -247,6 +247,8 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       if (outcome === 'applied') deps.flash?.(`aw sent a message to ${displayTitle(s)}`);
       // Replying is reviewing (#203).
       if (outcome === 'applied') app.readState.noteSent(s.key, 'cli');
+      // The offers were for the turn this message answers (#231).
+      if (outcome === 'applied') app.shortcuts.offers.clear(s.key);
       return { outcome };
     },
 
@@ -283,6 +285,13 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       const title = displayTitle({ title: s.title, nickname: app.nicknames.get(s.key) });
       deps.flash?.(`aw renamed ${displayTitle(s)} to ${title}`);
       return { title };
+    },
+
+    offer(ref, offers) {
+      const s = find(ref);
+      admit('session.offer', s.key);
+      const views = app.shortcuts.offers.set(s.key, offers);
+      return { count: views.length };
     },
 
     projects: () => {

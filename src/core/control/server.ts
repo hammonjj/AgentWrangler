@@ -15,6 +15,7 @@ import type { Disposable } from '../events';
 import { NdjsonPeer, type IncomingRequest } from '../rpc/ndjsonPeer';
 import type { SessionViewEvent } from '../session/sessionHandle';
 import { isReadState, validSnoozeUntil, type ReadState } from '../../shared/readState';
+import { offerSpecsOf, type OfferSpec } from '../../shared/replyShortcuts';
 import {
   CONTROL_PROTOCOL_VERSION,
   DEFAULT_SUBSCRIBE_BLOCKS,
@@ -32,6 +33,7 @@ import {
   type ControlMethod,
   type ControlProject,
   type ControlRenameResult,
+  type ControlOfferResult,
   type ControlReadResult,
   type ControlParkResult,
   type ControlSendResult,
@@ -110,6 +112,8 @@ export interface ControlBackend {
   stop(ref: string, force: boolean): Promise<StopOutcome>;
   /** Set (or, with a blank name, clear) the session's nickname. */
   rename(ref: string, name: string): ControlRenameResult;
+  /** Replace the buttons a session's agent offers (#231); already checked for shape. */
+  offer(ref: string, offers: OfferSpec[]): ControlOfferResult;
   /** Triage read state (#203): reviewed, unread, or snoozed until `until`. */
   setRead(ref: string, read: ReadState, until?: number): ControlReadResult;
   /** Parking (#210): park (`true`) or unpark (`false`), as the row menu does. */
@@ -321,6 +325,11 @@ export class ControlServer implements Disposable {
       case 'rename': {
         if (typeof p.name !== 'string' || p.name.length > 200) throw new ControlError(RPC_INVALID_PARAMS, 'name must be a string of at most 200 characters');
         return backend.rename(ref(p), p.name) satisfies ControlRenameResult;
+      }
+      case 'offer': {
+        const checked = offerSpecsOf(p.offers);
+        if (!checked.ok) throw new ControlError(RPC_INVALID_PARAMS, checked.error);
+        return backend.offer(ref(p), checked.offers) satisfies ControlOfferResult;
       }
       case 'read': {
         if (!isReadState(p.read)) throw new ControlError(RPC_INVALID_PARAMS, 'read must be unread, reviewed or snoozed');

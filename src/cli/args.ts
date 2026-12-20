@@ -3,6 +3,7 @@
  */
 import { parseSince, parseUntil } from '../core/telemetry/attentionReport';
 import { parseSnoozeChoice, type ReadState, type SnoozeChoice } from '../shared/readState';
+import { offerSpecsOf, parseOfferArg, type OfferKind, type OfferSpec } from '../shared/replyShortcuts';
 
 export type Command =
   | { kind: 'help' }
@@ -19,6 +20,11 @@ export type Command =
    * conversation this shell belongs to (`originOf`).
    */
   | { kind: 'rename'; ref: string | undefined; name: string; json: boolean }
+  /**
+   * `aw offer` (#231): buttons under this conversation's turn, in the order given. Always the
+   * conversation this shell belongs to. An empty list (`--clear`) takes them away.
+   */
+  | { kind: 'offer'; offers: OfferSpec[]; json: boolean }
   /**
    * Triage read state (#203): `aw review <id>`, `aw unread <id>`, `aw snooze <id> [1h|3h|tomorrow]`.
    * `snooze`: how long; the CLI turns it into a time (tomorrow is 9:00 local).
@@ -109,7 +115,15 @@ Usage:
   aw rename <name…>         name the conversation this shell belongs to, as Rename… does
       --session <id>        another session instead (not from inside an agent's shell)
       --clear               go back to the session's own title
-  aw review <id>            mark a session reviewed, as the row menu does: every device sees it
+  aw offer [options]        from inside a conversation, before ending a turn: offer one-click
+                            next steps as buttons under it (replaces earlier ones; sending
+                            any message clears them). Each option repeats, in order:
+      --reply "Label=text"  send this text as the next message
+      --url "Label=https://…"  open this link in the browser that clicked
+      --run "Label=command" run this shell command on the Mac, in the conversation's folder
+                            (shown on the button; nothing runs until it is pressed)
+      --clear               take the buttons away
+  aw review <id>           mark a session reviewed, as the row menu does: every device sees it
   aw unread <id>            mark it unread again
   aw snooze <id> [1h|3h|tomorrow]  put it off (default 1h; tomorrow is 9:00); it comes back unread
   aw park <id>              put a finished session away in the Inbox's Parked group; nothing
@@ -201,6 +215,7 @@ export function parseArgs(argv: readonly string[]): Command | { error: string } 
   if (argv[0] === 'remember') return parseRemember(argv.slice(1));
   if (argv[0] === 'job') return parseJob(argv.slice(1));
   if (argv[0] === 'rename') return parseRename(argv.slice(1));
+  if (argv[0] === 'offer') return parseOffer(argv.slice(1));
   if (argv[0] === 'review' || argv[0] === 'unread' || argv[0] === 'snooze') return parseRead(argv[0], argv.slice(1));
   if (argv[0] === 'park' || argv[0] === 'unpark') return parsePark(argv[0], argv.slice(1));
   // Its options take values (`--task t1`, `--finish keep`).
@@ -698,6 +713,42 @@ function parseRename(tail: readonly string[]): Command | { error: string } {
   if (clear && name) return { error: 'aw rename: give a name or --clear, not both.' };
   if (!clear && !name) return { error: 'aw rename: what should it be called? Give a name, or --clear to go back to its own title.' };
   return { kind: 'rename', ref, name, json };
+}
+
+/** `aw offer [--reply|--url|--run "Label=value"]… [--clear] [--json]`. Each value is checked again by the core. */
+export function parseOffer(tail: readonly string[]): Command | { error: string } {
+  const offers: OfferSpec[] = [];
+  let clear = false;
+  let json = false;
+  const kinds: Record<string, OfferKind> = { '--reply': 'reply', '--url': 'url', '--run': 'run' };
+  for (let i = 0; i < tail.length; i++) {
+    const a = tail[i];
+    const kind = kinds[a];
+    if (kind) {
+      const value = tail[i + 1];
+      if (value === undefined) return { error: `aw offer: ${a} needs "Label=value".` };
+      const parsed = parseOfferArg(value);
+      if (!parsed) return { error: `aw offer: ${a} needs "Label=value" (got "${value.slice(0, 40)}").` };
+      offers.push({ kind, ...parsed });
+      i++;
+      continue;
+    }
+    if (a === '--clear') {
+      clear = true;
+      continue;
+    }
+    if (a === '--json') {
+      json = true;
+      continue;
+    }
+    if (a === '--help' || a === '-h') return { kind: 'help' };
+    return { error: `aw offer: unexpected "${a.slice(0, 40)}". Use --reply, --url or --run "Label=value", or --clear.` };
+  }
+  if (clear && offers.length > 0) return { error: 'aw offer: give offers or --clear, not both.' };
+  if (!clear && offers.length === 0) return { error: 'aw offer: nothing to offer. Give --reply, --url or --run "Label=value", or --clear.' };
+  const checked = offerSpecsOf(offers);
+  if (!checked.ok) return { error: `aw offer: ${checked.error}.` };
+  return { kind: 'offer', offers: checked.offers, json };
 }
 
 /**

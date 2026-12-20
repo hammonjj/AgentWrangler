@@ -60,6 +60,7 @@ import { announceConversation } from '../common/shellBus';
 import { createMemoryStrip } from './agentMemory';
 import { createHandoffCard } from './handoff';
 import { mountUpNext } from './upNext';
+import { mountShortcuts } from './shortcuts';
 import { turnPatchOf } from '../../shared/handoff';
 import { showPatchView } from '../common/hostView';
 
@@ -122,11 +123,13 @@ app.innerHTML = `
 <button id="jump" hidden></button>
 <button id="asknav" class="asknav" hidden></button>
 <div id="composer">
+  <div id="offers" class="offers" role="toolbar" aria-label="Next steps the agent offered" hidden></div>
   <div id="composerRead">
     <span id="composerNote"></span>
     <button id="adopt" class="askbtn primary" hidden></button>
   </div>
   <div id="composerWrite" hidden>
+    <div id="replyChips" class="replychips" role="toolbar" aria-label="Quick replies" hidden></div>
     <div id="composerBar">
       <select id="mode" title="Permission mode"></select>
       <select id="model" title="Model" hidden></select>
@@ -1291,6 +1294,8 @@ function setCaps(next: ConversationCapabilities): void {
   // visible: a `scrollHeight` read on a hidden element is 0, which would set
   // the height to zero and make it worse.
   if (!composerWrite.hidden) autoGrow();
+  // Whether a chip can send just changed. (Caps only arrive in host messages, after the module ran.)
+  shortcuts.refresh();
 }
 
 /** The list currently rendered, so options are rebuilt only when it changes. */
@@ -2741,7 +2746,34 @@ function insertMentions(mentions: string[]): void {
 let activeSession = '';
 let activeProvider = 'claude';
 const drafts = new Map<string, { text: string; images: ImageAttachment[]; files: FileChip[] }>();
-let pendingSend: { id: string; text: string; session: string } | undefined;
+/** `quick`: a chip or an offered reply sent it, so the draft in the box is not the message and stays. */
+let pendingSend: { id: string; text: string; session: string; quick?: true } | undefined;
+
+// One-click replies (#231): the agent's offers and the pinned chips.
+const shortcuts = mountShortcuts(document.getElementById('offers')!, document.getElementById('replyChips')!, {
+  canSend: () => !pendingSend && caps?.canSend === true,
+  send: sendQuick,
+  insert: (text) => {
+    msgEl.value = msgEl.value.trim() ? `${msgEl.value.replace(/\s+$/, '')} ${text}` : text;
+    autoGrow();
+    msgEl.focus();
+    msgEl.setSelectionRange(msgEl.value.length, msgEl.value.length);
+  },
+  openUrl: (url) => post({ type: 'openExternal', url }),
+  runOffer: (offerId) => post({ type: 'runOffer', offerId }),
+});
+
+/** Send a chip's text as its own message, leaving whatever is in the box alone. */
+function sendQuick(text: string): void {
+  if (pendingSend || !caps?.canSend) return;
+  const requestId = String(Date.now());
+  pendingSend = { id: requestId, text, session: activeSession, quick: true };
+  post({ type: 'send', requestId, sessionKey: activeSession, text });
+  sendBtn.textContent = 'Cancel queued send';
+  msgEl.readOnly = true;
+  shortcuts.refresh();
+}
+
 function sendMessage(): void {
   if (pendingSend) { post({ type: 'cancelSend' }); return; }
   // Uploaded files go as mentions after what was typed, as a dropped file would.
@@ -2753,6 +2785,7 @@ function sendMessage(): void {
   post({ type: 'send', requestId, sessionKey: activeSession, text, images: attachments.length > 0 ? attachments : undefined });
   sendBtn.textContent = 'Cancel queued send';
   msgEl.readOnly = true;
+  shortcuts.refresh();
   return;
 }
 
@@ -3177,13 +3210,16 @@ vscodeApi.onMessage((body) => {
     case 'sendResult':
       if (pendingSend?.id !== m.requestId) break;
       const sentSession = pendingSend.session;
+      const quick = pendingSend.quick === true;
       pendingSend = undefined;
       msgEl.readOnly = false;
-      if (sentSession !== activeSession) { if (!m.error) drafts.delete(sentSession); break; }
+      shortcuts.refresh();
+      if (sentSession !== activeSession) { if (!m.error && !quick) drafts.delete(sentSession); break; }
       sendBtn.textContent = busy ? 'Stop' : 'Send';
       if (m.error) note(m.error);
       else {
-        msgEl.value = ''; attachments = []; fileChips = []; renderAttachments(); autoGrow();
+        // A chip's message was its own: the draft in the box was not sent and stays.
+        if (!quick) { msgEl.value = ''; attachments = []; fileChips = []; renderAttachments(); autoGrow(); }
         if (m.adopted) {
           note('Session taken over here. Release hands it back to a terminal.');
           const undo = document.createElement('button'); undo.className = 'note-action'; undo.textContent = 'Undo takeover';
@@ -3377,6 +3413,14 @@ vscodeApi.onMessage((body) => {
       break;
     case 'dictationPreview':
       onDictationPreview(m);
+      break;
+    case 'shortcuts':
+      shortcuts.set(m.quickReplies, m.offers);
+      break;
+    case 'offerResult':
+      shortcuts.result(m.offerId, m.ok, m.message);
+      // A failure is said where a phone can read it too, not only in a tooltip.
+      if (!m.ok) note(m.message);
       break;
     case 'error':
       appendBlocks([{ kind: 'note', id: `e${Date.now()}`, tone: 'error', text: m.text }]);

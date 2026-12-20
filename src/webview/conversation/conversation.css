@@ -1333,6 +1333,59 @@ body,
   min-width: 0;
 }
 
+/* ---- one-click replies (#231): the agent's offers, then the pinned chips ----
+   Both rows scroll sideways instead of wrapping, so a narrow pane keeps its box. */
+#convApp .offers,
+#convApp .replychips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin-bottom: 6px;
+}
+#convApp .offers::-webkit-scrollbar,
+#convApp .replychips::-webkit-scrollbar {
+  display: none;
+}
+#convApp .offers-label {
+  flex: 0 0 auto;
+  font-size: 0.8em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--vscode-descriptionForeground);
+}
+#convApp .offers .offer {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 3px 10px;
+}
+#convApp .offers .offer-run {
+  border-color: var(--vscode-focusBorder, var(--aw-rule));
+}
+#convApp .offers .offer.failed {
+  border-color: var(--vscode-charts-red, #f14c4c);
+}
+#convApp .replychip {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-family: inherit;
+  font-size: 0.82em;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--aw-rule);
+  background: transparent;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+#convApp .replychip:hover:not(:disabled) {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15));
+}
+#convApp .replychip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 #composerBar {
   display: flex;
   align-items: center;
