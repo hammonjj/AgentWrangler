@@ -22,6 +22,7 @@ import { orchestrationTabTarget } from '../../shared/orchestration/orchestration
 import { ORCHESTRATION_GROUP, consumeWritePending, onRoutingResult, onTierListResult, onWriteResult, openOrchestrationTab, renderOrchestration, setLocalEndpointResult, clearEndpointPending } from './orchestration';
 import { WEB_DEVICES_GROUP, createWebDevicesBlock, setWebDevices } from './webDevices';
 import { MISSION_GRANTS_GROUP, createMissionGrantsBlock, setMissionGrants } from './missionGrants';
+import { QUICK_REPLIES_GROUP, createQuickRepliesBlock, setQuickReplies } from './quickReplies';
 
 /** What carries this view's messages. */
 export interface PreferencesIO {
@@ -583,6 +584,8 @@ function render(): void {
     if (group === WEB_DEVICES_GROUP) section.appendChild(createWebDevicesBlock(post));
     // Agent mission control: one switch per durable agent, off by default.
     if (group === MISSION_GRANTS_GROUP) section.appendChild(createMissionGrantsBlock(post));
+    // The conversation pane's reply chips (#231): a list, so a block of its own.
+    if (group === QUICK_REPLIES_GROUP) section.appendChild(createQuickRepliesBlock(post));
     main.appendChild(section);
   }
 
@@ -653,6 +656,10 @@ function onHostMessage(message: HostToPreferences | undefined): void {
   }
   if (message.type === 'missionGrants') {
     setMissionGrants(message.agents ?? [], message.error);
+    return;
+  }
+  if (message.type === 'quickReplies') {
+    setQuickReplies(message.replies ?? [], message.error);
     return;
   }
   if (message.type === 'localEndpointResult') {

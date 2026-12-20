@@ -84,6 +84,10 @@ function fakeBackend() {
       calls.push(`rename ${ref} ${name}`);
       return { title: name || 'Own title' };
     },
+    offer: (ref, offers) => {
+      calls.push(`offer ${ref} ${offers.map((o) => `${o.kind}:${o.label}=${o.value}`).join('|')}`);
+      return { count: offers.length };
+    },
     setRead: (ref, read, until) => {
       calls.push(`read ${ref} ${read} ${until ?? '-'}`);
       return { outcome: 'applied', read, ...(until !== undefined ? { snoozeUntil: until } : {}) };

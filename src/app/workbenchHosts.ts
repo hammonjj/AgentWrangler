@@ -79,6 +79,7 @@ export function createWorkbenchHosts(
     app.agentConversations,
     // Read state (#203): a message from this browser marks the session reviewed `by: reply`.
     (key) => app.readState.noteSent(key, clientOf(context)),
+    app.shortcuts,
   );
   const prefs = preferences ? new PreferencesHost(paneChannel(transport, 'preferences'), preferences, access) : undefined;
   return { dashboard, conversation, ...(prefs ? { preferences: prefs } : {}) };

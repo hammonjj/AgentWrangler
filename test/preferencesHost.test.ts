@@ -457,6 +457,7 @@ const SAMPLES: Samples<PreferencesToHost> = {
   routingPolicy: [{ type: 'routingPolicy', mode: 'manual', policy: {} }],
   revokeWebDevice: [{ type: 'revokeWebDevice', id: 'dev-a' }],
   missionGrant: [{ type: 'missionGrant', agentId: 'agent-a', enabled: true }],
+  quickReplies: [{ type: 'quickReplies', replies: [{ label: 'Yes', text: 'yes' }] }, { type: 'quickReplies', replies: 'default' }],
   close: [{ type: 'close' }],
 };
 const ALL = Object.values(SAMPLES).flat() as PreferencesToHost[];

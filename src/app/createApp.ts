@@ -131,6 +131,9 @@ import { FavouriteProjectsService } from '../core/favouriteProjects';
 import { HiddenProjectsService } from '../core/hiddenProjects';
 import { CapabilityCatalog } from '../core/capabilityCatalog';
 import { MAX_NICKNAME_LENGTH, NicknameService } from '../core/nicknameService';
+import { OfferStore, runOfferCommand } from '../core/offers';
+import { QUICK_REPLIES_KEY, quickRepliesOf } from '../shared/replyShortcuts';
+import type { ConversationShortcuts } from '../ui/conversation/conversationHost';
 import { autoPauseDecision, maxUsagePercent } from '../core/autoPause';
 import { PauseService } from '../core/pauseService';
 import { readStoppedPids } from '../core/procTree';
@@ -235,6 +238,8 @@ export interface AgentWranglerApp {
   /** Triage read state (#203): unread, reviewed, snoozed; decorated onto the store. */
   readState: ReadStateService;
   nicknames: NicknameService;
+  /** Pinned reply chips and the buttons agents offer with `aw offer` (#231). */
+  shortcuts: ConversationShortcuts;
   columns: ColumnPrefsService;
   /** Every model the CLIs report, by capability, with AW's tier for each (#29). */
   models: CapabilityCatalog;
@@ -612,6 +617,18 @@ export function createApp(host: HostServices): AgentWranglerApp {
   // be told to re-apply and re-fire, or the new name waits for the session to
   // do something before it appears.
   host.subscribe(nicknames.onDidChange(() => store.renameApplied()));
+  // One-click replies (#231): chips from settings, offers in memory.
+  const offers = new OfferStore();
+  host.subscribe(offers);
+  const shortcuts: ConversationShortcuts = {
+    quickReplies: () => quickRepliesOf(host.settings.get<unknown>(QUICK_REPLIES_KEY, undefined)),
+    onQuickRepliesChanged: (listener) =>
+      host.settings.onDidChange((affects) => {
+        if (affects(QUICK_REPLIES_KEY)) listener();
+      }),
+    offers,
+    run: runOfferCommand,
+  };
   // Column widths and the hidden set: a preference, so global state rather than
   // per-webview state — the same layout in the editor tab, the app, and after
   // a restart.
@@ -3250,6 +3267,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     runnerOwnership,
     readState,
     nicknames,
+    shortcuts,
     columns,
     models,
     localEndpoints,

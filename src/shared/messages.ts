@@ -24,6 +24,7 @@ import type { JobInput, JobView } from './scheduledJobs';
 import type { SweepItem } from './prSweep';
 import type { SkillView } from './skills';
 import type { InboxSettings } from './inbox';
+import type { OfferView, QuickReplyView } from './replyShortcuts';
 
 // ---- Dashboard ----
 
@@ -368,6 +369,13 @@ export type HostToConversation =
   | ({ type: 'uploadAck' } & UploadAck)
   | { type: 'delegationOffer'; offer?: DelegationOffer }
   | { type: 'sendResult'; requestId: string; error?: string; adopted?: boolean }
+  /**
+   * The one-click replies for this conversation (#231): the pinned chips that fit its folder,
+   * and the buttons its agent offered with `aw offer` for the turn it just ended.
+   */
+  | { type: 'shortcuts'; quickReplies: QuickReplyView[]; offers: OfferView[] }
+  /** Answer to `runOffer`: what became of the command. */
+  | { type: 'offerResult'; offerId: string; ok: boolean; message: string }
   | { type: 'error'; text: string };
 
 export type ConversationToHost =
@@ -407,6 +415,11 @@ export type ConversationToHost =
   | { type: 'openDiff'; file: string; patch: string }
   | { type: 'openExternal'; url: string }
   | { type: 'openFile'; path: string }
+  /**
+   * Press a `run` button the agent offered (#231). Only the id: the command is the one the
+   * daemon stored from `aw offer`, never anything this page names.
+   */
+  | { type: 'runOffer'; offerId: string }
   /**
    * A button on the task strip (#34). The host runs it through the same task
    * runner the launcher's menu uses, and answers by pushing a fresh `task`.

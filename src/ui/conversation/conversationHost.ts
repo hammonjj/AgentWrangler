@@ -43,6 +43,8 @@ import type { AgentConversations } from '../agentDirectory';
 import type { AgentMemoryPaneView } from '../../shared/durableAgents';
 import { agentIdOfDraftKey, refOfKey } from '../../shared/durableAgents';
 import { TranscriptSource } from './transcriptSource';
+import type { OfferRunResult, OfferStore } from '../../core/offers';
+import { applicableQuickReplies, quickReplyProbes, type QuickReply } from '../../shared/replyShortcuts';
 
 /**
  * Ceiling on one drop. A dragged selection is a handful of files; a number
@@ -80,6 +82,19 @@ export interface ConversationHostUi {
    * pane cannot see (#196). Session keys only, never what was typed.
    */
   log?(line: string): void;
+}
+
+/**
+ * The one-click replies (#231): the pinned chips as stored, and the buttons
+ * agents offered. One per process, shared by every pane.
+ */
+export interface ConversationShortcuts {
+  /** The pinned chips as stored (checked; the defaults when nothing is). */
+  quickReplies(): QuickReply[];
+  onQuickRepliesChanged(listener: () => void): Disposable;
+  offers: OfferStore;
+  /** Run a `run` offer's command in the session's folder. */
+  run(command: string, cwd: string): Promise<OfferRunResult>;
 }
 
 /** How long a key asked for may wait on the store before the wait is logged (#196). */
@@ -177,7 +192,17 @@ export class ConversationHost {
     private agents?: AgentConversations,
     /** A person's message reached this session from the pane: replying is reviewing (#203). */
     private onSent?: (key: string) => void,
+    /** Pinned chips and agent offers (#231). Absent: the pane shows neither. */
+    private shortcuts?: ConversationShortcuts,
   ) {
+    if (shortcuts) {
+      this.subs.push(
+        shortcuts.onQuickRepliesChanged(() => void this.pushShortcuts(true)),
+        shortcuts.offers.onDidChange((key) => {
+          if (this.cardKeys().includes(key)) void this.pushShortcuts();
+        }),
+      );
+    }
     this.subs.push(
       webview.onDidReceiveMessage((m: ConversationToHost) => void this.onMessage(m)),
       this.store.onDidUpdate(() => this.onStoreUpdate()),
@@ -250,6 +275,65 @@ export class ConversationHost {
     if (sig === this.lastLinked) return;
     this.lastLinked = sig;
     this.post({ type: 'linked', linked, ...(wait ? { wait } : {}) });
+  }
+
+  /**
+   * The chips that fit this session's folder and its agent's offers (#231). The folder is
+   * probed once per folder and list; `refresh` probes again (the list changed). Sent only
+   * when what the pane would show changed.
+   */
+  private chipCache?: { sig: string; chips: { label: string; text: string }[] };
+  private lastShortcuts?: string;
+  private async pushShortcuts(refresh = false): Promise<void> {
+    const sc = this.shortcuts;
+    if (!this.ready || !sc) return;
+    const cwd = this.session?.cwd;
+    const list = sc.quickReplies();
+    const sig = JSON.stringify([cwd ?? null, list]);
+    if (refresh || this.chipCache?.sig !== sig) {
+      const present = new Set<string>();
+      if (cwd) {
+        await Promise.all(
+          quickReplyProbes(list).map(async (p) => {
+            try {
+              await fs.stat(path.join(cwd, p));
+              present.add(p);
+            } catch {
+              // absent
+            }
+          }),
+        );
+      }
+      this.chipCache = { sig, chips: applicableQuickReplies(list, cwd, (p) => present.has(p)) };
+    }
+    // The pane may have moved on while the folder was probed.
+    if (this.session?.cwd !== cwd) return;
+    const quickReplies = this.chipCache!.chips;
+    const offers = sc.offers.get(this.cardKeys());
+    const shown = JSON.stringify([quickReplies, offers]);
+    if (shown === this.lastShortcuts) return;
+    this.lastShortcuts = shown;
+    this.post({ type: 'shortcuts', quickReplies, offers });
+  }
+
+  /** A `run` offer pressed in the pane: its stored command, in this session's folder. */
+  private async runOffer(offerId: string): Promise<void> {
+    const sc = this.shortcuts;
+    const offer = sc?.offers.find(this.cardKeys(), offerId);
+    const cwd = this.session?.cwd;
+    if (!sc || !offer || offer.kind !== 'run') {
+      this.post({ type: 'offerResult', offerId, ok: false, message: 'That button is no longer offered.' });
+      return;
+    }
+    if (!cwd) {
+      this.post({ type: 'offerResult', offerId, ok: false, message: 'This session has no folder to run in.' });
+      return;
+    }
+    // The label and the session only: a command can hold anything.
+    this.log(`running offer "${offer.label}" for ${this.session?.key ?? '?'}`);
+    const result = await sc.run(offer.value, cwd);
+    this.log(`offer "${offer.label}" for ${this.session?.key ?? '?'}: ${result.ok ? 'ok' : 'failed'}`);
+    this.post({ type: 'offerResult', offerId, ok: result.ok, message: result.message });
   }
 
   /** Every key the pane's conversation has been known by. */
@@ -490,6 +574,9 @@ export class ConversationHost {
     this.lastMemory = JSON.stringify(memory ?? null);
     this.lastResumes = session.provider === 'codex' ? this.agents?.resumesOnType('codex', session.sessionId) === true : undefined;
     this.post({ type: 'delegationOffer', offer: this.suggestion.offer });
+    // A fresh pane (or a switch) has drawn no chips yet: send them whatever they were.
+    this.lastShortcuts = undefined;
+    void this.pushShortcuts();
   }
 
   private onStoreUpdate(): void {
@@ -546,6 +633,8 @@ export class ConversationHost {
     void this.pushSession(next);
     this.pushLinked();
     this.pushMemory();
+    // Cheap when nothing moved: a folder is probed again only when it changed.
+    void this.pushShortcuts();
   }
 
   private async pushSession(session: AgentSession): Promise<void> {
@@ -673,6 +762,8 @@ export class ConversationHost {
             else if (sendKey) await this.actions.adoptAndSend(sendKey, m.text, m.images, controller.signal);
             else throw new Error('No conversation selected.');
             if (sendKey) this.onSent?.(sendKey);
+            // The offers were for the turn this message answers (#231).
+            for (const k of this.cardKeys()) this.shortcuts?.offers.clear(k);
           }
           this.post({ type: 'sendResult', requestId: m.requestId ?? '', adopted: !delegated && sendSource?.kind === 'transcript' });
         } catch (error) {
@@ -804,6 +895,9 @@ export class ConversationHost {
         return;
       case 'openFile':
         this.actions.openFile(m.path);
+        return;
+      case 'runOffer':
+        if (typeof m.offerId === 'string') await this.runOffer(m.offerId.slice(0, 32));
         return;
       case 'taskAction':
         await this.runTaskAction(m.missionId, m.action, typeof m.taskId === 'string' ? m.taskId : undefined);
@@ -1139,6 +1233,8 @@ export function conversationRequest(m: ConversationToHost, key: string | undefin
     case 'adopt':
     case 'resumeHere':
       return { action: 'session.adopt', resource: sessionRef(key) };
+    case 'runOffer':
+      return { action: 'session.offerRun', resource: sessionRef(key) };
     case 'release':
       return { action: 'session.release', resource: sessionRef(key) };
     case 'installHooks':

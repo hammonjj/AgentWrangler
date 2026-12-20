@@ -173,6 +173,13 @@ export const ACTIONS = {
   'session.close': 'mutate',
   'session.pause': 'mutate',
   'session.rename': 'mutate',
+  /**
+   * Offer one-click next steps under a session's last turn (`aw offer`, #231): replies, links,
+   * and commands the owner may run with a press. Stores buttons; runs nothing.
+   */
+  'session.offer': 'mutate',
+  /** Press a `run` button an agent offered (#231): its stored command runs on the Mac, in the session's folder. */
+  'session.offerRun': 'mutate',
   /** Triage read state (#203): mark a session reviewed, unread, or snooze it. Daemon-owned, shared by every client. */
   'session.markReviewed': 'mutate',
   'session.markUnread': 'mutate',

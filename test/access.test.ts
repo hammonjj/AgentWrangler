@@ -179,6 +179,7 @@ const CONVERSATION: Samples<ConversationToHost> = {
   openDiff: [{ type: 'openDiff', file: '/Users/test/proj/a.ts', patch: '' }],
   openExternal: [{ type: 'openExternal', url: 'https://example.com' }],
   openFile: [{ type: 'openFile', path: '/Users/test/proj/a.ts' }],
+  runOffer: [{ type: 'runOffer', offerId: 'o1' }],
   taskAction: [{ type: 'taskAction', missionId: 'm1', action: 'retry' as never }],
   proposalDecision: [{ type: 'proposalDecision', missionId: 'm1', decision: 'cancel' as never }],
   delegationAction: [{ type: 'delegationAction', missionId: 'm1', action: 'cancel' as never }],
@@ -467,6 +468,15 @@ describe('control backend (aw): every method is authorised before it acts', () =
         set: () => calls.push('nicknames.set'),
         get: () => 'Synthetic name',
       },
+      shortcuts: {
+        offers: {
+          set: (_k: string, o: unknown[]) => {
+            calls.push('offers.set');
+            return o;
+          },
+          clear: () => calls.push('offers.clear'),
+        },
+      },
       proposeTask: spy('proposeTask', {}),
       proposeAgentMemory: spy('proposeAgentMemory', { agentName: 'PO' }),
       delegate: spy('delegate', {}),
@@ -537,6 +547,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
     send: (b) => b.send(KEY, 'synthetic'),
     stop: (b) => b.stop(KEY, false),
     rename: (b) => b.rename(KEY, 'Synthetic name'),
+    offer: (b) => b.offer(KEY, [{ kind: 'reply', label: 'Yes', value: 'yes' }]),
     setRead: (b) => b.setRead(KEY, 'reviewed'),
     setParked: (b) => b.setParked(KEY, true),
     projects: (b) => b.projects(),
@@ -615,12 +626,20 @@ describe('control backend (aw): every method is authorised before it acts', () =
     ]);
   });
 
+  it('allowed, offer stores the buttons on the resolved session, as session.offer (#231)', () => {
+    const r = rig('allow');
+    expect(r.backend.offer(KEY, [{ kind: 'run', label: 'Open', value: 'true' }])).toEqual({ count: 1 });
+    expect(r.calls).toEqual(['offers.set']);
+    expect(r.auth.asked.map((a) => [a.action, a.resource])).toEqual([['session.offer', KEY]]);
+  });
+
   it('allowed, send and stop act on the resolved session', async () => {
     const r = rig('allow');
     await r.backend.send(KEY, 'synthetic');
     await r.backend.stop(KEY, false);
     // Replying and closing are reviewing (#203): the read state hears of both, after the gate.
-    expect(r.calls).toEqual(['handle.send', 'readState.noteSent', 'stopSession', 'readState.set']);
+    // A sent message clears the agent's offered buttons (#231).
+    expect(r.calls).toEqual(['handle.send', 'readState.noteSent', 'offers.clear', 'stopSession', 'readState.set']);
     expect(r.auth.asked.map((a) => [a.action, a.resource])).toEqual([
       ['session.send', KEY],
       ['session.close', KEY],

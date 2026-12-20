@@ -11,6 +11,7 @@ import {
   RPC_AMBIGUOUS,
   type ControlProjectsResult,
   type ControlRenameResult,
+  type ControlOfferResult,
   type ControlReadResult,
   type ControlParkResult,
   type ControlSendResult,
@@ -248,6 +249,16 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
       }
       const r = await client.request<ControlRenameResult>('rename', { ref: target, name: cmd.name });
       print(r, () => (cmd.name ? `Renamed to ${safe(r.title)}.` : `Cleared. It shows as ${safe(r.title)} again.`), cmd.json);
+      return 0;
+    }
+    case 'offer': {
+      const origin = originOf(process.env);
+      if (!origin) {
+        process.stderr.write('aw offer: run it inside a Claude Code or Codex conversation; it offers buttons under that conversation\'s turn.\n');
+        return 2;
+      }
+      const r = await client.request<ControlOfferResult>('offer', { ref: `${origin.provider}:${origin.sessionId}`, offers: cmd.offers });
+      print(r, () => (r.count === 0 ? 'Cleared.' : `Offered ${r.count} button${r.count === 1 ? '' : 's'}.`), cmd.json);
       return 0;
     }
     case 'read': {

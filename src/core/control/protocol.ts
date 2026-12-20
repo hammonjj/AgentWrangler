@@ -35,6 +35,7 @@ import type { MissionInspection } from '../../shared/orchestration/missionGrant'
 import type { MissionFinish } from '../../shared/orchestration/types';
 import type { ReadOutcome, ReadState } from '../../shared/readState';
 import type { ParkOutcome } from '../../shared/parking';
+import type { OfferSpec } from '../../shared/replyShortcuts';
 
 export const CONTROL_PROTOCOL_VERSION = 1;
 /** Beside the host sockets, or in the fallback run directory when that path is too long. */
@@ -55,10 +56,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read', 'park'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read', 'park', 'offer'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read', 'park'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read', 'park', 'offer'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -256,6 +257,19 @@ export interface ControlRenameParams extends ControlSessionParams {
 export interface ControlRenameResult {
   /** What the table shows now: the nickname, or the session's own title once cleared. */
   title: string;
+}
+
+/**
+ * `offer` (#231): the buttons a session's agent offers under its turn (`aw offer`). Replaces
+ * the session's previous offers; an empty list clears them. Checked by `offerSpecsOf`.
+ */
+export interface ControlOfferParams extends ControlSessionParams {
+  offers: OfferSpec[];
+}
+
+export interface ControlOfferResult {
+  /** How many buttons the session now offers. */
+  count: number;
 }
 
 export interface ControlStopParams extends ControlSessionParams {

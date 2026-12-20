@@ -41,6 +41,7 @@ import {
   type WebDeviceView,
 } from '../shared/preferences';
 import { SETTINGS } from '../shared/settings';
+import { QUICK_REPLIES_KEY, quickRepliesChange, quickRepliesOf } from '../shared/replyShortcuts';
 import type { MissionGrantAgentView } from '../shared/orchestration/missionGrant';
 import type { PaneChannel } from './paneChannel';
 
@@ -140,6 +141,8 @@ export function preferencesRequest(m: PreferencesToHost): AccessRequest {
       const change = missionGrantChange(m);
       return { action: 'mission.grant', resource: change ? { kind: 'agent', id: change.agentId } : undefined };
     }
+    case 'quickReplies':
+      return { action: 'settings.write', resource: setting(QUICK_REPLIES_KEY) };
     default: {
       const unknown: never = m;
       void unknown;
@@ -205,6 +208,22 @@ export class PreferencesHost implements Disposable {
       this.pushWebDevices();
       this.pushOrchestration();
       this.pushMissionGrants();
+      return;
+    }
+    if (message.type === 'quickReplies') {
+      // `'default'` removes the key, so the shipped chips keep coming from the code.
+      const replies = message.replies === 'default' ? 'default' : quickRepliesChange(message.replies);
+      if (!replies) {
+        backend.log('preferences: refused a quick reply list');
+        this.pushQuickReplies('Not saved: every chip needs a label (up to 40 characters) and a message, and conditions must be paths inside the project.');
+        return;
+      }
+      backend.settings
+        .update(QUICK_REPLIES_KEY, replies === 'default' ? undefined : replies)
+        .catch((err: unknown) => {
+          backend.log(`preferences: could not write ${QUICK_REPLIES_KEY}: ${String(err)}`);
+          this.pushQuickReplies(`Could not save: ${err instanceof Error ? err.message : String(err)}`);
+        });
       return;
     }
     if (message.type === 'missionGrant') {
@@ -404,6 +423,14 @@ export class PreferencesHost implements Disposable {
     const values: Record<string, string | boolean | number> = {};
     for (const spec of SETTINGS) values[spec.key] = this.backend.settings.get(spec.key, spec.default);
     this.post({ type: 'values', values });
+    this.pushQuickReplies();
+  }
+
+  /** The pinned chips (#231): not a declared setting (a list), so pushed on their own. */
+  private pushQuickReplies(error?: string): void {
+    if (!this.active) return;
+    const replies = quickRepliesOf(this.backend.settings.get<unknown>(QUICK_REPLIES_KEY, undefined));
+    this.post({ type: 'quickReplies', replies, ...(error ? { error } : {}) });
   }
 
   private pushStatus(): void {
