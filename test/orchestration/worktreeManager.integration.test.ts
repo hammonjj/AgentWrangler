@@ -340,6 +340,30 @@ describe('remove refuses, and changes nothing when it does', () => {
     expect(fs.existsSync(a.path)).toBe(true);
   });
 
+  it('keepUnmergedBranch removes a clean tree and keeps a branch with work on it (#235)', async () => {
+    const m = await open();
+    const a = await readyMerged(m);
+    commitIn(a.path, 'work.txt', 'work');
+    const out = await m.remove(a, { mergedInto: base, keepUnmergedBranch: true });
+    expect(out).toMatchObject({ removed: true, branchKept: true, assignment: { state: 'removed' } });
+    expect(fs.existsSync(a.path)).toBe(false);
+    expect(branchExists('aw/m/t1')).toBe(true);
+  });
+
+  it('keepUnmergedBranch deletes a branch with no work, and still refuses a dirty tree (#235)', async () => {
+    const m = await open();
+    const a = await readyMerged(m);
+    fs.writeFileSync(path.join(a.path, 'notes.txt'), 'wip');
+    const refused = await m.remove(a, { mergedInto: base, keepUnmergedBranch: true });
+    expect(refused).toMatchObject({ removed: false, refusals: [{ reason: 'dirty' }] });
+    expect(fs.existsSync(path.join(a.path, 'notes.txt'))).toBe(true);
+    fs.rmSync(path.join(a.path, 'notes.txt'));
+    const out = await m.remove(a, { mergedInto: base, keepUnmergedBranch: true });
+    expect(out).toEqual({ removed: true, assignment: expect.objectContaining({ state: 'removed' }) });
+    expect(fs.existsSync(a.path)).toBe(false);
+    expect(branchExists('aw/m/t1')).toBe(false);
+  });
+
   it('keeps the branch when asked, and is idempotent', async () => {
     const m = await open();
     const a = await readyMerged(m);

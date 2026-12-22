@@ -463,18 +463,63 @@ describe('TaskRunner', () => {
     expect(fs.existsSync(wt.path)).toBe(true);
   });
 
-  it('cancel ends the session and keeps the branch', async () => {
+  it('cancel ends the session and releases its clean worktree; a branch with no work goes too (#235)', async () => {
     const r = rig({ behaviour: 'timeout' });
     const started = await r.runner.start({ ...TASK, folder: repo });
     const sid = attemptOf(r.runner.get(started.id))!.assignment.sessionIds[0];
+    const tree = r.runner.get(started.id)!.worktrees[0];
     await r.runner.cancel(started.id);
     const m = r.runner.get(started.id)!;
     expect(m.state).toBe('cancelled');
     expect(m.tasks[0].state).toBe('cancelled');
     expect(attemptOf(m)!.state).toBe('cancelled');
-    expect(m.worktrees[0].state).toBe('retained');
-    expect(git(repo, 'branch', '--list', m.worktrees[0].branch)).not.toBe('');
+    expect(m.worktrees[0].state).toBe('removed');
+    expect(fs.existsSync(tree.path)).toBe(false);
+    expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain(tree.path);
+    expect(git(repo, 'branch', '--list', tree.branch)).toBe('');
+    expect(git(repo, 'status', '--porcelain')).toBe('');
     await until(() => r.executors.sessions.get(sid) === undefined, 3000, 'the session to end');
+  });
+
+  it('cancel after an attempt made commits removes the tree and keeps the branch (#235)', async () => {
+    const r = rig(EDIT);
+    const started = await r.runner.start({ ...TASK, folder: repo });
+    await until(() => r.runner.get(started.id)?.tasks[0].state === 'needs-human', 8000, 'the attempt to finish');
+    const tree = r.runner.get(started.id)!.worktrees[0];
+    await r.runner.cancel(started.id);
+    const m = r.runner.get(started.id)!;
+    expect(m.worktrees[0].state).toBe('removed');
+    expect(fs.existsSync(tree.path)).toBe(false);
+    expect(git(repo, 'branch', '--list', tree.branch)).not.toBe('');
+    expect(git(repo, 'show', '--name-only', '--format=', tree.branch).split('\n')).toEqual(['src/a.ts']);
+  });
+
+  it('cancel keeps a dirty tree retained; deleting the mission later releases it once clean (#235)', async () => {
+    const r = rig(EDIT);
+    const started = await r.runner.start({ ...TASK, folder: repo });
+    await until(() => r.runner.get(started.id)?.tasks[0].state === 'needs-human', 8000, 'the attempt to finish');
+    const tree = r.runner.get(started.id)!.worktrees[0];
+    fs.writeFileSync(path.join(tree.path, 'notes.txt'), 'wip\n');
+    await r.runner.cancel(started.id);
+    expect(r.runner.get(started.id)!.worktrees[0].state).toBe('retained');
+    expect(fs.readFileSync(path.join(tree.path, 'notes.txt'), 'utf8')).toBe('wip\n');
+
+    // Still dirty: deleting the record leaves the tree alone.
+    await r.runner.remove(started.id);
+    expect(fs.existsSync(path.join(tree.path, 'notes.txt'))).toBe(true);
+
+    // Once clean, deleting a finished mission's record lets go of its tree, keeping the branch with its work.
+    const r2 = rig(EDIT);
+    const again = await r2.runner.start({ ...TASK, title: 'Another constant', folder: repo });
+    await until(() => r2.runner.get(again.id)?.tasks[0].state === 'needs-human', 8000, 'the second attempt to finish');
+    const tree2 = r2.runner.get(again.id)!.worktrees[0];
+    fs.writeFileSync(path.join(tree2.path, 'notes.txt'), 'wip\n');
+    await r2.runner.cancel(again.id);
+    expect(r2.runner.get(again.id)!.worktrees[0].state).toBe('retained');
+    fs.rmSync(path.join(tree2.path, 'notes.txt'));
+    await r2.runner.remove(again.id);
+    expect(fs.existsSync(tree2.path)).toBe(false);
+    expect(git(repo, 'branch', '--list', tree2.branch)).not.toBe('');
   });
 
   // #37: the assessment is recorded beside the attempt, and never in its way.
