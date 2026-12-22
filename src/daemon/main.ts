@@ -42,7 +42,10 @@ async function main(): Promise<void> {
   const defaults = defaultRunDirs();
   const dataDir = process.env.AW_DATA_DIR || defaults.userDataDir;
   const fallbackRunDir = process.env.AW_FALLBACK_RUN_DIR || defaults.fallbackRunDir;
-  const log = startFileLog(dataDir);
+  // Echoed only to a terminal (#234). Under launchd, stdout is core-daemon.log, which
+  // can only rotate before a daemon starts on it: echoing every line there doubled
+  // agent-wrangler.log, unbounded. Crashes still reach it on stderr.
+  const log = startFileLog(dataDir, { echo: process.stdout.isTTY === true });
   const say = (m: string) => log(`core daemon pid ${process.pid}: ${m}`);
   const where = locateInstall(__dirname);
   say(`starting — build ${BUILD_ID}, Node ${process.versions.node}, ${where.isPackaged ? 'packaged' : 'unpackaged'}, data ${dataDir}`);
