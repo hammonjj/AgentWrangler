@@ -79,7 +79,17 @@ export class ClaudeCodeHarness implements AgentHarness {
       ...(policy ? { policy } : {}),
     });
     // Not awaited, like `initialPrompt`: the send settles when the agent takes it.
-    if (req.promptId) void handle.send(req.prompt, undefined, { clientMessageId: req.promptId });
+    // One that does not take it would wait for a first message forever (#232): end it,
+    // and the attempt sees the session end.
+    if (req.promptId) {
+      const endUnused = () => void handle.end().catch(() => undefined);
+      void Promise.resolve(handle.send(req.prompt, undefined, { clientMessageId: req.promptId })).then(
+        (outcome) => {
+          if (outcome !== 'applied') endUnused();
+        },
+        endUnused,
+      );
+    }
     return handle;
   }
 }

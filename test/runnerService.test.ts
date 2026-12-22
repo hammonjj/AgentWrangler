@@ -162,6 +162,21 @@ describe('RunnerService and the session registry', () => {
     expect(registry.get('s1')?.state).toBe('stopped');
   });
 
+  it('ends sessions never sent a message once they are old enough, and only those (#232)', async () => {
+    const { registry, service } = make();
+    const unused = service.start({ cwd: '/Users/test/proj', sessionId: 's1' });
+    const sent = service.start({ cwd: '/Users/test/proj', sessionId: 's2' });
+    void sent.send('hello');
+    expect(sent.everSent).toBe(true);
+    // Too young: nothing ends.
+    expect(await service.reapNeverStarted(60_000, unused.startedAt + 1000)).toEqual([]);
+    const reaping = service.reapNeverStarted(60_000, unused.startedAt + 60_000);
+    await Promise.race([reaping, new Promise((r) => setTimeout(r, 50))]);
+    expect(registry.get('s1')?.state).toBe('stopped');
+    expect(registry.get('s2')?.state).toBe('live');
+    expect(['ending', 'ended']).toContain(unused.lifecycle);
+  });
+
   it('Quit and Stop All Agents ends every session and keeps it live, so the next start offers it back', async () => {
     const { registry, service } = make();
     const s1 = service.start({ cwd: '/Users/test/proj', sessionId: 's1' });

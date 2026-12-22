@@ -105,6 +105,7 @@ import { TELEMETRY_ENABLED_KEY, TELEMETRY_PRICES_KEY, TurnTelemetry } from '../c
 import type { PriceTable } from '../core/telemetry/turnUsage';
 import { SessionUsageIndex } from '../core/telemetry/sessionUsageIndex';
 import { HostSupervisor } from '../core/session/hostSupervisor';
+import { HostHousekeeping } from '../core/session/hostHousekeeping';
 import { shouldAutoResume } from '../core/session/resumePolicy';
 import {
   currentState,
@@ -726,6 +727,20 @@ export function createApp(host: HostServices): AgentWranglerApp {
     }
     runners.adopt(manifest, sessionRegistry.get(manifest.sessionId));
   }
+
+  // Housekeeping while the daemon runs (#232, #233): hosts nobody ever sent a
+  // message, hosts that cannot be adopted, and what gone hosts left behind.
+  // Startup's own `collect` above only runs once, and the daemon stays up for days.
+  const housekeeping = new HostHousekeeping({
+    supervisor: hostSupervisor,
+    reapNeverStarted: (olderThanMs) => runners.reapNeverStarted(olderThanMs),
+    isLiveSession: (sessionId) => sessionRegistry.get(sessionId)?.state === 'live',
+    log,
+  });
+  housekeeping.start();
+  host.subscribe(housekeeping);
+  // A host exiting is when its files become collectable.
+  host.subscribe(runners.onDidChange(() => housekeeping.soon()));
 
   // One typed reader for launch settings (#26), instead of ad hoc reads here.
   const launchDefaults = new LaunchDefaults(host.settings);

@@ -107,6 +107,15 @@ export function createSessionHostRuntime(opts: RuntimeOptions): SessionHostRunti
       }
       for (const name of names) {
         const dir = path.join(runtimesDir, name);
+        // A clone a killed process never finished (#233): its pid is gone, so nothing will.
+        const tmpOf = /\.tmp-(\d+)$/.exec(name);
+        if (tmpOf) {
+          if (!pidAlive(Number(tmpOf[1]))) {
+            fs.rmSync(dir, { recursive: true, force: true });
+            opts.log(`removed the unfinished session host runtime ${name}`);
+          }
+          continue;
+        }
         if (name === BUILD_ID || inUse.has(dir)) continue;
         // `runtimes/` is shared: the Codex server's pinned binary (`codex-*`) lives
         // here too. Only ever remove what is recognisably a session host clone.
@@ -116,6 +125,17 @@ export function createSessionHostRuntime(opts: RuntimeOptions): SessionHostRunti
       }
     },
   };
+}
+
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM: alive, someone else's.
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 /** The runtime a live daemon runs from, from its manifest. */

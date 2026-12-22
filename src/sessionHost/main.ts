@@ -184,7 +184,7 @@ async function main(): Promise<void> {
     },
   );
 
-  const idle = new IdleRule(0, monotonicMs());
+  const idle = new IdleRule(0, monotonicMs(), Number(process.env.AW_SESSION_HOST_NEVER_STARTED_MS) || undefined);
   idle.setHours(boot.orphanIdleHours);
   /** Set while the idle-orphan rule is ending the session, for the exit record. */
   let idleEnding = false;
@@ -286,7 +286,11 @@ async function main(): Promise<void> {
     if (!due) return;
     clearInterval(idleTimer);
     idleEnding = true;
-    say(`not used for ${idle.currentHours} h and the session is idle: ending it (it can be resumed)`);
+    say(
+      idle.reason === 'neverStarted'
+        ? 'never sent a message and nobody is using it: ending it (#232)'
+        : `not used for ${idle.currentHours} h and the session is idle: ending it (it can be resumed)`,
+    );
     void session.end();
   }, IDLE_CHECK_MS);
   idleTimer.unref();

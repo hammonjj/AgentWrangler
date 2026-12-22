@@ -19,6 +19,13 @@
  * monotonic (`process.hrtime`, which on macOS does not advance while the
  * machine sleeps), so a laptop left shut overnight does not trip it.
  *
+ * A session that has never been sent a message is the exception (#232). The
+ * CLI reports `init`, which is what moves it from `starting` to `idle`, only
+ * once the first message arrives, so a host whose first send failed or never
+ * came sat in `starting` forever and counted as busy. Such a host has no
+ * conversation to lose: `starting` with no send counts as idle, and the host
+ * ends after `NEVER_STARTED_MS` even when the setting is off.
+ *
  * Pure: time and the session's state are handed in.
  */
 import type { HostState } from '../shared/sessionProtocol';
@@ -33,15 +40,28 @@ export interface IdleInputs {
 
 const HOUR_MS = 60 * 60 * 1000;
 
+/** How long a host that was never sent a message waits before it ends (#232). */
+export const NEVER_STARTED_MS = 2 * HOUR_MS;
+
 export class IdleRule {
   private lastUsedMs: number;
   private fired = false;
+  /** A message was sent or an ask answered at least once. */
+  private everUsed = false;
+  /** Why the last `check` that returned true fired. */
+  private firedFor: 'idle' | 'neverStarted' | undefined;
 
   constructor(
     private hours: number,
     nowMs: number,
+    private neverStartedMs = NEVER_STARTED_MS,
   ) {
     this.lastUsedMs = nowMs;
+  }
+
+  /** Why the rule fired: the ordinary idle stretch, or a session never sent anything. */
+  get reason(): 'idle' | 'neverStarted' | undefined {
+    return this.firedFor;
   }
 
   /** From `configure`. Non-numbers and negatives mean never. */
@@ -56,20 +76,31 @@ export class IdleRule {
   /** The session was used (a send, an answer): the clock starts again from now. */
   touch(nowMs: number): void {
     this.lastUsedMs = nowMs;
+    this.everUsed = true;
   }
 
   /** True, once, when the session should be parked now. */
   check(nowMs: number, s: IdleInputs): boolean {
     if (this.fired) return false;
+    // Never sent anything and still waiting for its first message: nothing is going on.
+    const neverStarted = !this.everUsed && s.state === 'starting';
     // Anything going on is use, and the idle stretch is counted from its end:
     // a turn that ran for three hours does not leave the session due at once.
-    if (s.clients > 0 || s.state !== 'idle' || s.pendingAsks > 0 || s.backgroundTasks > 0) {
+    const quiet = s.state === 'idle' || neverStarted;
+    if (s.clients > 0 || !quiet || s.pendingAsks > 0 || s.backgroundTasks > 0) {
       this.lastUsedMs = nowMs;
       return false;
     }
+    const waited = nowMs - this.lastUsedMs;
+    if (neverStarted && waited >= this.neverStartedMs) return this.fire('neverStarted');
     if (!(this.hours > 0)) return false;
-    if (nowMs - this.lastUsedMs < this.hours * HOUR_MS) return false;
+    if (waited < this.hours * HOUR_MS) return false;
+    return this.fire(neverStarted ? 'neverStarted' : 'idle');
+  }
+
+  private fire(reason: 'idle' | 'neverStarted'): true {
     this.fired = true;
+    this.firedFor = reason;
     return true;
   }
 }

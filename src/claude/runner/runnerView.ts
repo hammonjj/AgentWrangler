@@ -165,6 +165,8 @@ export class RunnerView extends SessionViewBase implements SessionHandle {
   readonly policy?: LaunchPolicy;
   sessionId: string | undefined = undefined;
   lifecycle: RunnerLifecycle = 'starting';
+  /** This view has sent the agent a message. With `starting`, its absence marks a host nobody used (#232). */
+  everSent = false;
 
   readonly blocks: ConvBlock[] = [];
   composer: ComposerState = { permissionMode: 'default', slashCommands: [], busy: false, queued: 0 };
@@ -354,6 +356,7 @@ export class RunnerView extends SessionViewBase implements SessionHandle {
     // A caller's own id is used as is: the CLI echoes it on the turn's
     // `result.user_message_uuid(s)`, which is how it finds its turns.
     const uuid = opts.clientMessageId ?? this.newUuid();
+    this.everSent = true;
     // The CLI does not echo our own sends back, so the pane has to show them.
     const userId = `u:${Date.now()}:${this.blocks.length}`;
     this.append([
