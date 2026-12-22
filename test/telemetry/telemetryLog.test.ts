@@ -47,6 +47,19 @@ describe('TelemetryLog', () => {
     expect(again.segment(`k${MAX_SEGMENTS}`)).toBeDefined();
   });
 
+  it('prunes month files past the retention window, keeping the state file', () => {
+    for (const name of ['2026-07.jsonl', '2026-08.jsonl', '2026-09.jsonl', '2026-12.jsonl', 'state.json', 'notes.txt']) {
+      fs.writeFileSync(path.join(dir, name), '');
+    }
+    // 2 Dec 2026 less 90 days is 3 Sep: July and August ended before it, September did not.
+    expect(new TelemetryLog(dir).prune(Date.UTC(2026, 11, 2)).sort()).toEqual(['2026-07.jsonl', '2026-08.jsonl']);
+    expect(fs.readdirSync(dir).sort()).toEqual(['2026-09.jsonl', '2026-12.jsonl', 'notes.txt', 'state.json']);
+  });
+
+  it('prunes nothing when the directory is missing', () => {
+    expect(new TelemetryLog(path.join(dir, 'none')).prune(Date.now())).toEqual([]);
+  });
+
   it('starts empty on an unreadable state file', () => {
     fs.writeFileSync(path.join(dir, 'state.json'), 'nope');
     expect(new TelemetryLog(dir).segment('x')).toBeUndefined();

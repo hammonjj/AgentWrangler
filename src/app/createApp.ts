@@ -95,7 +95,7 @@ import {
   proposalViewOf,
   type DelegationOutcome,
 } from '../orchestration/view/proposalView';
-import { TelemetryLog } from '../core/telemetry/telemetryLog';
+import { TELEMETRY_RETENTION_DAYS, TelemetryLog } from '../core/telemetry/telemetryLog';
 import { ATTENTION_DIR, ATTENTION_RETENTION_DAYS, ATTENTION_SETTING_KEY, AttentionLog } from '../core/telemetry/attentionLog';
 import { AttentionRecorder, clientOf } from '../core/telemetry/attentionRecorder';
 import { PresenceTracker, ioregHidIdle } from '../core/telemetry/presence';
@@ -776,6 +776,9 @@ export function createApp(host: HostServices): AgentWranglerApp {
   {
     const removed = attentionLog.prune(Date.now());
     if (removed.length > 0) log(`attention: removed ${removed.length} month file(s) past ${ATTENTION_RETENTION_DAYS} days`);
+    // Per-turn telemetry keeps the same window (#234).
+    const pruned = telemetryLog.prune(Date.now());
+    if (pruned.length > 0) log(`telemetry: removed ${pruned.length} month file(s) past ${TELEMETRY_RETENTION_DAYS} days`);
   }
   const attention = new AttentionRecorder({
     log: attentionLog,

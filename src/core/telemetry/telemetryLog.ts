@@ -2,7 +2,8 @@
  * Where telemetry records go: append-only JSONL, one file per month
  * (`<dir>/YYYY-MM.jsonl`, UTC), plus a small `state.json` that remembers each
  * execution's last totals between runs of the app
- * (`docs/plans/intelligent-orchestration.md` §16.2, §23.1).
+ * (`docs/plans/intelligent-orchestration.md` §16.2, §23.1). Month files whose last
+ * day is more than 90 days past are deleted by `prune`, which the daemon runs at start.
  *
  * Local only, metadata only: nothing here is ever sent anywhere. Records are
  * idempotent by `id`: writing one twice records it once (recent ids are
@@ -19,6 +20,8 @@ export interface TelemetryFs {
   writeFileSync(file: string, data: string, encoding: 'utf8'): void;
   renameSync(from: string, to: string): void;
   mkdirSync(dir: string, opts: { recursive: true }): unknown;
+  readdirSync(dir: string): string[];
+  unlinkSync(file: string): void;
 }
 
 const STATE_FILE = 'state.json';
@@ -26,10 +29,48 @@ const STATE_VERSION = 1;
 /** Executions remembered in the state file; the least recently updated go first. */
 export const MAX_SEGMENTS = 500;
 const RECENT_IDS = 2000;
+/** Month files kept, as for the attention log (#234). */
+export const TELEMETRY_RETENTION_DAYS = 90;
+const MONTH_FILE = /^(\d{4})-(\d{2})\.jsonl$/;
 
 export function monthFile(dir: string, at: number): string {
   const d = new Date(at);
   return path.join(dir, `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}.jsonl`);
+}
+
+/**
+ * Delete the `YYYY-MM.jsonl` month files in `dir` whose last day is more than `days` past `now`
+ * (every record in one is older than the first instant of the next month). Other files are left
+ * alone. The names deleted; a missing directory deletes nothing.
+ */
+export function pruneMonthFiles(
+  dir: string,
+  now: number,
+  days: number,
+  fs: Pick<TelemetryFs, 'readdirSync' | 'unlinkSync'> = nodeFs,
+  onError: (name: string, err: unknown) => void = () => undefined,
+): string[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const cutoff = now - days * 24 * 60 * 60 * 1000;
+  const removed: string[] = [];
+  for (const name of names) {
+    const m = MONTH_FILE.exec(name);
+    if (!m) continue;
+    const end = Date.UTC(Number(m[1]), Number(m[2]), 1);
+    if (end > cutoff) continue;
+    try {
+      fs.unlinkSync(path.join(dir, name));
+      removed.push(name);
+    } catch (err) {
+      onError(name, err);
+    }
+  }
+  return removed;
 }
 
 export class TelemetryLog {
@@ -52,6 +93,11 @@ export class TelemetryLog {
     this.recent.add(record.id);
     if (this.recent.size > RECENT_IDS) this.recent.delete(this.recent.values().next().value as string);
     return true;
+  }
+
+  /** Delete month files past `days` (the daemon runs it at start). The names deleted; `state.json` is kept. */
+  prune(now: number, days = TELEMETRY_RETENTION_DAYS): string[] {
+    return pruneMonthFiles(this.dir, now, days, this.fs);
   }
 
   /** What was remembered about an execution, from this run or a previous one. */
