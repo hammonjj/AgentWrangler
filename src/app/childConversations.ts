@@ -69,6 +69,12 @@ export interface ChildConversations {
   send(entry: ChildEntry, text: string): Promise<{ outcome: 'applied' | 'stale' | 'gone' | 'unsupported'; reason?: string }>;
   stop(entry: ChildEntry, force: boolean): Promise<StopOutcome | 'gone'>;
   done(entry: ChildEntry, discard: boolean): Promise<{ outcome: 'done' | 'refused'; message: string }>;
+  /**
+   * Finish children nobody will finish (#235): no live session, no row (it
+   * never had a transcript: its first prompt never ran), and a worktree that
+   * is clean with nothing unmerged. Returns the child ids it finished.
+   */
+  expireNeverStarted(): Promise<string[]>;
 }
 
 export function createChildConversations(deps: ChildConversationDeps): ChildConversations {
@@ -238,6 +244,25 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       deps.log(`child conversation ${o.childId} finished${discard ? ' (discarded)' : ''}`);
       const branchText = removed.branchKept ? `kept ${o.branch}${facts.merged === false ? ' (unmerged)' : ''}` : `deleted ${o.branch}`;
       return { outcome: 'done', message: `Removed the worktree ${o.worktree}, ${branchText}, and finished the child.` };
+    },
+
+    async expireNeverStarted() {
+      const finished: string[] = [];
+      for (const entry of entries().values()) {
+        const live = entry.live && entry.live.lifecycle !== 'ended' && entry.live.lifecycle !== 'error';
+        if (live || rowOf(entry) || !deps.pathExists(entry.origin.worktree)) continue;
+        const o = entry.origin;
+        const c = { repoRoot: o.repo, path: o.worktree, branch: o.branch };
+        const facts = await inspectChildWorktree(c, git).catch(() => undefined);
+        if (!facts || facts.dirty.length > 0) continue;
+        // Only what `aw child done` would do without --discard: nothing unmerged is lost.
+        const decision = doneDecision({ ...facts, working: false, discard: false, branch: o.branch });
+        if (!decision.ok) continue;
+        await removeChildWorktree(c, { registered: facts.registered, clean: false, deleteBranch: decision.deleteBranch }, git).catch(() => undefined);
+        deps.log(`child conversation ${o.childId} never started; removed its clean worktree`);
+        finished.push(o.childId);
+      }
+      return finished;
     },
   };
 }

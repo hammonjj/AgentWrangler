@@ -105,7 +105,7 @@ import { TELEMETRY_ENABLED_KEY, TELEMETRY_PRICES_KEY, TurnTelemetry } from '../c
 import type { PriceTable } from '../core/telemetry/turnUsage';
 import { SessionUsageIndex } from '../core/telemetry/sessionUsageIndex';
 import { HostSupervisor } from '../core/session/hostSupervisor';
-import { HostHousekeeping } from '../core/session/hostHousekeeping';
+import { HOUSEKEEPING_INTERVAL_MS, HostHousekeeping } from '../core/session/hostHousekeeping';
 import { CodexIdleStop } from '../codex/codexIdleStop';
 import { NEVER_STARTED_REPORT_MS, type StrayHost } from '../core/session/strayHosts';
 import { shouldAutoResume } from '../core/session/resumePolicy';
@@ -2102,6 +2102,13 @@ export function createApp(host: HostServices): AgentWranglerApp {
     resumeAndSend: (key, text) => actions.adoptAndSend(key, text, undefined, new AbortController().signal),
     log,
   });
+  // Children whose first prompt never ran keep a worktree nobody finishes (#235).
+  // Hourly, after housekeeping has had the chance to end their sessions.
+  const childExpiry = setInterval(() => {
+    void children.expireNeverStarted().catch((err) => log(`child expiry failed: ${String(err)}`));
+  }, HOUSEKEEPING_INTERVAL_MS);
+  childExpiry.unref?.();
+  host.subscribe({ dispose: () => clearInterval(childExpiry) });
 
   // Durable agents (#179): Agent Wrangler's own record, in its own state.
   const durableAgents = createDurableAgents({
