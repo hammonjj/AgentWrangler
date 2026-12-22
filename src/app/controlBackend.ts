@@ -35,6 +35,7 @@ import { TaskError } from '../orchestration/engine/taskRunner';
 import type { AgentWranglerApp } from './createApp';
 import { agentContext, ownerContext, sessionRef, type AccessGate, type ActionName, type RequestContext, type ResourceRef } from '../core/access';
 import type { ChildEntry } from './childConversations';
+import { matchStray } from '../core/session/strayHosts';
 import type { AgentMissionAct } from '../shared/orchestration/missionGrant';
 import { scopedMethods } from '../core/requestScope';
 
@@ -181,11 +182,17 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       const counts = app.sessionCounts();
       const remote = deps.remoteStatus?.();
       const { total, asks, turns, missions } = app.attentionNow();
+      // Optional call: test doubles of the app predate it.
+      const strays = app.strayHosts?.() ?? [];
       return {
         ...describe(),
         byStatus,
         attention: { total, asks, turns, missions },
         running: { hosted: counts.hosted, app: counts.local },
+        strayHosts: {
+          foreign: strays.filter((h) => h.kind === 'foreign').length,
+          neverStarted: strays.filter((h) => h.kind === 'neverStarted').length,
+        },
         ...(remote ? { remote } : {}),
       };
     },
@@ -253,6 +260,17 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     },
 
     async stop(ref, force) {
+      // A host with no row (#236): named by host id or session id, as `aw status` points out.
+      const inTable = resolveSessionRef(app.store.sessions, ref);
+      if ('error' in inTable && inTable.error === 'notFound') {
+        const stray = matchStray(ref, app.strayHosts?.() ?? []);
+        if (stray === 'ambiguous') throw new ControlError(RPC_AMBIGUOUS, `"${ref}" matches more than one session host`);
+        if (stray) {
+          admit('session.close', stray.sessionId ? `claude:${stray.sessionId}` : undefined);
+          const outcome = await app.stopStrayHost(stray);
+          return outcome === 'refused' ? 'hostRefused' : 'stopped';
+        }
+      }
       const s = find(ref);
       admit('session.close', s.key);
       const outcome = await app.stopSession(s.key, { force });

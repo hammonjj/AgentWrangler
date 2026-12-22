@@ -105,6 +105,9 @@ import { TELEMETRY_ENABLED_KEY, TELEMETRY_PRICES_KEY, TurnTelemetry } from '../c
 import type { PriceTable } from '../core/telemetry/turnUsage';
 import { SessionUsageIndex } from '../core/telemetry/sessionUsageIndex';
 import { HostSupervisor } from '../core/session/hostSupervisor';
+import { HOUSEKEEPING_INTERVAL_MS, HostHousekeeping } from '../core/session/hostHousekeeping';
+import { CodexIdleStop } from '../codex/codexIdleStop';
+import { NEVER_STARTED_REPORT_MS, type StrayHost } from '../core/session/strayHosts';
 import { shouldAutoResume } from '../core/session/resumePolicy';
 import {
   currentState,
@@ -323,6 +326,10 @@ export interface AgentWranglerApp {
    * (`working`) unless `force`, since stopping it throws the turn away.
    */
   stopSession(key: string, opts?: { force?: boolean }): Promise<StopOutcome | 'gone'>;
+  /** Hosts with no row in the table that hold resources (#236): for `aw status` and `aw stop`. */
+  strayHosts(): StrayHost[];
+  /** End one stray host: a foreign one by signal, a never-started one as its runner. */
+  stopStrayHost(stray: StrayHost): Promise<'stopped' | 'refused'>;
   /**
    * `aw task` (#80): assess and route a task, and leave the proposal waiting
    * for the user — announced by a notification whose click opens it, and in
@@ -594,6 +601,25 @@ export function createApp(host: HostServices): AgentWranglerApp {
       ?? stoppedCodexSession(session, sessionRegistry.get(session.sessionId));
   });
   host.subscribe(codexRunners.onDidChange(() => void store.refresh()));
+  // The background Codex server stops itself once idle (#236); the next Codex message starts it.
+  if (codexKeepAlive) {
+    let codexLastActivity = Date.now();
+    const markCodexActive = () => (codexLastActivity = Date.now());
+    host.subscribe(codexAppServer.onNotification(markCodexActive));
+    host.subscribe(codexAppServer.onRequest(markCodexActive));
+    host.subscribe(codexAppServer.onReconnect(markCodexActive));
+    const codexIdleStop = new CodexIdleStop({
+      running: () => codexHost.running() !== undefined,
+      connected: () => codexAppServer.connected,
+      activeThreads: () => codexRunners.activeThreads(),
+      lastActivity: () => codexLastActivity,
+      park: () => codexAppServer.park(),
+      stop: () => codexHost.stop('SIGTERM'),
+      log,
+    });
+    codexIdleStop.start();
+    host.subscribe(codexIdleStop);
+  }
   // Which agents are frozen. Nothing is persisted: the answer is the process
   // state itself, which every window reads the same way and which a reload
   // cannot lose. See the header of pauseService.ts for why the persisted
@@ -726,6 +752,20 @@ export function createApp(host: HostServices): AgentWranglerApp {
     }
     runners.adopt(manifest, sessionRegistry.get(manifest.sessionId));
   }
+
+  // Housekeeping while the daemon runs (#232, #233): hosts nobody ever sent a
+  // message, hosts that cannot be adopted, and what gone hosts left behind.
+  // Startup's own `collect` above only runs once, and the daemon stays up for days.
+  const housekeeping = new HostHousekeeping({
+    supervisor: hostSupervisor,
+    reapNeverStarted: (olderThanMs) => runners.reapNeverStarted(olderThanMs),
+    isLiveSession: (sessionId) => sessionRegistry.get(sessionId)?.state === 'live',
+    log,
+  });
+  housekeeping.start();
+  host.subscribe(housekeeping);
+  // A host exiting is when its files become collectable.
+  host.subscribe(runners.onDidChange(() => housekeeping.soon()));
 
   // One typed reader for launch settings (#26), instead of ad hoc reads here.
   const launchDefaults = new LaunchDefaults(host.settings);
@@ -2065,6 +2105,13 @@ export function createApp(host: HostServices): AgentWranglerApp {
     resumeAndSend: (key, text) => actions.adoptAndSend(key, text, undefined, new AbortController().signal),
     log,
   });
+  // Children whose first prompt never ran keep a worktree nobody finishes (#235).
+  // Hourly, after housekeeping has had the chance to end their sessions.
+  const childExpiry = setInterval(() => {
+    void children.expireNeverStarted().catch((err) => log(`child expiry failed: ${String(err)}`));
+  }, HOUSEKEEPING_INTERVAL_MS);
+  childExpiry.unref?.();
+  host.subscribe({ dispose: () => clearInterval(childExpiry) });
 
   // Durable agents (#179): Agent Wrangler's own record, in its own state.
   const durableAgents = createDurableAgents({
@@ -3232,6 +3279,32 @@ export function createApp(host: HostServices): AgentWranglerApp {
       return 'external';
     },
     stopSession: stopSessionByKey,
+    strayHosts: () => {
+      const now = Date.now();
+      const out: StrayHost[] = hostSupervisor.scan().foreign.map((m) => ({
+        kind: 'foreign' as const,
+        hostId: m.hostId,
+        sessionId: m.sessionId,
+        cwd: m.cwd,
+        startedAt: m.startedAt,
+      }));
+      for (const r of runners.list()) {
+        if (r.lifecycle !== 'starting' || r.everSent || now - r.startedAt < NEVER_STARTED_REPORT_MS) continue;
+        out.push({ kind: 'neverStarted', sessionId: r.sessionId, cwd: r.cwd, startedAt: r.startedAt });
+      }
+      return out;
+    },
+    stopStrayHost: async (stray) => {
+      if (stray.kind === 'neverStarted') {
+        const r = runners.list().find((v) => v.sessionId === stray.sessionId && v.lifecycle === 'starting');
+        if (!r) return 'stopped';
+        await runners.end(r);
+        return 'stopped';
+      }
+      const m = hostSupervisor.scan().foreign.find((f) => f.hostId === stray.hostId);
+      if (!m) return 'stopped';
+      return (await hostSupervisor.stopHost(m)) === 'refused' ? 'refused' : 'stopped';
+    },
     children,
     proposeTask,
     delegate,

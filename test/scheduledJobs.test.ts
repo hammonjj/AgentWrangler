@@ -590,4 +590,33 @@ describe('repeating through the day (#184)', () => {
     await jobs.tick();
     expect(launched).toHaveLength(1);
   });
+
+  it('ends a session that did not take its prompt, rather than leave it waiting (#232)', async () => {
+    for (const send of [async () => 'unsupported', async () => { throw new Error('gone'); }]) {
+      const storage = memoryStorage();
+      const store = new ScheduledJobStore(storage, () => at(2026, 10, 1), () => 'j1');
+      store.create({ ...INPUT, schedule: hourly });
+      store.setEnabled('j1', true);
+      let ended = 0;
+      const jobs = createScheduledJobs({
+        jobs: store,
+        sessions: { async launch() { return { provider: 'claude', sessionId: 's1', send, end: async () => { ended++; } } as never; } },
+        launchDefaults: { request: (provider, cwd, o) => ({ provider, cwd, ...o }) },
+        admission: () => ({ fleetPaused: false, autoPausePercent: 98 }),
+        mayStart: () => true,
+        runActive: () => false,
+        notify: () => {},
+        log: () => {},
+        now: () => at(2026, 10, 12, 10),
+        isDirectory: () => true,
+        setInterval: () => 0,
+        clearInterval: () => {},
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+      });
+      await jobs.tick();
+      expect(ended).toBe(1);
+      expect(store.get('j1')!.history[0]).toMatchObject({ outcome: 'failed' });
+    }
+  });
 });

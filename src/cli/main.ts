@@ -87,6 +87,8 @@ import { runDaemonCommand } from './daemon';
 import { coreDaemonAgentFor } from '../node/coreDaemonAgent';
 import { recordCliUse } from './featureUse';
 import { runMetricsAttention } from './metrics';
+import { formatDoctor, gatherDoctor } from './doctor';
+import * as os from 'node:os';
 
 declare const AW_BUILD_ID: string | undefined;
 const BUILD_ID = typeof AW_BUILD_ID === 'string' ? AW_BUILD_ID : 'dev';
@@ -125,6 +127,7 @@ async function run(argv: string[]): Promise<number> {
   if (cmd.kind === 'daemon') return daemonCommand(cmd, dirs);
   // Read from the data folder: no daemon or browser needed.
   if (cmd.kind === 'metrics') return metricsCommand(cmd, dirs.userDataDir);
+  if (cmd.kind === 'doctor') return doctorCommand(cmd, dirs);
   const client = await ControlClient.connect(dirs, { build: BUILD_ID });
   if (!client) return offline(cmd, dirs.userDataDir, dirs.runDir);
   if (client.hello.build !== BUILD_ID && BUILD_ID !== 'dev') {
@@ -162,6 +165,15 @@ function metricsCommand(cmd: Extract<Command, { kind: 'metrics' }>, userDataDir:
     err: (t) => process.stderr.write(t),
     now: Date.now,
   });
+}
+
+/** `aw doctor` (#236): read-only, from the data folder and the process table. */
+function doctorCommand(cmd: Extract<Command, { kind: 'doctor' }>, dirs: ReturnType<typeof defaultRunDirs>): number {
+  const now = Date.now();
+  const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const report = gatherDoctor({ userDataDir: dirs.userDataDir, runDir: dirs.runDir, claudeProjectsDir: path.join(claudeDir, 'projects'), now });
+  process.stdout.write(`${cmd.json ? JSON.stringify(report, null, 2) : formatDoctor(report, now)}\n`);
+  return 0;
 }
 
 /** The app is quit: read what can be read, refuse the rest. */

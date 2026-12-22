@@ -128,9 +128,16 @@ export class HostSupervisor {
    * sweep's only proof that such a process is ours to end (`lostAgents`, #62).
    * So it stays until `forget` after a clear sweep, or `LOST_MANIFEST_KEEP_MS`.
    * Startup calls this before its sweeps run; they still find it.
+   *
+   * It also runs while the daemon is up (#233), on a timer and after a host
+   * exits, so a daemon that stays up for days does not pile tombstones and
+   * runtimes up. Then `keep` spares a dead host's files whose session the
+   * registry still has as live: the next startup classifies it from its
+   * exit record, as it would have before.
    */
-  collect(scan: ScanResult, now = Date.now()): void {
+  collect(scan: ScanResult, now = Date.now(), keep?: (m: HostManifest) => boolean): void {
     for (const m of scan.dead) {
+      if (keep?.(m)) continue;
       if (m.exit || now - m.startedAt > LOST_MANIFEST_KEEP_MS) removeHostFiles(this.opts.runDir, m);
     }
     const holding = [...scan.alive, ...scan.foreign, ...scan.dead.filter((m) => !m.exit)];

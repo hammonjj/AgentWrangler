@@ -140,6 +140,8 @@ export interface ControlStatusResult {
   attention?: { total: number; asks: number; turns: number; missions: number };
   /** Sessions AW runs: in hosts (survive a quit; every Claude one) and as children of the app (do not; Codex `--stdio`). */
   running: { hosted: number; app: number };
+  /** Session hosts with no row that hold resources (#236). Absent from an older daemon. */
+  strayHosts?: { foreign: number; neverStarted: number };
   /** Remote control over the relay (#173), as Preferences says it. Absent: no web workbench here. */
   remote?: { ok: boolean; lines: string[] };
 }

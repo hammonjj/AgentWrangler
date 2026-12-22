@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HOST_LOG_KEEP_MS, HostSupervisor } from '../src/core/session/hostSupervisor';
+import { createSessionHostRuntime } from '../src/core/session/sessionHostRuntime';
 import {
   HOST_LOST,
   IDLE_PARKED,
@@ -13,7 +14,7 @@ import {
 } from '../src/core/session/recovery';
 import type { SessionRecord } from '../src/core/session/sessionRegistry';
 import { decorateSession, withHostedPermission } from '../src/core/sessionView';
-import { IdleRule } from '../src/sessionHost/idleRule';
+import { IdleRule, NEVER_STARTED_MS } from '../src/sessionHost/idleRule';
 import { backgroundTaskCount, type HostManifest } from '../src/shared/sessionProtocol';
 import type { AgentSession } from '../src/shared/model';
 
@@ -148,8 +149,46 @@ describe('IdleRule (§7.5)', () => {
   it('never parks a busy session, one waiting on an ask, or one with background tasks', () => {
     for (const s of [{ state: 'running' as const }, { pendingAsks: 1 }, { backgroundTasks: 2 }, { state: 'starting' as const }]) {
       const rule = new IdleRule(1, 0);
+      // Sent a message: a session starting up after it is busy, not abandoned.
+      rule.touch(0);
       expect(rule.check(100 * HOUR, { ...idle, ...s })).toBe(false);
     }
+  });
+
+  describe('a session never sent a message (#232)', () => {
+    const starting = { ...idle, state: 'starting' as const };
+
+    it('ends after NEVER_STARTED_MS, even with the setting off', () => {
+      for (const hours of [0, 24]) {
+        const rule = new IdleRule(hours, 0);
+        expect(rule.check(NEVER_STARTED_MS - 1, starting)).toBe(false);
+        expect(rule.check(NEVER_STARTED_MS, starting)).toBe(true);
+        expect(rule.reason).toBe('neverStarted');
+      }
+    });
+
+    it('ends at the configured hours when those are shorter', () => {
+      const rule = new IdleRule(1, 0, 3 * HOUR);
+      expect(rule.check(HOUR, starting)).toBe(true);
+      expect(rule.reason).toBe('neverStarted');
+    });
+
+    it('a send, a connected client or an ask keeps it', () => {
+      const sent = new IdleRule(0, 0);
+      sent.touch(1);
+      expect(sent.check(100 * HOUR, starting)).toBe(false);
+      for (const s of [{ clients: 1 }, { pendingAsks: 1 }]) {
+        const rule = new IdleRule(0, 0);
+        expect(rule.check(100 * HOUR, { ...starting, ...s })).toBe(false);
+      }
+    });
+
+    it('an ordinary idle session is parked for being idle', () => {
+      const rule = new IdleRule(1, 0);
+      rule.touch(0);
+      expect(rule.check(HOUR, idle)).toBe(true);
+      expect(rule.reason).toBe('idle');
+    });
   });
 
   it('starts the clock again whenever a client that is not passive is connected', () => {
@@ -241,6 +280,48 @@ describe('HostSupervisor.collect: strays', () => {
       sup.collect(sup.scan());
       expect(fs.readdirSync(logDir).sort()).toEqual(['host-freshfre.log', 'host-keptkept.log']);
       expect(fs.readdirSync(runDir).sort()).toEqual(['keptkept.json', 'keptkept.token', 'newnewab.token']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('removes exit tombstones, except those `keep` spares (#233)', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'awgc-'));
+    try {
+      const runDir = path.join(root, 'run');
+      fs.mkdirSync(runDir, { recursive: true });
+      const exit = { reason: 'ended' as const, at: Date.now(), lastSeq: 1 };
+      for (const id of ['endedaaa', 'endedbbb']) {
+        fs.writeFileSync(path.join(runDir, `${id}.json`), JSON.stringify(manifest({ hostId: id, hostPid: 999_999, sessionId: id, exit })));
+        fs.writeFileSync(path.join(runDir, `${id}.token`), 'x');
+      }
+      const sup = new HostSupervisor({
+        runDir,
+        fallbackRunDir: path.join(root, 'fb'),
+        logDir: path.join(root, 'logs'),
+        runtime: { buildId: 't', prepare: async () => ({ exe: '', entry: '' }) },
+        log: () => undefined,
+        build: 't',
+      });
+      sup.collect(sup.scan(), Date.now(), (m) => m.sessionId === 'endedbbb');
+      expect(fs.readdirSync(runDir).sort()).toEqual(['endedbbb.json', 'endedbbb.token']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('session host runtime gc: unfinished clones (#233)', () => {
+  it('removes a .tmp clone whose process is gone, and keeps one whose process is alive', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'awrt-'));
+    try {
+      const runtimes = path.join(root, 'runtimes');
+      fs.mkdirSync(path.join(runtimes, 'oldbuild.tmp-999999'), { recursive: true });
+      fs.mkdirSync(path.join(runtimes, `oldbuild.tmp-${process.pid}`), { recursive: true });
+      fs.mkdirSync(path.join(runtimes, 'codex-1.0.0'), { recursive: true });
+      const rt = createSessionHostRuntime({ userDataDir: root, appRoot: root, isPackaged: false, execPath: process.execPath, log: () => undefined });
+      rt.gc?.(new Set());
+      expect(fs.readdirSync(runtimes).sort()).toEqual(['codex-1.0.0', `oldbuild.tmp-${process.pid}`]);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

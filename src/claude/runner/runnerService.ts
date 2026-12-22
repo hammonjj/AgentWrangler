@@ -164,6 +164,25 @@ export class RunnerService implements SessionExecutor, Disposable {
     return this.start({ ...opts, policy: resumePolicy(this.deps.registry, opts.resume, opts.policy) });
   }
 
+  /**
+   * End every session that has waited `olderThanMs` for a first message that
+   * never came (#232): still `starting`, nothing sent from here. Its host
+   * holds a `claude` and its MCP servers for nothing, and with no transcript
+   * it never shows in the table, so nobody could close it. A host of this
+   * build ends itself first (the idle rule); this catches hosts of older
+   * builds, adopted after an install. Returns the ids it ended.
+   */
+  async reapNeverStarted(olderThanMs: number, now = Date.now()): Promise<string[]> {
+    const due = [...this.sessions].filter(
+      (s) => s.lifecycle === 'starting' && !s.everSent && now - s.startedAt >= olderThanMs,
+    );
+    for (const s of due) {
+      this.deps.log(`session ${s.sessionId ?? '(no id yet)'}: never sent a message in ${Math.round((now - s.startedAt) / 60_000)} min; ending its host`);
+    }
+    await Promise.allSettled(due.map((s) => this.end(s)));
+    return due.map((s) => s.sessionId ?? '');
+  }
+
   /** The machine woke from sleep: every hosted session rechecks its link. */
   wakeAll(): void {
     for (const s of this.sessions) s.wake();

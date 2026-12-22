@@ -137,8 +137,15 @@ export function createScheduledJobs(deps: ScheduledJobDeps): ScheduledJobs {
     );
     const early = handle.sessionId;
     if (early) opts.onSessionId?.(early);
-    const outcome = await handle.send(opts.prompt);
-    if (outcome !== 'applied') throw new Error('the session started but did not take the prompt');
+    // A session that did not take its prompt would wait for one forever (#232): end it.
+    const outcome = await handle.send(opts.prompt).catch((err: unknown) => {
+      void handle.end().catch(() => undefined);
+      throw err;
+    });
+    if (outcome !== 'applied') {
+      void handle.end().catch(() => undefined);
+      throw new Error('the session started but did not take the prompt');
+    }
     // A Codex thread learns its id with its first turn.
     if (!early && handle.sessionId) opts.onSessionId?.(handle.sessionId);
     return { provider: handle.provider, sessionId: handle.sessionId };

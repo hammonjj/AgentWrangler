@@ -144,6 +144,8 @@ export class CodexAppServer implements Disposable {
   private disposed = false;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private reconnectAttempt = 0;
+  /** Let go of on purpose (#236): no reconnect until something asks the server for something. */
+  private parked = false;
   /** From `initialize`: which Codex this is. */
   userAgent?: string;
 
@@ -170,6 +172,7 @@ export class CodexAppServer implements Disposable {
   async start(): Promise<void> {
     if (this.ready) return;
     if (this.disposed) throw new Error('Codex App Server disposed');
+    this.parked = false;
     if (this.starting) return this.starting;
     this.starting = this.startInner();
     try { await this.starting; } finally { this.starting = undefined; }
@@ -277,7 +280,25 @@ export class CodexAppServer implements Disposable {
       this.log(`codex app-server: connection lost (${reason})`);
       this.disconnects.fire(reason);
     }
-    if (this.connector.persistent) this.scheduleReconnect();
+    if (this.connector.persistent && !this.parked) this.scheduleReconnect();
+  }
+
+  /**
+   * Let the connection go without reconnecting (#236), so the server behind
+   * it can be stopped while idle. The next request connects again, which
+   * starts a server if none runs.
+   */
+  park(): void {
+    if (this.disposed) return;
+    this.parked = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    const transport = this.transport;
+    if (!transport) return;
+    // `onClosed` rejects what is pending and announces the drop; `parked` keeps it from reconnecting.
+    transport.close();
+    // Not every transport reports its own close; this is a no-op when it already did.
+    this.onClosed(transport, 'parked while idle');
   }
 
   private scheduleReconnect(): void {
