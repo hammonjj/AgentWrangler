@@ -76,7 +76,7 @@ export interface Refusal {
   detail: string;
 }
 
-export type RemoveOutcome = { removed: true; assignment: WorktreeAssignment } | { removed: false; refusals: Refusal[] };
+export type RemoveOutcome = { removed: true; assignment: WorktreeAssignment; branchKept?: true } | { removed: false; refusals: Refusal[] };
 
 export interface WorktreeHealth {
   /** Registered on its branch, and its directory is there. */
@@ -854,8 +854,13 @@ export class WorktreeManager {
    * Remove the tree and, by default, its branch. Refuses, changing nothing,
    * when the tree is in use (by an attempt or any process), dirty, locked or
    * not ours, or its branch is not reachable from `mergedInto`.
+   *
+   * `keepUnmergedBranch` (#235): a branch not reachable from `mergedInto` (or
+   * one it cannot tell about) is no longer a refusal: the clean tree goes and
+   * the branch stays, with `branchKept` saying so. Used to let go of the trees
+   * of a mission that ended without a merge, keeping any work on its branch.
    */
-  async remove(a: WorktreeAssignment, opts: { mergedInto: string; deleteBranch?: boolean }): Promise<RemoveOutcome> {
+  async remove(a: WorktreeAssignment, opts: { mergedInto: string; deleteBranch?: boolean; keepUnmergedBranch?: boolean }): Promise<RemoveOutcome> {
     if (a.state === 'removed') return { removed: true, assignment: a };
     const refusals: Refusal[] = [];
     const refuse = (reason: RefusalReason, detail: string) => refusals.push({ reason, detail });
@@ -892,13 +897,18 @@ export class WorktreeManager {
     }
 
     const head = await this.branchHeadOrUndefined(a.branch);
+    let branchKept = false;
+    const unmerged = (detail: string) => {
+      if (opts.keepUnmergedBranch) branchKept = true;
+      else refuse('unmerged', detail);
+    };
     if (head !== undefined) {
       const target = await this.git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${opts.mergedInto}^{commit}`]);
-      if (opts.mergedInto.startsWith('-') || target.code !== 0) refuse('unmerged', `cannot tell: "${opts.mergedInto}" is not a commit`);
+      if (opts.mergedInto.startsWith('-') || target.code !== 0) unmerged(`cannot tell: "${opts.mergedInto}" is not a commit`);
       else {
         const anc = await this.git(['merge-base', '--is-ancestor', head, target.stdout.trim()]);
-        if (anc.code === 1) refuse('unmerged', `${a.branch} has commits not in ${opts.mergedInto}`);
-        else if (anc.code !== 0) refuse('unmerged', `cannot tell: ${anc.stderr.trim()}`);
+        if (anc.code === 1) unmerged(`${a.branch} has commits not in ${opts.mergedInto}`);
+        else if (anc.code !== 0) unmerged(`cannot tell: ${anc.stderr.trim()}`);
       }
     }
 
@@ -920,14 +930,14 @@ export class WorktreeManager {
     } else if (entry) {
       await this.gitOk(['worktree', 'remove', a.path], 'git-failed');
     }
-    if (head !== undefined && opts.deleteBranch !== false) {
+    if (head !== undefined && opts.deleteBranch !== false && !branchKept) {
       // Delete only if it still points where it did when we checked it was merged.
       await this.gitOk(['update-ref', '-d', `refs/heads/${a.branch}`, head], 'git-failed');
     }
     const removed = transitionWorktree(a, 'removed', { now: this.now() });
     await this.deps.record(removed);
-    this.log(`worktree ${a.branch} removed from ${a.path}`);
-    return { removed: true, assignment: removed };
+    this.log(`worktree ${a.branch} removed from ${a.path}${branchKept ? '; its branch has unmerged commits and is kept' : ''}`);
+    return branchKept ? { removed: true, assignment: removed, branchKept: true } : { removed: true, assignment: removed };
   }
 
   // ---- Helpers ----

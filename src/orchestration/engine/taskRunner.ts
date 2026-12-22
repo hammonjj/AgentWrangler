@@ -1204,8 +1204,9 @@ export class TaskRunner implements Disposable {
 
   /**
    * Delete a finished mission's record, its diffs and its verification logs. Only a mission that
-   * is `cancelled`, `completed` or `failed`: anything else is stopped first. Worktrees and
-   * branches are not touched; they are the repository's, not the record's.
+   * is `cancelled`, `completed` or `failed`: anything else is stopped first. Its trees that are
+   * still registered and clean are removed first (#235), as `releaseEndedTrees` does; a dirty
+   * tree, and any branch with work on it, stays: they are the repository's, not the record's.
    */
   remove(missionId: string): Promise<void> {
     return this.queue(missionId, async () => {
@@ -1218,6 +1219,7 @@ export class TaskRunner implements Disposable {
         m = stored.mission;
       }
       if (!['cancelled', 'completed', 'failed'].includes(m.state)) throw new TaskError(`Cancel the mission first: it is ${m.state}.`);
+      await this.releaseEndedTrees(m);
       for (const a of m.attempts) {
         fs.rmSync(path.join(this.deps.logsDir, a.id), { recursive: true, force: true });
         fs.rmSync(path.join(this.deps.diffsDir, `${m.id}-a${a.n}.diff`), { force: true });
@@ -1228,7 +1230,10 @@ export class TaskRunner implements Disposable {
     });
   }
 
-  /** Stop the mission: its session is ended, its worktrees and branches are kept. */
+  /**
+   * Stop the mission: its session is ended and its clean worktrees are removed (#235). A dirty
+   * tree is kept (`retained`), and so is any branch with commits not on the mission's base.
+   */
   cancel(missionId: string): Promise<void> {
     this.clearEscalations(missionId);
     // The planner is cut off first: its call may be what the queue is waiting behind.
@@ -1265,6 +1270,7 @@ export class TaskRunner implements Disposable {
       if (!['completed', 'failed', 'cancelled'].includes(m.state)) m = transitionMission(m, 'cancelled', { now, reason: 'cancelled by the user' });
       this.put(m);
       for (const id of ended) this.writeTaskFinal(m, id);
+      if (m.state === 'cancelled' || m.state === 'failed') await this.releaseEndedTrees(this.need(missionId));
     });
   }
 
@@ -4984,6 +4990,36 @@ export class TaskRunner implements Disposable {
       }
     }
     return this.need(m.id);
+  }
+
+  /**
+   * Let go of the trees of a mission that has ended (#235): cancelled, failed or discarded, or
+   * one being deleted. Each clean tree is removed as `completeFinish` removes one (never
+   * `--force`); a tree that is refused (dirty, in use, locked) stays, marked `retained`. A
+   * branch is deleted only when it has no commits beyond the mission's base, and never for a
+   * completed mission (its branch was merged, pushed or kept by choice). Trees an attempt still
+   * holds or that are still being made are left to whoever holds them.
+   */
+  private async releaseEndedTrees(m: Mission): Promise<void> {
+    const trees = m.worktrees.filter((w) => w.state === 'ready' || w.state === 'retained' || w.state === 'missing');
+    if (trees.length === 0) return;
+    let manager: WorktreeManager;
+    try {
+      manager = await this.managerFor(m);
+    } catch (e) {
+      this.log(`mission ${m.id}: could not let go of its worktrees: ${errorText(e)}`);
+      return;
+    }
+    for (const wt of trees) {
+      try {
+        const out = await manager.remove(wt, { mergedInto: m.base.commit, keepUnmergedBranch: true, ...(m.state === 'completed' ? { deleteBranch: false } : {}) });
+        if (out.removed) continue;
+        if (wt.state === 'ready') await manager.release(wt, 'retained').catch(() => undefined);
+        this.log(`mission ${m.id}: kept ${wt.branch}'s worktree: ${out.refusals.map((r) => r.detail).join('; ')}`);
+      } catch (e) {
+        this.log(`mission ${m.id}: could not let go of ${wt.branch}: ${errorText(e)}`);
+      }
+    }
   }
 
   /** End the attempt's session, if it is still live here: the task can no longer use it (§7.5). */

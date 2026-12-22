@@ -839,7 +839,7 @@ describe('scheduling (#45)', () => {
     expect(cur.tasks.map((t) => t.state)).toEqual(['done', 'done']);
   });
 
-  it('cancel ends the running attempt gracefully and keeps its worktree and branch', async () => {
+  it('cancel ends the running attempt gracefully and releases its clean worktree (#235)', async () => {
     const r = rig({ scheduling: fakeFleet().deps });
     const m = await r.runner.createMission({ folder: repo, title: 'Cancel mission', objective: 'Synthetic.', tasks: TWO });
     script(r, m, { t1: [{ behaviour: 'timeout' }] });
@@ -851,9 +851,10 @@ describe('scheduling (#45)', () => {
     expect(cur.attempts[0].state).toBe('cancelled');
     expect(cur.tasks.map((t) => t.state)).toEqual(['cancelled', 'cancelled']);
     const tree = cur.worktrees[0];
-    expect(tree.state).toBe('retained');
-    expect(fs.existsSync(tree.path)).toBe(true);
-    expect(git(repo, 'rev-parse', '--verify', tree.branch)).toMatch(/^[0-9a-f]{40}$/);
+    // Clean, and the mission branch has no commits beyond the base: both go.
+    expect(tree.state).toBe('removed');
+    expect(fs.existsSync(tree.path)).toBe(false);
+    expect(git(repo, 'branch', '--list', tree.branch)).toBe('');
     // Every start went through the harness: one attempt, one launch.
     expect(r.harness.launches).toHaveLength(1);
   });
