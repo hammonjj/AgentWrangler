@@ -11,7 +11,7 @@
 import * as nodeFs from 'node:fs';
 import * as path from 'node:path';
 import type { AttentionRecord } from '../../shared/attention';
-import { monthFile } from './telemetryLog';
+import { monthFile, pruneMonthFiles } from './telemetryLog';
 
 export const ATTENTION_DIR = 'attention';
 export const ATTENTION_SETTING_KEY = 'telemetry.attention';
@@ -63,28 +63,7 @@ export class AttentionLog {
 
   /** Delete month files whose last day is more than `days` past `now`. The names deleted. */
   prune(now: number, days = ATTENTION_RETENTION_DAYS): string[] {
-    let names: string[];
-    try {
-      names = this.fs.readdirSync(this.dir);
-    } catch {
-      return [];
-    }
-    const cutoff = now - days * 24 * 60 * 60 * 1000;
-    const removed: string[] = [];
-    for (const name of names) {
-      const m = MONTH_FILE.exec(name);
-      if (!m) continue;
-      // The first instant of the next month: everything in the file is older than that.
-      const end = Date.UTC(Number(m[1]), Number(m[2]), 1);
-      if (end > cutoff) continue;
-      try {
-        this.fs.unlinkSync(path.join(this.dir, name));
-        removed.push(name);
-      } catch (err) {
-        this.logLine(`attention: could not remove ${name}: ${String(err)}`);
-      }
-    }
-    return removed;
+    return pruneMonthFiles(this.dir, now, days, this.fs, (name, err) => this.logLine(`attention: could not remove ${name}: ${String(err)}`));
   }
 }
 

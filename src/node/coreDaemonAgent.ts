@@ -39,6 +39,7 @@ import {
 } from '../core/daemon/coreDaemon';
 import { hostProcessEnv, type SessionHostRuntime } from '../core/session/hostSupervisor';
 import { QUIT_STOP_BOUND_MS } from '../core/session/quitPolicy';
+import { rotateLogIfOver } from '../core/logRotation';
 import { locateInstall } from '../core/appBundle';
 import { createSessionHostRuntime } from '../core/session/sessionHostRuntime';
 import { bootstrapWithRetry, guiDomain, launchAgentPlistPath, launchctl as systemLaunchctl, renderLaunchAgent, type Launchctl } from './launchd';
@@ -160,8 +161,15 @@ export function createCoreDaemonAgent(opts: CoreDaemonAgentOptions): CoreDaemonA
     }
   };
 
+  // The daemon's stdout/stderr is this file, opened by launchd or the spawn and inherited, so it
+  // can only be rotated before a daemon starts on it (#234). `ensure` comes here only then.
+  const rotateDaemonLog = () => {
+    if (rotateLogIfOver(paths.logFile)) opts.log(`core daemon: rotated ${path.basename(paths.logFile)}`);
+  };
+
   const ensurePackaged = async (): Promise<EnsureOutcome> => {
     fs.mkdirSync(paths.logDir, { recursive: true });
+    rotateDaemonLog();
     const text = await renderPlist();
     const installed = readInstalled();
     if (installed !== text) {
@@ -187,6 +195,7 @@ export function createCoreDaemonAgent(opts: CoreDaemonAgentOptions): CoreDaemonA
   const ensureUnpackaged = async (): Promise<EnsureOutcome> => {
     const rt = await opts.runtime.prepare();
     fs.mkdirSync(paths.logDir, { recursive: true });
+    rotateDaemonLog();
     const env = hostProcessEnv(process.env, coreDaemonEnv({ dataDir: paths.dataDir, fallbackRunDir: paths.fallbackRunDir }, rt), undefined);
     const pid = spawnDetached(rt.exe, [coreDaemonEntryFor(rt.entry)], env, paths.logFile);
     opts.log(`core daemon: spawned pid ${pid ?? '?'} (unpackaged, no LaunchAgent)`);

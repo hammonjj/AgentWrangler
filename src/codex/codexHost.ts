@@ -25,6 +25,7 @@ import * as cp from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { rotateLogIfOver } from '../core/logRotation';
 
 export interface CodexHostManifest {
   v: 1;
@@ -339,9 +340,7 @@ export class CodexHost {
   }
 
   private rotateLog(): void {
-    try {
-      if (fs.statSync(this.logFile).size > LOG_ROTATE_BYTES) fs.renameSync(this.logFile, `${this.logFile}.1`);
-    } catch { /* no log yet */ }
+    rotateLogIfOver(this.logFile, { maxBytes: LOG_ROTATE_BYTES });
   }
 
   private writeManifest(m: CodexHostManifest): void {
