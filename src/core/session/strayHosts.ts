@@ -41,5 +41,5 @@ export function strayHostsLine(counts: { foreign: number; neverStarted: number }
   const parts: string[] = [];
   if (counts.foreign > 0) parts.push(`${counts.foreign} from a build this one does not know`);
   if (counts.neverStarted > 0) parts.push(`${counts.neverStarted} never sent a message`);
-  return `Session hosts with no row: ${parts.join(', ')}. See aw doctor; aw stop <host or session id> ends one.`;
+  return `Session hosts holding resources for nothing: ${parts.join(', ')}. aw stop <host or session id> ends one; aw doctor lists them.`;
 }

@@ -97,7 +97,7 @@ describe('stray hosts (#236)', () => {
     expect(strayHostsLine(undefined)).toBeUndefined();
     expect(strayHostsLine({ foreign: 0, neverStarted: 0 })).toBeUndefined();
     expect(strayHostsLine({ foreign: 1, neverStarted: 2 })).toBe(
-      'Session hosts with no row: 1 from a build this one does not know, 2 never sent a message. See aw doctor; aw stop <host or session id> ends one.',
+      'Session hosts holding resources for nothing: 1 from a build this one does not know, 2 never sent a message. aw stop <host or session id> ends one; aw doctor lists them.',
     );
   });
 });
