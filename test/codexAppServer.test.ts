@@ -52,6 +52,40 @@ describe('CodexAppServer', () => {
     await expect(server.start()).rejects.toThrow('spawn ENOENT');
     server.dispose();
   });
+
+  it('park lets the connection go without reconnecting, and the next request connects again (#236)', async () => {
+    let connects = 0;
+    const connector = {
+      kind: 'host' as const,
+      persistent: true,
+      async connect() {
+        connects++;
+        let onMessage: (text: string) => void = () => undefined;
+        const transport = {
+          send(text: string) {
+            const m = JSON.parse(text);
+            if (m.id !== undefined) queueMicrotask(() => onMessage(JSON.stringify({ id: m.id, result: {} })));
+          },
+          close() {},
+          onMessage(l: (text: string) => void) { onMessage = l; },
+          onClose() {},
+        };
+        return { transport, instance: `i${connects}` };
+      },
+    };
+    const server = new CodexAppServer(connector, () => undefined);
+    await server.start();
+    expect(connects).toBe(1);
+    server.park();
+    expect(server.connected).toBe(false);
+    // No reconnect is scheduled: wait past the first reconnect delay (250 ms).
+    await new Promise((r) => setTimeout(r, 400));
+    expect(connects).toBe(1);
+    await server.request('thread/list', {});
+    expect(connects).toBe(2);
+    expect(server.connected).toBe(true);
+    server.dispose();
+  });
 });
 
 /**

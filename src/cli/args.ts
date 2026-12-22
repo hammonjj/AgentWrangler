@@ -84,6 +84,8 @@ export type Command =
    * default baseline path. `snapshot`: also write the `--json` summary to the snapshots folder.
    */
   | { kind: 'metrics'; what: 'attention'; sinceMs: number; json: boolean; untilMs?: number; compare?: string | true; snapshot?: true }
+  /** `aw doctor` (#236): what AW holds and what may have leaked. Read-only, from the data folder. */
+  | { kind: 'doctor'; json: boolean }
   /**
    * Child conversations (#198), from inside a durable agent's conversation
    * only, on its own children only (scoped by the core, not here). `prompt` /
@@ -111,7 +113,11 @@ Usage:
   aw session <id>           one session in detail
   aw attach <id>            follow a session Agent Wrangler runs, read-only (Ctrl-C to stop)
   aw send <id> <text…>      send a message to a session Agent Wrangler runs ("-" reads stdin)
-  aw stop <id> [--force]    end the process running a session (--force: even mid-turn)
+  aw stop <id> [--force]    end the process running a session (--force: even mid-turn); also
+                            takes a host id or session id that aw doctor lists with no row
+  aw doctor [--json]        what Agent Wrangler holds on this Mac and what may have leaked:
+                            session hosts with no row, gone hosts' files, runtimes, log sizes,
+                            worktrees. Read-only; works with the daemon stopped
   aw rename <name…>         name the conversation this shell belongs to, as Rename… does
       --session <id>        another session instead (not from inside an agent's shell)
       --clear               go back to the session's own title
@@ -251,6 +257,8 @@ export function parseArgs(argv: readonly string[]): Command | { error: string } 
       return { kind: 'version' };
     case 'status':
       return allowed('--json') ?? { kind: 'status', json };
+    case 'doctor':
+      return allowed('--json') ?? { kind: 'doctor', json };
     case 'sessions':
     case 'ls':
       return allowed('--json') ?? { kind: 'sessions', json };

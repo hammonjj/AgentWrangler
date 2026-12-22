@@ -2,6 +2,7 @@
  * What `aw` prints. Pure: every function takes the data and the time, and
  * returns text, so the tests pin the output exactly.
  */
+import { strayHostsLine } from '../core/session/strayHosts';
 import type {
   ControlChildDoneResult,
   ControlChildListResult,
@@ -110,6 +111,7 @@ export function formatStatus(st: ControlStatusResult, now: number): string {
     // The browser tab's number (#204), when the daemon is new enough to say it.
     ...(st.attention ? [attentionLine(st.attention)] : []),
     `Run by Agent Wrangler: ${st.running.hosted} that survive a quit, ${st.running.app} that end with it.`,
+    ...[strayHostsLine(st.strayHosts)].filter((l): l is string => l !== undefined),
     ...(st.remote ? [`Remote control: ${st.remote.lines.map(safe).join(' ')}`] : []),
   ].join('\n');
 }
