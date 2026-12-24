@@ -3104,6 +3104,8 @@ msgEl.addEventListener('keydown', (e) => {
     }
   }
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  // A phone's keyboard has no Shift+Enter: there Enter is a new line and the Send button sends.
+  if (app.classList.contains('touch') && !e.metaKey && !e.ctrlKey) return;
   e.preventDefault();
   sendMessage();
 });
