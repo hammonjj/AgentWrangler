@@ -40,8 +40,24 @@ export function trackViewport(): void {
   const vv = window.visualViewport;
   if (!vv) return;
   const root = document.documentElement;
+  // The tallest the page has been at this width (a rotation starts over).
+  let baseline = 0;
+  let width = 0;
   const apply = () => {
-    const frame = viewportFrame({ layoutHeight: window.innerHeight, height: vv.height, offsetTop: vv.offsetTop, scale: vv.scale });
+    if (window.innerWidth !== width) {
+      width = window.innerWidth;
+      baseline = 0;
+    }
+    baseline = Math.max(baseline, window.innerHeight);
+    const typing =
+      matchMedia('(pointer: coarse)').matches && !!document.activeElement?.matches('textarea, input:not([type="checkbox"], [type="radio"]), [contenteditable="true"]');
+    const frame = viewportFrame({
+      layoutHeight: window.innerHeight,
+      height: vv.height,
+      offsetTop: vv.offsetTop,
+      scale: vv.scale,
+      typingBaseline: typing ? baseline : undefined,
+    });
     if (!frame) {
       root.style.removeProperty('--aw-vv-top');
       root.style.removeProperty('--aw-vv-h');
@@ -57,6 +73,8 @@ export function trackViewport(): void {
   };
   vv.addEventListener('resize', apply);
   vv.addEventListener('scroll', apply);
+  document.addEventListener('focusin', apply);
+  document.addEventListener('focusout', apply);
   apply();
 }
 

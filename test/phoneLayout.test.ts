@@ -44,6 +44,12 @@ describe('viewportFrame', () => {
     expect(f?.keyboard).toBe(false);
   });
 
+  it('sees a keyboard that shrank the layout viewport too, from the typing baseline', () => {
+    const m = { layoutHeight: 500, height: 500, offsetTop: 0 };
+    expect(viewportFrame(m)?.keyboard).toBe(false);
+    expect(viewportFrame({ ...m, typingBaseline: 844 })?.keyboard).toBe(true);
+  });
+
   it('leaves the page alone while the reader has pinch-zoomed', () => {
     expect(viewportFrame({ layoutHeight: 844, height: 400, offsetTop: 0, scale: 2 })).toBeUndefined();
     expect(viewportFrame({ layoutHeight: 844, height: 400, offsetTop: 0, scale: 1 })?.keyboard).toBe(true);
