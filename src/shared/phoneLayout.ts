@@ -40,6 +40,12 @@ export interface ViewportMetrics {
   offsetTop: number;
   /** `visualViewport.scale`: above 1 the reader has pinch-zoomed. */
   scale?: number;
+  /**
+   * The tallest the page has been at this width, passed only while a text field
+   * has focus on a touch screen. Some iOS versions shrink `innerHeight` along
+   * with the visual viewport, so the two alone no longer show the keyboard.
+   */
+  typingBaseline?: number;
 }
 
 export interface ViewportFrame {
@@ -67,7 +73,8 @@ export function viewportFrame(m: ViewportMetrics): ViewportFrame | undefined {
   if ((m.scale ?? 1) > 1.05) return undefined;
   const height = Math.round(Math.min(m.height, m.layoutHeight));
   const top = Math.max(0, Math.round(m.offsetTop));
-  return { top, height, keyboard: m.layoutHeight - m.height >= KEYBOARD_MIN_PX };
+  const full = Math.max(m.layoutHeight, m.typingBaseline ?? 0);
+  return { top, height, keyboard: full - m.height >= KEYBOARD_MIN_PX };
 }
 
 /** The gap between the overlay dock's banner and the page content above it. */
