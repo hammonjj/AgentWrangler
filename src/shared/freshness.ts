@@ -10,8 +10,11 @@
  */
 import type { SyncStamp } from './sync';
 
-/** `loading`: nothing to show yet. `validating`: shown, not confirmed. */
-export type FreshState = 'loading' | 'validating' | 'live' | 'offline';
+/**
+ * `loading`: nothing to show yet. `validating`: shown, not confirmed. `unavailable`: the rest is
+ * current, but the conversation on screen no longer exists.
+ */
+export type FreshState = 'loading' | 'validating' | 'live' | 'offline' | 'unavailable';
 
 /** What a page can hold a confirmed or unconfirmed copy of. */
 export type FreshScope = 'sessions' | 'conversation';
@@ -42,7 +45,7 @@ export function ageLabel(ms: number): string {
   return `${Math.floor(s / 86400)} d ago`;
 }
 
-const STATE_WORDS: Record<FreshState, string> = { loading: 'Loading…', validating: 'Checking…', live: 'Live', offline: 'Offline' };
+const STATE_WORDS: Record<FreshState, string> = { loading: 'Loading…', validating: 'Checking…', live: 'Live', offline: 'Offline', unavailable: 'Conversation gone' };
 
 /** The indicator's words. Short: it has to fit a phone's width. */
 export function freshnessLabel(view: FreshView, now: number): { state: string; age: string } {

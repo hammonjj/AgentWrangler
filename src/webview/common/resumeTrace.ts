@@ -149,14 +149,15 @@ export class ResumeTrace {
   /** An envelope from the daemon, about to be handed to the panes. */
   received(envelope: unknown): void {
     this.heardAt = this.env.wall();
-    const m = envelope as { pane?: unknown; rev?: unknown; body?: { type?: unknown } } | null;
+    const m = envelope as { pane?: unknown; rev?: unknown; body?: { type?: unknown; scanning?: unknown } } | null;
     const snapshot = m?.pane === 'dashboard' && m.body?.type === 'snapshot';
     if (snapshot && typeof m.rev === 'number') this.rev = m.rev;
     const t = this.open;
     if (!t) return;
     const surface = this.env.surface();
     const wanted = surface === 'table' ? snapshot : surface === 'conversation' && m?.pane === 'conversation' && m.body?.type === 'init';
-    if (!wanted) return;
+    // A table built before the daemon's first scan finished is not yet current state.
+    if (!wanted || m?.body?.scanning === true) return;
     t.dataOnSocket = true;
     if (t.stages['data.recv'] === undefined) this.mark('data.recv');
     this.settle(t);

@@ -5,6 +5,7 @@
  * execution and transport, and this class is translation, turning the server's
  * notifications and requests for one thread into blocks and a composer.
  */
+import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import { projectNameFor } from '../core/checkout';
 import { Emitter, type Disposable } from '../core/events';
@@ -159,6 +160,12 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
   endHook?: () => void;
   private subs: Disposable[] = [];
   private activeTurnId?: string;
+  private completedTurnId?: string;
+  private sending?: Promise<void>;
+  /** Client message ids whose user block is already on screen. */
+  private shownMessages = new Set<string>();
+  private queueReads = 0;
+  private queueApplied = 0;
   private pendingApprovals = new Map<string, string | number>();
   private pendingQuestions = new Map<string, string | number>();
   private itemBlocks = new Map<string, string>();
@@ -273,27 +280,116 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
 
   // ---- commands ----
 
+  /**
+   * Send, or have Codex hold it (#258). Measured on app-server
+   * 0.169.0-alpha.11.1:
+   *
+   * - `turn/start` while a turn runs *steers*: the input joins the running
+   *   turn and its id comes back. During a compact (or review) turn it is
+   *   rejected (`ActiveTurnNotSteerable`). So it is only sent to an idle thread.
+   * - `thread/queue/add` holds input on disk until the turn completes (an
+   *   idle thread with an empty queue runs it at once), and drains after a
+   *   server restart and `thread/resume`. After an interrupt it stays held
+   *   until `thread/queue/start` or another turn completes.
+   * - `clientUserMessageId` is not deduplicated. Once the message is in a
+   *   turn it is on disk as the rollout's `event_msg` `item_completed`,
+   *   `payload.item.client_id` (and `clientId` in `thread/read`); the
+   *   `response_item` message line does not have it. While still held it is
+   *   only in `thread/queue/list`. Reconciliation has to look in both.
+   *
+   * `applied` means a turn started or Codex is holding the message. A refusal
+   * throws, and nothing is shown as sent.
+   */
   async send(text: string, images: ImageAttachment[] = [], opts: SendOptions = {}): Promise<CommandOutcome> {
+    // One at a time: two sends that both saw an idle thread would steer.
+    const previous = this.sending;
+    let done!: () => void;
+    const mine = new Promise<void>((resolve) => { done = resolve; });
+    this.sending = mine;
+    try {
+      if (previous) await previous;
+      return await this.deliver(text, images, opts);
+    } finally {
+      if (this.sending === mine) this.sending = undefined;
+      done();
+    }
+  }
+
+  private async deliver(text: string, images: ImageAttachment[], opts: SendOptions): Promise<CommandOutcome> {
     if (this.ended) return 'gone';
     if (this.elsewhere) return 'unsupported';
     if (!text.trim() && images.length === 0) return 'applied';
     const content: any[] = [];
     if (text.trim()) content.push({ type: 'text', text: text.trim(), text_elements: [] });
     for (const image of images) content.push({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` });
-    this.add({ kind: 'user', id: this.id(), text: text.trim(), imageCount: images.length || undefined });
+    const running = this.composer.busy || this.activeTurnId !== undefined;
+    // Behind anything already held, so messages keep their order.
+    if (running || this.composer.queued > 0) return this.hold(content, text.trim(), opts.clientMessageId, !running);
+
+    const before = { text: this.turnAssistantText, outcome: this.turnOutcome, startedAt: this.turnStartedAt };
     this.turnAssistantText = '';
     this.turnOutcome = 'completed';
     this.turnStartedAt = Date.now();
-    const result = await this.server.request<any>('turn/start', {
-      threadId: this.threadId,
-      input: content,
-      ...(opts.clientMessageId ? { clientUserMessageId: opts.clientMessageId } : {}),
-      ...(this.currentModel ? { model: this.currentModel } : {}),
-      ...(this.currentEffort ? { effort: this.currentEffort } : {}),
-    });
-    this.activeTurnId = result?.turn?.id;
-    this.setBusy(true);
+    this.completedTurnId = undefined;
+    // Shown from here, not from its `userMessage` item.
+    if (opts.clientMessageId) this.shownMessages.add(opts.clientMessageId);
+    let result: any;
+    try {
+      result = await this.server.request<any>('turn/start', {
+        threadId: this.threadId,
+        input: content,
+        ...(opts.clientMessageId ? { clientUserMessageId: opts.clientMessageId } : {}),
+        ...(this.currentModel ? { model: this.currentModel } : {}),
+        ...(this.currentEffort ? { effort: this.currentEffort } : {}),
+      });
+    } catch (error) {
+      this.turnAssistantText = before.text;
+      this.turnOutcome = before.outcome;
+      this.turnStartedAt = before.startedAt;
+      const why = error instanceof Error ? error.message : String(error);
+      if (/ActiveTurnNotSteerable/.test(why)) return this.hold(content, text.trim(), opts.clientMessageId, false);
+      // A lost connection lands here too, where the server may have had it: hence "confirm".
+      throw new Error(`Codex did not confirm the message (${why}). Your draft is preserved.`);
+    }
+    this.add({ kind: 'user', id: this.id(), text: text.trim(), imageCount: images.length || undefined });
+    const turnId = result?.turn?.id;
+    // It can have finished before this line runs.
+    if (turnId === undefined || turnId !== this.completedTurnId) {
+      this.activeTurnId = turnId;
+      this.setBusy(true);
+    }
     return 'applied';
+  }
+
+  /** Give the message to Codex's own queue. Its user block appears when its turn takes it up. */
+  private async hold(content: unknown[], text: string, clientMessageId: string | undefined, release: boolean): Promise<CommandOutcome> {
+    const id = clientMessageId ?? `aw-q-${randomUUID()}`;
+    this.shownMessages.delete(id);
+    try {
+      await this.server.request('thread/queue/add', { threadId: this.threadId, input: content, clientUserMessageId: id });
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      throw new Error(`Codex is busy and did not confirm holding the message (${why}). Your draft is preserved.`);
+    }
+    if (!this.shownMessages.has(id)) {
+      this.add({ kind: 'note', id: this.id(), tone: 'info', text: capText(`Queued in Codex, not sent yet: ${text || 'an image'}`) });
+    }
+    // Nothing is running to drain the queue (it was interrupted). Refused when it has already started.
+    if (release) await this.server.request('thread/queue/start', { threadId: this.threadId }).catch(() => undefined);
+    await this.refreshQueue();
+    return 'applied';
+  }
+
+  private async refreshQueue(): Promise<void> {
+    const read = ++this.queueReads;
+    const result = await this.server.request<any>('thread/queue/list', { threadId: this.threadId }).catch(() => undefined);
+    // Only an answer older than one already applied is stale: a newer read still in flight is not a reason to drop this one.
+    if (!result || read < this.queueApplied || this.ended) return;
+    this.queueApplied = read;
+    const queued = Array.isArray(result.data) ? result.data.length : 0;
+    if (queued === this.composer.queued) return;
+    this.composer.queued = queued;
+    this.emitComposer(this.composer);
   }
 
   async interrupt(): Promise<CommandOutcome> {
@@ -405,7 +501,12 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
       this.turnOutcome = 'completed';
       return;
     }
+    if (event.method === 'thread/queue/changed') {
+      void this.refreshQueue();
+      return;
+    }
     if (event.method === 'turn/completed') {
+      this.completedTurnId = params.turn?.id;
       const outcome = params.turn?.error || params.turn?.status === 'failed'
         ? 'failed'
         : params.turn?.status === 'interrupted' || params.turn?.status === 'cancelled'
@@ -420,6 +521,9 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
       this.pendingQuestions.clear();
       this.setBusy(false);
       if (params.turn?.error?.message) this.add({ kind: 'note', id: this.id(), tone: 'error', text: capText(params.turn.error.message) });
+      if (outcome === 'interrupted' && this.composer.queued > 0) {
+        this.add({ kind: 'note', id: this.id(), tone: 'warn', text: `Codex is holding ${this.composer.queued} queued message(s). Send another message to run them.` });
+      }
       // Codex's own turn-completion payload, untranslated (`{threadId, turn}`:
       // status, error, timings). It has no usage of its own, so the latest
       // `thread/tokenUsage/updated` rides along as `usageUpdate` (its params
@@ -454,6 +558,16 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
     if (event.method === 'item/started') {
       const item = params.item;
       if (!item?.id || item.type === 'agentMessage') return;
+      // A held message starting (or one another client sent). One without a client id is our own `turn/start`.
+      if (item.type === 'userMessage') {
+        if (!item.clientId || this.shownMessages.has(item.clientId)) return;
+        this.shownMessages.add(item.clientId);
+        const parts: any[] = Array.isArray(item.content) ? item.content : [];
+        const text = parts.filter((p) => p?.type === 'text').map((p) => String(p.text ?? '')).join('\n');
+        const images = parts.filter((p) => p?.type === 'image' || p?.type === 'localImage').length;
+        this.add({ kind: 'user', id: this.id(), text: capText(text), imageCount: images || undefined });
+        return;
+      }
       const blockId = this.id();
       const tool = this.toolBlock(item, blockId);
       if (!tool) return;
@@ -615,6 +729,8 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
   resumed(result: any): void {
     if (this.ended) return;
     this.elsewhere = false;
+    // Held messages outlive this process and a server restart.
+    void this.refreshQueue();
     const thread = result?.thread;
     const model = thread?.model ?? result?.model;
     if (typeof model === 'string' && model !== this.currentModel) {

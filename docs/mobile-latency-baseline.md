@@ -115,6 +115,24 @@ not modelled. Read the shape, not the values.
 
 Shell paint on every simulated return is the modelled 16 ms; it says nothing about a phone.
 
+### After sync on foreground (#244), also SIMULATED
+
+Same model, now driving the page's real `FreshnessTracker`. p50 / p95 ms, before → after. "Socket
+dead" is a half-open link: neither end is told.
+
+| Scenario | LAN before → after | Relay good | Relay poor |
+|---|---|---|---|
+| Back after 10 s, socket alive | 18 / 18 → 18 / 18 | 178 / 189 → 177 / 191 | 625 / 685 → 616 / 700 |
+| Back after 60 s, table changed | 18 / 18 → 18 / 18 | 255 / 270 → 257 / 277 | 903 / 990 → 896 / 1031 |
+| Back after 10 s, socket dead | never (60 s timeout) → 1552 / 1552 | never → 2663 / 2692 | never → 4472 / 4615 |
+| Back after 5 min, socket dead | never (LAN) → 1552 / 1552 | 6096 / 6217 → 2663 / 2692 | 7899 / 8105 → 4472 / 4615 |
+
+The poor relay link misses the 3 s reconnect budget: 2 s to decide the socket is dead, then about
+2.5 s to open a new one (#250). The sim does not model Supabase's own socket having to reconnect
+first, which would add to every relay reconnect.
+
+Suspected delays 2 and 4 below are addressed, and delay 1 now waits 2 s rather than 5 s.
+
 ## Largest suspected delays
 
 From reading the code and the simulation above. **All unconfirmed on a device.**

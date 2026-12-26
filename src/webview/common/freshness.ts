@@ -9,9 +9,12 @@
  *
  * Ages are this device's clock only; the daemon's is never subtracted from it.
  *
- * Seam for #244 (sync on foreground): `back()` and `surface()` are where a
- * return or a route change asks, and `request()` is the one way to ask.
- * Forcing a socket that stopped answering to reconnect belongs there too.
+ * Sync on foreground (#244): a return, the network coming back, a route that
+ * shows a pane, or a focus after a quiet spell asks at once, and that probe has
+ * a short deadline. A socket that answers nothing by its deadline, and has
+ * carried nothing lately, is replaced (`env.reconnect`): a half-open socket
+ * says nothing on either end. Each replacement that still gets no answer doubles
+ * the deadline, so a busy daemon is not reconnected in a loop.
  *
  * The clock, timer and probe are injected so this is tested without a browser.
  */
@@ -28,6 +31,12 @@ export interface FreshnessEnv {
   changed(): void;
   /** How long a confirmed, visible page goes hearing nothing before it asks again. */
   ttlMs: number;
+  /** How long a probe sent on a return has before the socket counts as dead. */
+  returnProbeMs: number;
+  /** Replace the socket: it stopped answering. */
+  reconnect(why: string): void;
+  /** This tab is still pushing something large, which a probe queues behind. */
+  busy?(): boolean;
 }
 
 export interface Receipt {
@@ -47,6 +56,10 @@ export const PROBE_TIMEOUT_MS = 8_000;
 export const PROBE_RETRY_MS = 5_000;
 /** A tick this late means timers were stopped (a sleep with no event): doubt everything. */
 export const TICK_GAP_MS = 15_000;
+/** A focus or an `online` this soon after the daemon was last heard asks nothing. */
+export const NUDGE_QUIET_MS = 5_000;
+/** The longest the doubling return deadline gets. */
+export const RETURN_PROBE_MAX_MS = 30_000;
 
 interface Scope {
   /** The newest revision (table) or sequence number (conversation) applied. */
@@ -61,6 +74,10 @@ interface Scope {
   /** Only answers to probes numbered after this count. */
   since: number;
   target?: { rev: number; pending: boolean };
+  /** The copy held was built before the daemon had finished looking: never current. */
+  partial?: boolean;
+  /** The daemon says what was on screen no longer exists. */
+  gone?: boolean;
 }
 
 const newScope = (): Scope => ({ onSocket: false, everData: false, confirmed: false, byData: false, since: 0 });
@@ -80,7 +97,12 @@ export class FreshnessTracker {
   private answered = false;
   private probes = new Map<string, number>();
   private probeSeq = 0;
-  private outstanding: { seq: number; at: number } | undefined;
+  private outstanding: { seq: number; at: number; limit: number } | undefined;
+  /** The next probe answers a return, so it has the short deadline. */
+  private urgent = false;
+  /** Sockets replaced since one last answered. */
+  private forced = 0;
+  private frameAt = 0;
   private probedAt = 0;
   private heardAt = 0;
   private tickedAt: number | undefined;
@@ -98,8 +120,11 @@ export class FreshnessTracker {
       const s = this.scopes[name];
       s.onSocket = false;
       s.byData = true;
+      s.partial = false;
+      s.gone = false;
     }
     this.scopes.conversation.applied = undefined;
+    this.urgent = false;
     this.soon();
     this.env.changed();
   }
@@ -118,7 +143,7 @@ export class FreshnessTracker {
     if (!online) {
       this.lost = true;
       this.doubt();
-    } else this.soon();
+    } else this.soon(true);
     this.env.changed();
   }
 
@@ -134,33 +159,65 @@ export class FreshnessTracker {
     if (!this.hidden) return;
     this.hidden = false;
     this.tickedAt = this.env.wall();
-    this.soon();
+    this.soon(true);
     this.env.changed();
+  }
+
+  /**
+   * A focus, `pageshow` or `online` that may or may not follow an absence: on a
+   * page that has heard nothing for a moment, check the link. Any number of
+   * these share the one probe out.
+   */
+  nudge(): void {
+    if (this.hidden || !this.link || !this.online) return;
+    if (!this.unresponsive && this.env.wall() - this.heardAt < NUDGE_QUIET_MS) return;
+    this.soon(true);
   }
 
   /** Which panes are on screen. The daemon holds back tables for one that is not. */
   surface(table: boolean, conversation: boolean): void {
-    const was = this.visible.sessions;
-    if (was === table && this.visible.conversation === conversation) return;
+    const was = this.visible;
+    if (was.sessions === table && was.conversation === conversation) return;
     this.visible = { sessions: table, conversation };
-    if (was !== table) {
+    if (was.sessions !== table) {
       const s = this.scopes.sessions;
       this.unconfirm(s);
-      if (table) this.soon();
+      if (table) this.soon(true);
     }
+    if (conversation && !was.conversation) this.nudge();
     this.env.changed();
   }
 
-  /** A table snapshot. False: older than what is applied, so it must not be shown. */
-  snapshot(revision: number | undefined): boolean {
+  /**
+   * A table snapshot. False: older than what is applied, so it must not be shown.
+   * `partial`: built before the daemon's first scan finished, so it is shown and
+   * not taken as current.
+   */
+  snapshot(revision: number | undefined, partial = false): boolean {
     const s = this.scopes.sessions;
     if (revision !== undefined) {
       const epoch = this.epoch ?? '';
       if (s.applied !== undefined && !supersedes({ epoch, revision: s.applied }, { epoch, revision })) return false;
       s.applied = revision;
     }
+    s.partial = partial;
+    if (partial) s.confirmed = false;
     this.data(s, true);
     return true;
+  }
+
+  /** Something, anything, arrived on the socket. It is alive; nothing is confirmed. */
+  frame(): void {
+    this.frameAt = this.env.wall();
+  }
+
+  /** The daemon no longer has the conversation this pane was showing. */
+  conversationMissing(): void {
+    const s = this.scopes.conversation;
+    s.confirmed = false;
+    s.byData = false;
+    s.gone = true;
+    this.env.changed();
   }
 
   /** A conversation message; `init` is a whole conversation, the rest add to one. */
@@ -169,6 +226,7 @@ export class FreshnessTracker {
     if (seq !== undefined) s.applied = Math.max(seq, s.applied ?? 0);
     // Without an `init` on this socket the pane holds nothing this socket can vouch for.
     if (!init && !s.onSocket) return;
+    if (init) s.gone = false;
     this.data(s, init);
   }
 
@@ -177,7 +235,12 @@ export class FreshnessTracker {
     this.probes.set(cid, seq);
     while (this.probes.size > 16) this.probes.delete(this.probes.keys().next().value as string);
     this.probedAt = this.env.wall();
-    this.outstanding ??= { seq, at: this.probedAt };
+    if (!this.outstanding) {
+      const limit = this.urgent ? this.returnLimit() : Math.max(PROBE_TIMEOUT_MS, this.returnLimit());
+      this.outstanding = { seq, at: this.probedAt, limit };
+      this.deadline(limit);
+    }
+    this.urgent = false;
   }
 
   receipt(r: Receipt): void {
@@ -187,6 +250,7 @@ export class FreshnessTracker {
     this.probes.delete(r.cid);
     if (this.outstanding && seq >= this.outstanding.seq) this.outstanding = undefined;
     this.unresponsive = false;
+    this.forced = 0;
     this.heardAt = this.env.wall();
     const targets: Record<FreshScope, { rev: number; pending: boolean }> = {
       sessions: { rev: r.rev, pending: r.pending },
@@ -213,12 +277,11 @@ export class FreshnessTracker {
     if (this.hidden) return;
     if (gap > TICK_GAP_MS) {
       this.doubt();
+      this.urgent = true;
       this.request();
-    } else if (this.outstanding && now - this.outstanding.at > PROBE_TIMEOUT_MS) {
-      this.outstanding = undefined;
-      this.unresponsive = true;
-      for (const name of SCOPES) this.unconfirm(this.scopes[name]);
-    } else if (!this.outstanding) {
+    } else if (this.outstanding) {
+      this.expire();
+    } else {
       const confirmed = !this.unresponsive && this.view().state === 'live';
       const due = confirmed ? now - Math.max(this.heardAt, this.probedAt) > this.env.ttlMs : now - this.probedAt > PROBE_RETRY_MS;
       if (due) this.request();
@@ -230,7 +293,16 @@ export class FreshnessTracker {
   request(): void {
     if (!this.link || !this.online || this.hidden) return;
     const out = this.outstanding;
-    if (out && SCOPES.every((name) => out.seq > this.scopes[name].since)) return;
+    if (out && SCOPES.every((name) => out.seq > this.scopes[name].since)) {
+      // The one out will do, but the user is waiting on it now.
+      const limit = this.env.wall() - out.at + this.returnLimit();
+      if (this.urgent && limit < out.limit) {
+        out.limit = limit;
+        this.deadline(this.returnLimit());
+      }
+      this.urgent = false;
+      return;
+    }
     this.outstanding = undefined;
     this.env.probe(this.env.newCid());
   }
@@ -241,19 +313,56 @@ export class FreshnessTracker {
   }
 
   view(): FreshView {
-    const required = SCOPES.filter((name) => this.visible[name] && (name === 'sessions' || this.scopes[name].everData)).map((name) => this.scopes[name]);
+    const gone = this.visible.conversation && this.scopes.conversation.gone === true;
+    const required = SCOPES.filter((name) => this.visible[name] && (name === 'sessions' || (this.scopes[name].everData && !gone))).map((name) => this.scopes[name]);
     const stamps = required.map((s) => s.confirmedAt).filter((at): at is number => at !== undefined);
     const confirmedAt = stamps.length > 0 ? Math.min(...stamps) : undefined;
     const at = confirmedAt !== undefined ? { confirmedAt } : {};
     if (!this.online || (!this.link && this.lost) || this.unresponsive) return { state: 'offline', ...at };
     if (!this.link) return { state: 'loading', ...at };
     const live = !this.hidden && (required.length > 0 ? required.every((s) => s.confirmed) : this.answered);
-    if (live) return { state: 'live', ...at };
+    // Not stuck at Checking for something that will never arrive, and not Live over it either.
+    if (live) return { state: gone ? 'unavailable' : 'live', ...at };
     return { state: required.some((s) => !s.everData) ? 'loading' : 'validating', ...at };
   }
 
-  private soon(): void {
+  private soon(urgent = false): void {
+    if (urgent) this.urgent = true;
     this.env.later(() => this.request(), 0);
+  }
+
+  private returnLimit(): number {
+    return Math.min(RETURN_PROBE_MAX_MS, this.env.returnProbeMs * 2 ** this.forced);
+  }
+
+  private deadline(ms: number): void {
+    this.env.later(() => this.expire(), ms);
+  }
+
+  /** The probe out has had its time. Safe to call early or late: it reads the clock. */
+  private expire(): void {
+    const out = this.outstanding;
+    if (!out || this.hidden || !this.link || !this.online) return;
+    const now = this.env.wall();
+    if (now - out.at < out.limit) return;
+    // A timer that slept through: the tick's gap rule asks again instead.
+    if (now - out.at > out.limit + TICK_GAP_MS) return void (this.outstanding = undefined);
+    const extend = (limit: number) => {
+      out.limit = now - out.at + limit;
+      this.deadline(limit);
+    };
+    const carrying = this.frameAt > out.at && now - this.frameAt < this.env.returnProbeMs;
+    // Short deadline, but the socket is delivering: the answer is behind what it is sending.
+    if (out.limit < PROBE_TIMEOUT_MS && carrying) return extend(PROBE_TIMEOUT_MS - out.limit);
+    if (this.env.busy?.()) return extend(PROBE_TIMEOUT_MS);
+    this.outstanding = undefined;
+    this.unresponsive = true;
+    for (const name of SCOPES) this.unconfirm(this.scopes[name]);
+    if (!carrying) {
+      this.forced++;
+      this.env.reconnect('no answer');
+    }
+    this.env.changed();
   }
 
   private data(s: Scope, whole: boolean): void {
@@ -261,13 +370,13 @@ export class FreshnessTracker {
     s.everData = true;
     this.heardAt = this.env.wall();
     if (s.confirmed) s.confirmedAt = this.heardAt;
-    else if ((s.byData && whole) || this.satisfied(s)) this.confirm(s);
+    else if (!s.partial && ((s.byData && whole) || this.satisfied(s))) this.confirm(s);
     this.env.changed();
   }
 
   private satisfied(s: Scope): boolean {
     const t = s.target;
-    if (!t || !s.onSocket) return false;
+    if (!t || !s.onSocket || s.partial || s.gone) return false;
     const applied = s.applied ?? 0;
     return t.pending ? applied > t.rev : applied >= t.rev;
   }

@@ -466,7 +466,7 @@ function stubBrowser(r: Rig, opts: { build?: string } = {}) {
   const doc = Object.assign(new EventTarget(), {
     hidden: false,
     body: null,
-    documentElement: { dataset: {} as Record<string, string> },
+    documentElement: { dataset: {} as Record<string, string>, style: { setProperty() {}, removeProperty() {} } },
     hasFocus: () => true,
     querySelector: (sel: string) => (sel === 'meta[name="aw-build"]' ? { content: opts.build ?? r.server.build() } : null),
     getElementById: () => null,
@@ -543,6 +543,28 @@ describe('the browser shim', () => {
     expect(rig.hosts.map((h) => h.disposed)).toEqual([true, false]);
     expect(rig.conns.size).toBe(1);
   });
+
+  it('a half-open socket is replaced soon after a return (#244)', async () => {
+    rig = await startRig();
+    const tab = await loadWorkbench(rig, { savedKey: KEY });
+    await until(() => tab.seen.dashboard.some((m) => m.type === 'snapshot'), 'table');
+    await until(() => tab.seen.conversation.find((m) => m.type === 'init'), 'conversation');
+    // Neither end is told: the server's side just stops getting anything through.
+    rig.sockets[0].send = (() => undefined) as never;
+    tab.seen.dashboard.length = 0;
+    const show = (hidden: boolean) => {
+      (globalThis.document as unknown as { hidden: boolean }).hidden = hidden;
+      globalThis.document.dispatchEvent(new Event('visibilitychange'));
+    };
+    const at = Date.now();
+    show(true);
+    show(false);
+    // The deadline is 1.5 s; the rest is room for a loaded machine. Without it, nothing would reconnect.
+    await until(() => rig.sockets.length === 2, 'a second connection', 7000);
+    expect(Date.now() - at).toBeGreaterThanOrEqual(1_400);
+    await until(() => tab.seen.dashboard.some((m) => m.type === 'snapshot'), 'table again');
+    expect(tab.reload).not.toHaveBeenCalled();
+  }, 15_000);
 
   it('a send whose acknowledgement was lost in the drop is resent, and delivered once', async () => {
     rig = await startRig();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConversationHost } from '../src/ui/conversation/conversationHost';
+import { ConversationHost, MISSING_KEY_MS } from '../src/ui/conversation/conversationHost';
 import { createAccessGate, ownerContext } from '../src/core/access';
 import type { SessionHandle } from '../src/core/session/sessionHandle';
 import type { ConversationToHost, HostToConversation } from '../src/shared/messages';
@@ -45,7 +45,7 @@ function rig() {
   hosts.push(host);
   const submit = (sessionKey: string) => receive({ type: 'send', requestId: 'send1', sessionKey, text: 'hello' });
   const result = () => messages.find((m) => m.type === 'sendResult');
-  return { host, receive, add, submit, result, send, lines, storeUpdated: () => storeUpdated() };
+  return { host, receive, add, submit, result, send, lines, messages, storeUpdated: () => storeUpdated() };
 }
 
 describe('conversation host send guard (#196)', () => {
@@ -96,6 +96,19 @@ describe('conversation host send guard (#196)', () => {
     await vi.waitFor(() => expect(r.result()).toMatchObject({ error: 'Conversation changed; your draft was not sent.' }));
     expect(r.send).not.toHaveBeenCalled();
     expect(r.lines).toContain(`conversation: web-7 refused a send for ${b.key}: this pane's host is bound to ${a.key}`);
+  });
+
+  it('tells a pane bound to nothing that its conversation is gone, and still binds one that turns up (#244)', () => {
+    vi.useFakeTimers();
+    const r = rig();
+    r.receive({ type: 'ready', key: 'claude:late' });
+    vi.advanceTimersByTime(MISSING_KEY_MS - 1);
+    expect(r.messages).not.toContainEqual({ type: 'missing', key: 'claude:late' });
+    vi.advanceTimersByTime(1);
+    expect(r.messages).toContainEqual({ type: 'missing', key: 'claude:late' });
+    r.add('late');
+    r.storeUpdated();
+    expect(r.lines.at(-1)).toMatch(/^conversation: web-7 bound claude:late/);
   });
 
   it('logs a key the pane asks for before the store has it, and how long it waited', async () => {

@@ -131,7 +131,8 @@ describe('through a relay-limited connection', () => {
     conns.attach(ws, ownerContext('browser', { deviceId: 'd', deviceScope: 'relay' }));
     const say = (m: unknown) => listeners.forEach((l) => l(Buffer.from(JSON.stringify(m)), false));
     const snapshots = () => out.filter((m) => m.pane === 'dashboard' && m.body.type === 'snapshot').length;
-    return { post: (m: unknown) => post(m), say, snapshots };
+    const receipts = () => out.filter((m) => m.body.type === 'freshness').map((m) => m.body as { type: string; rev: number; pending: boolean });
+    return { post: (m: unknown) => post(m), say, snapshots, receipts };
   }
 
   it('sends nothing for an idle table, however many identical snapshots the host builds', async () => {
@@ -157,6 +158,35 @@ describe('through a relay-limited connection', () => {
     t.say({ pane: 'shell', body: { type: 'visibility', hidden: false, table: true } });
     await vi.advanceTimersByTimeAsync(0);
     expect(t.snapshots()).toBe(2);
+  });
+
+  const probe = { pane: 'shell', body: { type: 'freshnessProbe', cid: 'abcdefgh1234', quiet: true } };
+
+  it('a probe sends a held table ahead of its answer, and answers an unchanged one with nothing pending (#244)', async () => {
+    const t = wire();
+    await t.post(snap(1));
+    await t.post(snap(2));
+    expect(t.snapshots()).toBe(1);
+    t.say(probe);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.snapshots()).toBe(2);
+    expect(t.receipts().at(-1)).toMatchObject({ pending: false });
+    // Nothing new since: the answer alone.
+    t.say(probe);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.snapshots()).toBe(2);
+    expect(t.receipts().at(-1)).toMatchObject({ pending: false, rev: t.receipts()[0].rev });
+  });
+
+  it('keeps a table for a pane out of sight held when probed (#244)', async () => {
+    const t = wire();
+    await t.post(snap(1));
+    t.say({ pane: 'shell', body: { type: 'visibility', hidden: false, table: false } });
+    await t.post(snap(2));
+    t.say(probe);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.snapshots()).toBe(1);
+    expect(t.receipts().at(-1)).toMatchObject({ pending: true });
   });
 
   it('a pane that says ready is sent the table again even if it is unchanged', async () => {
