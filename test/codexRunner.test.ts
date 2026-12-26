@@ -96,13 +96,17 @@ describe('CodexRunner', () => {
     const composers: any[] = [];
     runner.onComposer((c) => composers.push({ ...c }));
 
+    const endTurn = () => server.notifications.fire({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
     await runner.send('first');
+    endTurn();
     expect(server.calls[0].params.effort).toBeUndefined();
 
     expect(await runner.setEffort('high')).toBe('applied');
     expect(composers.at(-1)?.effort).toBe('high');
     await runner.send('second');
+    endTurn();
     await runner.send('third');
+    endTurn();
     expect(server.calls.slice(1).map((c) => c.params.effort)).toEqual(['high', 'high']);
 
     expect(await runner.setEffort('')).toBe('applied');
