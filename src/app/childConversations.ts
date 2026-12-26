@@ -43,7 +43,7 @@ import { childCallerDecision, childInstructions, childOrigin, parseChildOrigin, 
 import { sessionKeyOf, type DurableAgent } from '../shared/durableAgents';
 import { displayTitle, type AgentSession } from '../shared/model';
 import { projectId } from '../shared/projects';
-import { MAX_WORK_OBJECTIVE, workerId as workerIdOf, type Worker, type WorkItem } from '../shared/workItems';
+import { BUSY_EXECUTIONS, MAX_WORK_OBJECTIVE,workerId as workerIdOf, type Worker, type WorkItem } from '../shared/workItems';
 import { isWorkerOrigin, type WorkService } from './workService';
 
 export interface ChildConversationDeps {
@@ -126,6 +126,8 @@ export interface ChildConversations {
    */
   expireNeverStarted(): Promise<string[]>;
 }
+
+const OTHER_PROJECT = 'That work belongs to another project; a work item has one repository.';
 
 export function createChildConversations(deps: ChildConversationDeps): ChildConversations {
   const git = deps.git ?? nodeGit;
@@ -269,10 +271,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       let item = params.workId === undefined ? undefined : work.store.get(params.workId);
       if (params.workId !== undefined) {
         if (!item || item.ownerAgentId !== agent.id) throw new Error(`You have no work item ${params.workId}.`);
-        const here = projectId(work.projectRef(root.root));
-        if (item.project.kind !== 'global' && item.project.kind !== 'unknown' && item.projectId !== here) {
-          throw new Error('That work belongs to another project; a work item has one repository.');
-        }
+        if (!sameProject(item, root.root)) throw new Error(OTHER_PROJECT);
       } else if (params.retryOf !== undefined) {
         throw new Error('A retry needs the work item it belongs to (--work).');
       }
@@ -342,6 +341,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       };
       linkSession();
       const outcome = await handle.send(params.prompt).catch(() => 'unsupported' as const);
+      if (outcome === 'applied') work.turnStarted(item.id, id);
       // Codex may name the thread only once it has a turn.
       if (work.store.get(item.id)?.workers.find((w) => w.workerId === id)?.sessionId !== handle.sessionId) linkSession();
       const sessionId = handle.sessionId;
@@ -450,21 +450,24 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
     },
 
     async send(entry, text) {
-      const h = entry.live;
-      if (h && h.lifecycle !== 'ended' && h.lifecycle !== 'error') {
-        if (!h.canSend) return h.readOnlyReason ? { outcome: 'unsupported', reason: h.readOnlyReason } : { outcome: 'stale' };
-        return { outcome: await h.send(text) };
-      }
-      if (entry.recorded) return { outcome: 'unsupported', reason: 'No conversation of this child can be found (its launch was interrupted). Start it again with aw child spawn --work.' };
-      try {
-        await deps.resumeAndSend(entry.key, text);
-        return { outcome: 'applied' };
-      } catch (error) {
-        return { outcome: 'unsupported', reason: error instanceof Error ? error.message : String(error) };
-      }
+      const result = await deliver(entry, text);
+      const record = result.outcome === 'applied' ? recordOf(entry.origin) : undefined;
+      // More work was given: recorded now, so no earlier check survives it even if nobody looks until it is over.
+      if (record) work.turnStarted(record.item.id, record.worker.workerId);
+      return result;
     },
 
-    stop: (entry, force) => deps.stopSession(entry.key, { force }),
+    async stop(entry, force) {
+      const outcome = await deps.stopSession(entry.key, { force });
+      const record = recordOf(entry.origin);
+      const live = entry.live && entry.live.lifecycle !== 'ended' && entry.live.lifecycle !== 'error';
+      const notRunning = outcome === 'nothing' || (outcome === 'gone' && !live);
+      if (record && (outcome === 'stopped' || (notRunning && BUSY_EXECUTIONS.has(record.worker.execution)))) {
+        work.record(record.item.id, { type: 'execution', workerId: record.worker.workerId, signal: 'stopped' });
+      }
+      // A child with a record but no row has nothing running: not an unknown session.
+      return record && outcome === 'gone' && !live ? 'nothing' : outcome;
+    },
 
     async done(entry, discard) {
       const o = entry.origin;
@@ -479,13 +482,12 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         if (stopped === 'working') return { outcome: 'refused', message: 'Not done: it is still working; pass --discard to stop it anyway.' };
         if (stopped === 'refused' || stopped === 'hostRefused') return { outcome: 'refused', message: 'Not done: its process could not be stopped, so its worktree was left alone. See the app log.' };
       }
-      // Recorded before the removal: once the branch is gone, git can no longer say.
       const record = settleRecord(o, facts, discard);
       const removed = await removeChildWorktree(c, { registered: facts.registered, clean: decision.clean, deleteBranch: decision.deleteBranch }, git);
-      if (record) finishImplicit(record);
+      const unsettled = record ? finishRecord(record, facts) : '';
       deps.log(`child conversation ${o.childId} finished${discard ? ' (discarded)' : ''}`);
       const branchText = removed.branchKept ? `kept ${o.branch}${facts.merged === false ? ' (unmerged)' : ''}` : `deleted ${o.branch}`;
-      return { outcome: 'done', message: `Removed the worktree ${o.worktree}, ${branchText}, and finished the child.` };
+      return { outcome: 'done', message: `Removed the worktree ${o.worktree}, ${branchText}, and finished the child.${unsettled}` };
     },
 
     async link(entry, workId) {
@@ -495,6 +497,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       const held = recordOf(o);
       if (held) return held.item.id === workId ? { outcome: 'linked', message: 'It is already on that work.' } : { outcome: 'refused', message: `${o.childId} is already on work ${held.item.id}.` };
       if (!deps.pathExists(o.worktree)) return { outcome: 'refused', message: 'That child is finished: its worktree is gone.' };
+      if (!sameProject(item, o.repo)) return { outcome: 'refused', message: OTHER_PROJECT };
       const baseCommit = await branchCreatedAt(o.repo, o.branch, git);
       const spawnKey = `link:${o.childId}:${o.worktree}`;
       const id = workerIdOf(workId, spawnKey);
@@ -513,8 +516,11 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         },
       });
       if (added.outcome !== 'applied') return { outcome: 'refused', message: added.outcome === 'refused' ? added.reason : 'The work record could not be written.' };
-      // It was not just launched: with nothing to observe, say it is unknown.
-      if (!rowOf(entry) && !entry.live) work.record(workId, { type: 'certainty', workerId: id, certainty: 'unknown' });
+      // It was not just launched, and with nothing to observe it must not stay busy for good: idle, and unknown.
+      if (!rowOf(entry) && !entry.live) {
+        work.record(workId, { type: 'execution', workerId: id, signal: 'turn-ended' });
+        work.record(workId, { type: 'certainty', workerId: id, certainty: 'unknown' });
+      }
       await work.refresh(workId);
       return { outcome: 'linked', message: `Linked ${o.childId} to work ${workId}.` };
     },
@@ -536,7 +542,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         if (!decision.ok) continue;
         const record = settleRecord(o, facts, false, 'failed');
         const removed = await removeChildWorktree(c, { registered: facts.registered, clean: false, deleteBranch: decision.deleteBranch }, git).catch(() => undefined);
-        if (record && removed) finishImplicit(record);
+        if (record && removed) finishRecord(record, facts);
         deps.log(`child conversation ${o.childId} never started; removed its clean worktree`);
         finished.push(o.childId);
       }
@@ -544,7 +550,25 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
     },
   };
 
-  /** Write what is about to be removed into the child's worker, if it has one. */
+  async function deliver(entry: ChildEntry, text: string): ReturnType<ChildConversations['send']> {
+    const h = entry.live;
+    if (h && h.lifecycle !== 'ended' && h.lifecycle !== 'error') {
+      if (!h.canSend) return h.readOnlyReason ? { outcome: 'unsupported', reason: h.readOnlyReason } : { outcome: 'stale' };
+      return { outcome: await h.send(text) };
+    }
+    if (entry.recorded) return { outcome: 'unsupported', reason: 'No conversation of this child can be found (its launch was interrupted). Start it again with aw child spawn --work.' };
+    try {
+      await deps.resumeAndSend(entry.key, text);
+      return { outcome: 'applied' };
+    } catch (error) {
+      return { outcome: 'unsupported', reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /**
+   * Before a removal: the child's worker is stopped, and what git shows now is
+   * written while the branch still exists. A discard is not written here.
+   */
   function settleRecord(o: ChildOrigin, facts: DoneFacts, discard: boolean, signal: 'stopped' | 'failed' = 'stopped') {
     const record = recordOf(o);
     if (!record) return undefined;
@@ -553,17 +577,30 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
     const found = integrationFrom(facts, worker.baseCommit);
     // A clean branch with no commits has nothing to lose, merged or not.
     const lost = discard && (facts.dirty.length > 0 || (found !== 'none' && facts.merged !== true));
-    const integration = lost ? 'discarded' : found;
-    if (integration && integration !== worker.integration && worker.integration !== 'discarded') {
-      // Only the owner discards; only the daemon says what git shows.
-      work.record(item.id, { type: 'integration', workerId: worker.workerId, integration }, lost ? { kind: 'agent', agentId: item.ownerAgentId } : { kind: 'daemon' });
+    if (!lost && found && found !== worker.integration && worker.integration !== 'discarded') {
+      work.record(item.id, { type: 'integration', workerId: worker.workerId, integration: found });
     }
-    return record;
+    return { item, worker, lost };
   }
 
-  function finishImplicit({ item, worker }: { item: WorkItem; worker: Worker }) {
+  /**
+   * After a removal that succeeded: a discard is now true, and a finished
+   * implicit item closes. Returns what to add to the message when whether the
+   * work was merged is still open.
+   */
+  function finishRecord({ item, worker, lost }: { item: WorkItem; worker: Worker; lost: boolean }, facts: DoneFacts): string {
+    if (lost && worker.integration !== 'discarded') {
+      // Only the owner discards.
+      work.record(item.id, { type: 'integration', workerId: worker.workerId, integration: 'discarded' }, { kind: 'agent', agentId: item.ownerAgentId });
+    }
+    work.closeFinished(item.id);
     const now = work.store.get(item.id)?.workers.find((w) => w.workerId === worker.workerId);
-    if (!now) return;
-    work.closeImplicit(item.id, now.execution === 'failed' ? 'failed' : now.integration === 'discarded' ? 'cancelled' : 'completed');
+    if (now?.integration !== 'pending' || facts.merged !== true) return '';
+    return ` Git cannot say whether its work was merged${facts.head ? ` (its branch was at ${facts.head.slice(0, 12)})` : ''}; record it with aw work update ${item.id} --merged ${worker.workerId} --commit <sha in ${facts.defaultBranch ?? 'the default branch'}>.`;
+  }
+
+  /** A work item has one repository (contract invariant 3). */
+  function sameProject(item: WorkItem, repo: string): boolean {
+    return item.project.kind === 'global' || item.project.kind === 'unknown' || item.projectId === projectId(work.projectRef(repo));
   }
 }

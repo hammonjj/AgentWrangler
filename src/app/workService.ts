@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import { checkoutFor } from '../core/checkout';
-import { inspectChildWorktree, integrationFrom, nodeGit, type GitExec } from '../core/childWorktree';
+import { inspectChildWorktree, integrationFrom, nodeGit, type DoneFacts, type GitExec } from '../core/childWorktree';
 import type { ControlWorkDetail, ControlWorkUpdateResult } from '../core/control/protocol';
 import type { SessionHandle } from '../core/session/sessionHandle';
 import type { SessionExecutors } from '../core/session/sessionExecutors';
@@ -67,6 +67,8 @@ export interface WorkUpdate {
   evidence?: { summary: string; result: Evidence['result']; commit?: string; workerId?: string };
   /** A worker whose unmerged or uncommitted work is given up. Records it; removes nothing. */
   discard?: string;
+  /** A worker whose merge git cannot see by itself, with a commit in the default branch that holds it. */
+  merged?: { workerId: string; commit: string };
   state?: Exclude<WorkState, 'planned'>;
   verification?: VerificationState;
   close?: Disposition;
@@ -76,6 +78,9 @@ export interface WorkUpdate {
 }
 
 export type WorkUpdateResult = ControlWorkUpdateResult;
+
+/** How long a session may lag behind a send or a launch before what it shows is believed. */
+export const UNSEEN_GRACE_MS = 15_000;
 
 /** Whether a child origin is this worker's. A linked older child has no `workerId` in it. */
 export function isWorkerOrigin(o: ChildOrigin, w: Worker): boolean {
@@ -128,33 +133,95 @@ export function createWorkService(deps: WorkServiceDeps) {
     if (s && s.sessionId !== w.sessionId) record(workId, { type: 'session-linked', workerId: w.workerId, sessionId: s.sessionId });
   };
 
-  /** Bring an item's workers up to what their sessions show now. */
+  /** A turn began: what was checked or verified before it no longer describes the work. */
+  const turnStarted = (workId: string, workerId: string, at: number = now()): void => {
+    store.apply(workId, [event(workId, { kind: 'daemon' }, { type: 'execution', workerId, signal: 'turn-started' }, randomUUID(), at)]);
+  };
+
+  /**
+   * Bring an item's workers up to what their sessions show now. A waiting prompt
+   * is a turn still going. A turn nobody saw (typed in the UI, over before this
+   * look) shows as session activity newer than what the record last took.
+   */
   const observe = (workId: string): void => {
-    for (const w of store.get(workId)?.workers ?? []) {
+    for (const { workerId } of store.get(workId)?.workers ?? []) {
+      const worker = () => store.get(workId)!.workers.find((x) => x.workerId === workerId)!;
+      let w = worker();
       const s = sessionFor(w);
       link(workId, w, s);
-      const status = rowFor(w, s)?.status;
-      if (status === undefined || status === 'blocked') continue;
-      const working = status === 'busy' || status === 'stuck';
-      if (working && w.execution !== 'running') record(workId, { type: 'execution', workerId: w.workerId, signal: 'turn-started' });
-      else if (!working && (w.execution === 'launching' || w.execution === 'running' || w.execution === 'blocked' || w.execution === 'rate-limited')) record(workId, { type: 'execution', workerId: w.workerId, signal: 'turn-ended' });
-      else if (w.certainty === 'unknown') record(workId, { type: 'certainty', workerId: w.workerId, certainty: 'exact' });
+      const row = rowFor(w, s);
+      if (!row) {
+        // Nothing can see it. That is not a failure or a finished turn, only unknown.
+        const live = s?.live && s.live.lifecycle !== 'ended' && s.live.lifecycle !== 'error';
+        if (!live && BUSY_EXECUTIONS.has(w.execution) && w.certainty !== 'unknown' && now() - w.executionAt > UNSEEN_GRACE_MS) {
+          record(workId, { type: 'certainty', workerId, certainty: 'unknown' });
+        }
+        continue;
+      }
+      const working = row.status === 'busy' || row.status === 'stuck' || row.status === 'blocked';
+      const activity = Math.max(row.turnStartedAt ?? 0, row.lastActivityAt ?? 0);
+      // A finished worker (its worktree gone) can do no more work.
+      const newer = activity > w.executionAt && (w.worktree === undefined || deps.pathExists(w.worktree));
+      if (working) {
+        if (newer) turnStarted(workId, workerId, activity);
+        else if (!BUSY_EXECUTIONS.has(w.execution) || w.execution === 'launching') turnStarted(workId, workerId);
+      } else {
+        if (newer) turnStarted(workId, workerId, activity);
+        // Just sent, and the session has not moved since: its row has not caught up yet.
+        else if (BUSY_EXECUTIONS.has(w.execution) && row.status !== 'ended' && activity < w.executionAt && now() - w.executionAt < UNSEEN_GRACE_MS) continue;
+        if (BUSY_EXECUTIONS.has(worker().execution)) record(workId, { type: 'execution', workerId, signal: 'turn-ended' });
+      }
+      w = worker();
+      if (w.certainty === 'unknown') record(workId, { type: 'certainty', workerId, certainty: 'exact' });
     }
   };
 
-  /** `observe`, plus whether each branch is merged, read from git. */
-  const refresh = async (workId: string): Promise<void> => {
-    observe(workId);
+  /** What git shows for each branch. Reads only, so a command can check and write with nothing in between. */
+  const gather = async (workId: string): Promise<Map<string, DoneFacts>> => {
+    const out = new Map<string, DoneFacts>();
     for (const w of store.get(workId)?.workers ?? []) {
-      if (!w.branch || !w.repo || !w.worktree || w.integration === 'discarded') continue;
+      if (!w.branch || !w.repo || !w.worktree) continue;
       const facts = await inspectChildWorktree({ repoRoot: w.repo, path: w.worktree, branch: w.branch }, git).catch(() => undefined);
+      if (facts) out.set(w.workerId, facts);
+    }
+    return out;
+  };
+
+  /** Write what `gather` found, then what the sessions show: a newer turn wins over a merge. */
+  const settle = (workId: string, found: ReadonlyMap<string, DoneFacts>): void => {
+    for (const w of store.get(workId)?.workers ?? []) {
+      const facts = found.get(w.workerId);
       const integration = facts && integrationFrom(facts, w.baseCommit);
-      // Read again: it may have moved while git ran.
-      const current = store.get(workId)?.workers.find((x) => x.workerId === w.workerId);
-      if (integration && current && current.integration !== integration && current.integration !== 'discarded') {
+      if (integration && integration !== w.integration && w.integration !== 'discarded') {
         record(workId, { type: 'integration', workerId: w.workerId, integration });
       }
     }
+    observe(workId);
+  };
+
+  /** `observe`, plus whether each branch is merged, read from git. */
+  const refresh = async (workId: string): Promise<void> => settle(workId, await gather(workId));
+
+  /**
+   * Whether the commit an owner names can stand for a worker's merged work, when
+   * git alone cannot say (branch removed by hand, or no known base). It must be
+   * in the default branch, come after the worker's base, and contain the branch
+   * if that still exists.
+   */
+  const proveMerged = async (w: Worker, commit: string): Promise<{ sha: string; into: string } | { error: string }> => {
+    if (!w.branch || !w.repo || !w.worktree) return { error: 'That worker has no branch.' };
+    const facts = await inspectChildWorktree({ repoRoot: w.repo, path: w.worktree, branch: w.branch }, git);
+    const into = facts.defaultBranch;
+    if (!into) return { error: 'There is no main or master branch to check against.' };
+    if (facts.dirty.length > 0) return { error: 'Its worktree has uncommitted changes, which are not merged.' };
+    const parsed = await git(['rev-parse', '--verify', '--quiet', `${commit}^{commit}`], w.repo);
+    if (parsed.code !== 0) return { error: `There is no commit ${commit} in that repository.` };
+    const sha = parsed.stdout.trim();
+    const contains = async (older: string, newer: string) => (await git(['merge-base', '--is-ancestor', older, newer], w.repo!)).code === 0;
+    if (!(await contains(sha, `refs/heads/${into}`))) return { error: `${commit} is not in ${into}.` };
+    if (w.baseCommit && (sha === w.baseCommit || !(await contains(w.baseCommit, sha)))) return { error: `${commit} is not newer than the commit this worker started from.` };
+    if (facts.head && !(await contains(facts.head, sha))) return { error: `${w.branch} has commits that ${commit} does not contain.` };
+    return { sha, into };
   };
 
   const detail = (item: WorkItem): ControlWorkDetail => ({
@@ -173,15 +240,26 @@ export function createWorkService(deps: WorkServiceDeps) {
     record(workId, { type: 'close', disposition: ending === 'completed' ? 'accepted' : 'abandoned' }, actor);
   };
 
+  /** An implicit item ends once its workers are finished and nothing of theirs is unsettled. */
+  const closeFinished = (workId: string): void => {
+    const item = store.get(workId);
+    const done = (w: Worker) => !BUSY_EXECUTIONS.has(w.execution) && w.integration !== 'pending' && !(w.worktree && deps.pathExists(w.worktree));
+    if (!item?.implicit || item.workers.length === 0 || !item.workers.every(done)) return;
+    const last = item.workers[item.workers.length - 1];
+    closeImplicit(workId, last.execution === 'failed' ? 'failed' : last.integration === 'discarded' ? 'cancelled' : 'completed');
+  };
+
   return {
     store,
     now,
     event,
     record,
+    turnStarted,
     sessionFor,
     observe,
     refresh,
     closeImplicit,
+    closeFinished,
 
     create(ownerAgentId: string, input: { objective: string; title?: string; criteria?: readonly string[]; createKey: string; folder?: string; implicit?: boolean }) {
       return store.create({
@@ -217,16 +295,38 @@ export function createWorkService(deps: WorkServiceDeps) {
     async update(workId: string, update: WorkUpdate, actor: WorkActor): Promise<WorkUpdateResult | undefined> {
       const seen = store.get(workId);
       if (!seen) return undefined;
-      // Checked against what the caller saw, before refreshing moves the version itself.
-      if (update.expectedVersion !== undefined && update.expectedVersion !== seen.version) {
-        return { outcome: 'stale', message: `The work changed since version ${update.expectedVersion}; read it again.`, work: detail(seen) };
+      // Everything slow first. From the version check to the write nothing else can run.
+      const found = await gather(workId);
+      let proof: { workerId: string; sha: string; into: string } | undefined;
+      let unproven: string | undefined;
+      if (update.merged) {
+        const worker = store.get(workId)?.workers.find((w) => w.workerId === update.merged!.workerId);
+        const checked = worker ? await proveMerged(worker, update.merged.commit) : { error: 'This work has no such worker.' };
+        if ('error' in checked) unproven = checked.error;
+        else proof = { workerId: worker!.workerId, ...checked };
       }
-      await refresh(workId);
+      const current = store.get(workId);
+      if (!current) return undefined;
+      // Against what the caller saw, before this command's own refresh moves the version.
+      if (update.expectedVersion !== undefined && update.expectedVersion !== current.version) {
+        return { outcome: 'stale', message: `The work changed since version ${update.expectedVersion}; read it again.`, work: detail(current) };
+      }
+      settle(workId, found);
+      if (unproven) return { outcome: 'refused', message: unproven, work: detail(store.get(workId)!) };
+      const merging = proof && store.get(workId)!.workers.find((w) => w.workerId === proof.workerId)!;
+      if (merging && (BUSY_EXECUTIONS.has(merging.execution) || merging.integration === 'discarded')) {
+        return { outcome: 'refused', message: BUSY_EXECUTIONS.has(merging.execution) ? 'That worker is still working.' : 'That work was discarded.', work: detail(store.get(workId)!) };
+      }
       const bodies: WorkEventBody[] = [];
       if (update.criteria) bodies.push({ type: 'criteria', criteria: update.criteria });
       if (update.evidence) {
         const e = update.evidence;
         bodies.push({ type: 'evidence', kind: e.result === 'none' ? 'note' : 'check', result: e.result, summary: e.summary, ...(e.commit ? { commit: e.commit } : {}), ...(e.workerId ? { workerId: e.workerId } : {}) });
+      }
+      if (proof) {
+        // The claim is the caller's, so it is kept as their note; `merged` itself is what git confirmed.
+        bodies.push({ type: 'evidence', kind: 'note', result: 'none', summary: `Merged: ${proof.sha.slice(0, 12)} is in ${proof.into}.`, commit: proof.sha, workerId: proof.workerId });
+        bodies.push({ type: 'integration', workerId: proof.workerId, integration: 'merged' });
       }
       if (update.discard) bodies.push({ type: 'integration', workerId: update.discard, integration: 'discarded' });
       if (update.state) bodies.push({ type: 'work-state', state: update.state });
@@ -234,18 +334,19 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (update.close) bodies.push({ type: 'close', disposition: update.close });
       const at = now();
       const requestId = update.requestId ?? randomUUID();
-      const result = store.apply(workId, bodies.map((body) => event(workId, actor, body, requestId, at)));
+      const byDaemon = (body: WorkEventBody) => proof !== undefined && body.type === 'integration' && body.integration === 'merged';
+      const result = store.apply(workId, bodies.map((body) => event(workId, byDaemon(body) ? { kind: 'daemon' } : actor, body, requestId, at)));
       if (result.outcome === 'missing') return undefined;
       const outcome = result.outcome === 'applied' || result.outcome === 'refused' ? result.outcome : 'unchanged';
       const message = result.outcome === 'refused' ? result.reason : outcome === 'applied' ? 'Updated.' : 'Nothing to change.';
-      return { outcome, message, work: detail(result.item) };
+      if (outcome === 'applied') closeFinished(workId);
+      return { outcome, message, work: detail(store.get(workId) ?? result.item) };
     },
 
-    /** Link the current session id of every open worker. */
+    /** Keep open records current as sessions change: their ids, and turns as they start and end. */
     syncSessions(): void {
       for (const item of store.list) {
-        if (item.closeout.status !== 'open') continue;
-        for (const w of item.workers) link(item.id, w, sessionFor(w));
+        if (item.closeout.status === 'open') observe(item.id);
       }
     },
 

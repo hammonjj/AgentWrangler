@@ -646,6 +646,8 @@ export interface ControlWorkUpdateParams extends ControlWorkRefParams {
   evidence?: { summary: string; result: 'passed' | 'failed' | 'none'; commit?: string; workerId?: string };
   /** A worker whose unmerged work is given up (`workerId`). Nothing on disk is removed. */
   discard?: string;
+  /** A worker whose merge git cannot see by itself, and a commit in the default branch that holds it. */
+  merged?: { workerId: string; commit: string };
   state?: 'active' | 'completed' | 'failed' | 'cancelled';
   verification?: 'unverified' | 'verified' | 'rejected';
   close?: 'accepted' | 'abandoned';

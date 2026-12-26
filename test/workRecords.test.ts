@@ -16,7 +16,7 @@ import { agentShellRefusal, parseArgs } from '../src/cli/args';
 import { formatChildList, formatWork } from '../src/cli/format';
 import { createAccessGate, type AccessAuditRecord } from '../src/core/access';
 import { RPC_UNAUTHORIZED } from '../src/core/control/protocol';
-import { ControlError } from '../src/core/control/server';
+import { ControlError, workUpdateParams } from '../src/core/control/server';
 import { JsonStore } from '../src/core/jsonStore';
 import { WorkStore } from '../src/core/workStore';
 import { childOrigin } from '../src/shared/childConversations';
@@ -57,7 +57,8 @@ const PARENT = { 'agent-a': { provider: 'claude' as const, sessionId: 'parent-a'
 /** The machine: what survives a daemon restart (files, records) is outside `daemon()`. */
 function world() {
   const records: Record_[] = [];
-  const rows = new Map<string, { status: string }>();
+  /** As the store shows a session: its status, and when it last did anything. */
+  const rows = new Map<string, { status: string; at: number }>();
   const launches: { provider: Provider; cwd: string; origin: unknown }[] = [];
   const sent: string[] = [];
   const audit: AccessAuditRecord[] = [];
@@ -77,7 +78,7 @@ function world() {
         records.push({ sessionId, provider: request.provider, cwd: request.cwd, origin: request.origin, updatedAt: ++clock });
         const handle = { provider: request.provider, sessionId, origin: request.origin, lifecycle: 'running', canSend: true, send: async (t: string) => (sent.push(t), 'applied' as const), snapshot: () => ({}) };
         handles.push(handle);
-        rows.set(`${request.provider}:${sessionId}`, { status: 'busy' });
+        rows.set(`${request.provider}:${sessionId}`, { status: 'busy', at: ++clock });
         return handle;
       },
     } as never;
@@ -87,7 +88,7 @@ function world() {
       sessions: [],
       get: (key: string) => {
         const r = rows.get(key);
-        return r ? ({ key, status: r.status, lastActivityAt: clock, title: 'Synthetic', cwd: repo } as never) : key.endsWith(':parent-a') || key.endsWith(':parent-b') ? ({ key, cwd: repo, status: 'waiting' } as never) : undefined;
+        return r ? ({ key, status: r.status, lastActivityAt: r.at, title: 'Synthetic', cwd: repo } as never) : key.endsWith(':parent-a') || key.endsWith(':parent-b') ? ({ key, cwd: repo, status: 'waiting' } as never) : undefined;
       },
     };
     const work = createWorkService({
@@ -108,7 +109,7 @@ function world() {
       launchDefaults: { request: (provider: Provider, cwd: string, extra: object) => ({ provider, cwd, ...extra }) } as never,
       work,
       pathExists: (p) => fs.existsSync(p),
-      stopSession: async (key) => (rows.set(key, { status: 'ended' }), 'stopped'),
+      stopSession: async (key) => (rows.has(key) ? (rows.set(key, { status: 'ended', at: rows.get(key)!.at }), 'stopped') : 'gone'),
       resumeAndSend: async () => undefined,
       log: () => undefined,
     });
@@ -128,7 +129,8 @@ const code = async (p: Promise<unknown> | (() => unknown)) =>
       () => 'ok',
       (e: unknown) => (e instanceof ControlError ? e.code : String(e)),
     );
-const finishTurns = (w: ReturnType<typeof world>) => w.rows.forEach((r) => (r.status = 'waiting'));
+const setRows = (w: ReturnType<typeof world>, status: string) => w.rows.forEach((r) => Object.assign(r, { status, at: ++clock }));
+const finishTurns = (w: ReturnType<typeof world>) => setRows(w, 'waiting');
 
 describe.each(['claude', 'codex'] as const)('a %s child on a work item', (provider) => {
   it('is recorded before its worktree, grouped by work id, and stays in history after done', async () => {
@@ -328,7 +330,203 @@ describe('ownership', () => {
   });
 });
 
+/** One child of one explicit work item, its turn over, checked and verified. */
+async function verifiedWork(provider: Provider = 'claude') {
+  const w = world();
+  const d = w.daemon();
+  const id = d.backend.workCreate({ origin: a, objective: 'checked work' }).work.id;
+  const spawned = await d.backend.childSpawn({ origin: a, prompt: 'do it', provider, workId: id });
+  finishTurns(w);
+  const check = () => d.backend.workUpdate({ origin: a, ref: id, evidence: { summary: 'ran it', result: 'passed' } });
+  const verify = () => d.backend.workUpdate({ origin: a, ref: id, verification: 'verified' });
+  await check();
+  expect(await verify()).toMatchObject({ outcome: 'applied', work: { work: { verification: 'verified' } } });
+  return { w, d, id, spawned, check, verify };
+}
+
+describe('verification never survives newer work', () => {
+  it.each(['claude', 'codex'] as const)('a message sent to a %s child ends it, even if nobody looks before the turn is over', async (provider) => {
+    const { w, d, id, spawned, verify } = await verifiedWork(provider);
+    await d.backend.childSend({ origin: a, ref: spawned.child.childId, text: 'one more thing' });
+    expect(d.store.get(id)).toMatchObject({ verification: { state: 'unverified' }, workers: [{ execution: 'running' }] });
+    // The row has not caught up with the send: still busy as far as the record goes.
+    expect((await d.backend.workRead({ origin: a, ref: id })).work.workers[0].execution).toBe('running');
+    finishTurns(w);
+    expect(await verify()).toMatchObject({ outcome: 'refused', work: { work: { verification: 'unverified' } } });
+  });
+
+  it('a turn typed in the UI, begun and over unseen, ends it', async () => {
+    const { w, d, id, check, verify } = await verifiedWork();
+    finishTurns(w); // Newer activity, the same status.
+    expect(await verify()).toMatchObject({ outcome: 'refused' });
+    expect(d.store.get(id)!.verification.state).toBe('unverified');
+    await check();
+    expect(await verify()).toMatchObject({ outcome: 'applied' });
+  });
+
+  it('a session change brings the stored record up to date without anyone reading', async () => {
+    const { w, d, id } = await verifiedWork();
+    setRows(w, 'busy');
+    d.work.syncSessions();
+    expect(d.store.get(id)).toMatchObject({ verification: { state: 'unverified' }, workers: [{ execution: 'running' }] });
+  });
+});
+
+describe('a prompt waiting is a turn still going', () => {
+  it('an idle worker stopped at a permission prompt cannot be completed, verified, discarded or closed', async () => {
+    const { w, d, id, spawned, check, verify } = await verifiedWork();
+    setRows(w, 'blocked');
+    await check();
+    expect(await verify()).toMatchObject({ outcome: 'refused' });
+    for (const change of [{ state: 'completed' as const }, { discard: spawned.workerId }, { state: 'cancelled' as const, close: 'abandoned' as const }]) {
+      expect(await d.backend.workUpdate({ origin: a, ref: id, ...change })).toMatchObject({ outcome: 'refused' });
+    }
+    expect(d.store.get(id)).toMatchObject({ state: 'active', workers: [{ execution: 'running' }] });
+  });
+});
+
+describe('merged work whose branch was removed by hand', () => {
+  const removeByHand = (worktree: string, branch: string) => {
+    git(repo, 'worktree', 'remove', worktree);
+    git(repo, 'branch', '-d', branch);
+  };
+
+  it('stays pending until a commit git confirms is named, and is then merged, never discarded', async () => {
+    const w = world();
+    const d = w.daemon();
+    const base = git(repo, 'rev-parse', 'HEAD').trim();
+    const r = await d.backend.childSpawn({ origin: a, prompt: 'by hand' });
+    commit(r.child.worktree, 'work');
+    finishTurns(w);
+    git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', r.child.branch);
+    removeByHand(r.child.worktree, r.child.branch);
+    const done = await d.backend.childDone({ origin: a, ref: r.child.childId });
+    expect(done).toMatchObject({ outcome: 'done' });
+    expect(done.message).toContain('--merged');
+    expect(d.store.get(r.workId!)).toMatchObject({ closeout: { status: 'open' }, workers: [{ integration: 'pending' }] });
+
+    git(repo, 'branch', 'elsewhere', base);
+    git(repo, 'switch', '-q', 'elsewhere');
+    commit(repo, 'never merged');
+    const stray = git(repo, 'rev-parse', 'HEAD').trim();
+    git(repo, 'switch', '-q', 'main');
+    for (const sha of [base, stray, 'abcdef0']) {
+      expect(await d.backend.workUpdate({ origin: a, ref: r.workId!, merged: { workerId: r.workerId!, commit: sha } })).toMatchObject({ outcome: 'refused' });
+    }
+    const head = git(repo, 'rev-parse', 'main').trim();
+    const out = await d.backend.workUpdate({ origin: a, ref: r.workId!, merged: { workerId: r.workerId!, commit: head } });
+    expect(out).toMatchObject({ outcome: 'applied', work: { disposition: 'accepted', work: { integration: 'merged', closeout: 'closed' } } });
+    expect(out.work.evidence).toMatchObject([{ kind: 'note', source: 'agent-review', commit: head }]);
+  });
+
+  it('a branch still holding commits the named one lacks is not merged', async () => {
+    const w = world();
+    const d = w.daemon();
+    const r = await d.backend.childSpawn({ origin: a, prompt: 'still there' });
+    commit(r.child.worktree, 'unmerged work');
+    commit(repo, 'something else on main');
+    finishTurns(w);
+    const main = git(repo, 'rev-parse', 'main').trim();
+    expect(await d.backend.workUpdate({ origin: a, ref: r.workId!, merged: { workerId: r.workerId!, commit: main } })).toMatchObject({ outcome: 'refused' });
+    expect(d.store.get(r.workId!)!.workers[0].integration).toBe('pending');
+  });
+
+  it('a linked child with no known base can be resolved the same way', async () => {
+    const w = world();
+    const worktree = path.join(root, 'proj-child-old');
+    git(repo, 'worktree', 'add', '-q', '-b', 'child/old', worktree);
+    w.records.push({ sessionId: 'old-session', provider: 'claude', cwd: worktree, updatedAt: 1, origin: childOrigin({ agentId: 'agent-a', childId: 'old', parent: a, worktree, branch: 'child/old', repo }) });
+    commit(worktree, 'old work');
+    git(repo, 'reflog', 'expire', '--expire=all', '--all');
+    const d = w.daemon();
+    const id = d.backend.workCreate({ origin: a, objective: 'adopt it' }).work.id;
+    await d.backend.workLink({ origin: a, ref: id, child: 'old' });
+    const [worker] = d.store.get(id)!.workers;
+    expect(worker.baseCommit).toBeUndefined();
+    git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', 'child/old');
+    expect((await d.backend.workRead({ origin: a, ref: id })).work.integration).toBe('pending');
+    const head = git(repo, 'rev-parse', 'main').trim();
+    expect(await d.backend.workUpdate({ origin: a, ref: id, merged: { workerId: worker.workerId, commit: head } })).toMatchObject({ outcome: 'applied', work: { work: { integration: 'merged' } } });
+  });
+});
+
+describe('a worker nothing can see, and stopping one', () => {
+  it('a vanished row leaves it unknown, not running for sure, and stop settles it', async () => {
+    const w = world();
+    const d = w.daemon();
+    const r = await d.backend.childSpawn({ origin: a, prompt: 'vanishes' });
+    d.handles.splice(0);
+    w.rows.clear();
+    clock += 60_000;
+    expect((await d.backend.workRead({ origin: a, ref: r.workId! })).work.workers[0]).toMatchObject({ execution: 'running', certainty: 'unknown' });
+    expect(await d.backend.childStop({ origin: a, ref: r.child.childId })).toEqual('nothing');
+    expect(d.store.get(r.workId!)!.workers[0].execution).toBe('stopped');
+    expect(await d.backend.workUpdate({ origin: a, ref: r.workId!, state: 'completed' })).toMatchObject({ outcome: 'applied' });
+  });
+
+  it('stopping a running worker records it', async () => {
+    const w = world();
+    const d = w.daemon();
+    const r = await d.backend.childSpawn({ origin: a, prompt: 'stop me' });
+    await d.backend.childStop({ origin: a, ref: r.child.childId, force: true });
+    expect(d.store.get(r.workId!)!.workers[0].execution).toBe('stopped');
+  });
+
+  it('after a restart, a saved session nothing has reattached yet is unknown, never failed', async () => {
+    const w = world();
+    const d = w.daemon();
+    const r = await d.backend.childSpawn({ origin: a, prompt: 'not back yet' });
+    w.records.splice(0);
+    w.rows.clear();
+    const next = w.daemon();
+    next.children.reconcile();
+    expect(next.store.get(r.workId!)).toMatchObject({ closeout: { status: 'open' }, workers: [{ execution: 'running', certainty: 'unknown' }] });
+  });
+});
+
+describe('writes are checked and made together', () => {
+  it('two commands against one version: one applies, one is stale', async () => {
+    const w = world();
+    const d = w.daemon();
+    const r = await d.backend.childSpawn({ origin: a, prompt: 'raced' });
+    finishTurns(w);
+    const { version } = (await d.backend.workRead({ origin: a, ref: r.workId! })).work;
+    const both = await Promise.all(['one', 'two'].map((summary) => d.backend.workUpdate({ origin: a, ref: r.workId!, evidence: { summary, result: 'passed' }, expectedVersion: version })));
+    expect(both.map((o) => o.outcome).sort()).toEqual(['applied', 'stale']);
+    expect(d.store.get(r.workId!)!.evidence).toHaveLength(1);
+  });
+
+  it('nothing is recorded as discarded until the removal succeeds', async () => {
+    const w = world();
+    const d = w.daemon();
+    const r = await d.backend.childSpawn({ origin: a, prompt: 'locked' });
+    commit(r.child.worktree, 'unmerged');
+    finishTurns(w);
+    git(repo, 'worktree', 'lock', r.child.worktree);
+    await expect(d.backend.childDone({ origin: a, ref: r.child.childId, discard: true })).rejects.toThrow('refused');
+    expect(d.store.get(r.workId!)).toMatchObject({ closeout: { status: 'open' }, workers: [{ integration: 'pending' }] });
+    git(repo, 'worktree', 'unlock', r.child.worktree);
+    expect(await d.backend.childDone({ origin: a, ref: r.child.childId, discard: true })).toMatchObject({ outcome: 'done' });
+    expect(d.store.get(r.workId!)).toMatchObject({ state: 'cancelled', closeout: { disposition: 'abandoned' }, workers: [{ integration: 'discarded' }] });
+  });
+});
+
 describe('older children', () => {
+  it('cannot be linked to work of another project', async () => {
+    const w = world();
+    const other = path.join(root, 'other');
+    fs.mkdirSync(other);
+    git(other, 'init', '-q', '-b', 'main');
+    commit(other, 'init');
+    const worktree = path.join(root, 'proj-child-old');
+    git(repo, 'worktree', 'add', '-q', '-b', 'child/old', worktree);
+    w.records.push({ sessionId: 'old-session', provider: 'claude', cwd: worktree, updatedAt: 1, origin: childOrigin({ agentId: 'agent-a', childId: 'old', parent: a, worktree, branch: 'child/old', repo }) });
+    const d = w.daemon();
+    const id = d.backend.workCreate({ origin: a, objective: 'elsewhere', folder: other }).work.id;
+    expect(await d.backend.workLink({ origin: a, ref: id, child: 'old' })).toMatchObject({ outcome: 'refused' });
+    expect(d.store.get(id)!.workers).toEqual([]);
+  });
+
   async function legacy(w: ReturnType<typeof world>) {
     const worktree = path.join(root, 'proj-child-old');
     git(repo, 'worktree', 'add', '-q', '-b', 'child/old', worktree);
@@ -376,7 +574,11 @@ describe('aw work and aw child spawn: the command line', () => {
       json: false,
     });
     expect(parseArgs(['work', 'link', 'w-1', 'kid'])).toEqual({ kind: 'workLink', ref: 'w-1', child: 'kid', json: false });
-    for (const bad of [['work'], ['work', 'update', 'w-1'], ['work', 'update', 'w-1', '--state', 'done'], ['work', 'update', 'w-1', '--passed'], ['work', 'link', 'w-1'], ['work', 'show', 'w-1', '--all']]) {
+    expect(parseArgs(['work', 'update', 'w-1', '--merged', 'wk-1', '--commit', 'abc1234'])).toMatchObject({ change: { merged: { workerId: 'wk-1', commit: 'abc1234' } } });
+    expect(workUpdateParams({ ref: 'w-1', merged: { workerId: 'wk-1', commit: 'abc1234' } })).toMatchObject({ merged: { commit: 'abc1234' } });
+    expect(() => workUpdateParams({ ref: 'w-1', merged: { workerId: 'wk-1', commit: '--output' } })).toThrow(ControlError);
+    expect(parseArgs(['work', 'update', 'w-1', '--merged', 'wk-1'])).toHaveProperty('error');
+    for (const bad of [['work'],['work', 'update', 'w-1'], ['work', 'update', 'w-1', '--state', 'done'], ['work', 'update', 'w-1', '--passed'], ['work', 'link', 'w-1'], ['work', 'show', 'w-1', '--all']]) {
       expect(parseArgs(bad)).toHaveProperty('error');
     }
     const cmd = parseArgs(['work', 'list']);

@@ -197,7 +197,8 @@ Usage:
                             --verification verified|rejected|unverified,
                             --evidence <text> [--passed|--failed] [--commit <sha>] [--worker <id>],
                             --criteria <c> (replaces), --discard <workerId>,
-                            --close accepted|abandoned, --version <n>
+                            --close accepted|abandoned, --version <n>,
+                            --merged <workerId> --commit <sha> (a merge git cannot see by itself)
   aw work link <id> <child>  put an older child, which has no work record, on a work item
   aw job add <name…> --at HH:MM --prompt "<text>"   create a scheduled job. It is created OFF:
                             you review and turn it on in Jobs (#/jobs); nothing runs before
@@ -648,6 +649,7 @@ export interface WorkChange {
   criteria?: string[];
   evidence?: { summary: string; result: 'passed' | 'failed' | 'none'; commit?: string; workerId?: string };
   discard?: string;
+  merged?: { workerId: string; commit: string };
   expectedVersion?: number;
 }
 
@@ -656,7 +658,7 @@ const WORK_OPTIONS: Record<string, Record<string, boolean>> = {
   create: { '--title': true, '--criteria': true, '--folder': true, '--agent': true, '--key': true, '--json': false },
   list: { '--all': false, '--json': false },
   show: { '--json': false },
-  update: { '--state': true, '--verification': true, '--close': true, '--criteria': true, '--evidence': true, '--passed': false, '--failed': false, '--commit': true, '--worker': true, '--discard': true, '--version': true, '--json': false },
+  update: { '--state': true, '--verification': true, '--close': true, '--criteria': true, '--evidence': true, '--passed': false, '--failed': false, '--commit': true, '--worker': true, '--discard': true, '--merged': true, '--version': true, '--json': false },
   link: { '--json': false },
 };
 
@@ -728,7 +730,11 @@ export function parseWork(tail: readonly string[]): Command | { error: string } 
   if (bad) return { error: bad };
   if (flags.has('--passed') && flags.has('--failed')) return { error: 'aw work update: give --passed or --failed, not both.' };
   const summary = values.get('--evidence');
-  if (summary === undefined && (flags.has('--passed') || flags.has('--failed') || values.has('--commit') || values.has('--worker'))) {
+  const merged = values.get('--merged');
+  if (merged !== undefined && (!values.has('--commit') || summary !== undefined)) {
+    return { error: 'aw work update: --merged <workerId> takes --commit <sha>, and not --evidence.' };
+  }
+  if (summary === undefined && (flags.has('--passed') || flags.has('--failed') || values.has('--worker') || (values.has('--commit') && merged === undefined))) {
     return { error: 'aw work update: --passed, --failed, --commit and --worker go with --evidence.' };
   }
   const version = values.get('--version');
@@ -740,6 +746,7 @@ export function parseWork(tail: readonly string[]): Command | { error: string } 
     ...(criteria.length ? { criteria } : {}),
     ...(summary !== undefined ? { evidence: { summary, result: flags.has('--passed') ? 'passed' : flags.has('--failed') ? 'failed' : 'none', ...opt('commit', '--commit'), ...opt('workerId', '--worker') } } : {}),
     ...opt('discard', '--discard'),
+    ...(merged !== undefined ? { merged: { workerId: merged, commit: values.get('--commit')! } } : {}),
   };
   if (Object.keys(change).length === 0) return { error: 'aw work update: nothing to change.' };
   return { kind: 'workUpdate', ref, change: { ...change, ...(version !== undefined ? { expectedVersion: Number(version) } : {}) }, json };

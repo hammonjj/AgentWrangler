@@ -688,8 +688,16 @@ export function workUpdateParams(p: Record<string, unknown>): ControlWorkUpdateP
     const workerId = optionalId(e.workerId, 'evidence.workerId');
     evidence = { summary, result, ...(commit ? { commit } : {}), ...(workerId ? { workerId } : {}) };
   }
+  let merged: ControlWorkUpdateParams['merged'];
+  if (p.merged !== undefined) {
+    const m = (p.merged && typeof p.merged === 'object' ? p.merged : {}) as Record<string, unknown>;
+    const workerId = optionalId(m.workerId, 'merged.workerId');
+    const commit = optionalId(m.commit, 'merged.commit');
+    if (!workerId || !commit || commit.startsWith('-')) throw new ControlError(RPC_INVALID_PARAMS, 'merged needs a workerId and a commit');
+    merged = { workerId, commit };
+  }
   if (p.expectedVersion !== undefined && !Number.isInteger(p.expectedVersion)) throw new ControlError(RPC_INVALID_PARAMS, 'expectedVersion must be a whole number');
-  if (!criteria && !state && !verification && !close && !discard && !evidence) throw new ControlError(RPC_INVALID_PARAMS, 'nothing to change');
+  if (!criteria && !state && !verification && !close && !discard && !evidence && !merged)throw new ControlError(RPC_INVALID_PARAMS, 'nothing to change');
   return {
     ...workParams(p),
     ref: ref(p),
@@ -698,6 +706,7 @@ export function workUpdateParams(p: Record<string, unknown>): ControlWorkUpdateP
     ...(verification ? { verification } : {}),
     ...(close ? { close } : {}),
     ...(discard ? { discard } : {}),
+    ...(merged ? { merged } : {}),
     ...(evidence ? { evidence } : {}),
     ...(p.expectedVersion !== undefined ? { expectedVersion: p.expectedVersion as number } : {}),
     ...(requestId ? { requestId } : {}),

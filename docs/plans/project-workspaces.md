@@ -131,6 +131,15 @@ check that counts.
 reports `merged` only when the branch has moved past `baseCommit` and is in the default branch;
 a branch still at `baseCommit` with a clean tree is `none`.
 
+Git cannot say when the branch was removed by hand, or when the base is unknown; the worker stays
+`pending`. The owner or the user then names a commit (`work.update` `merged`): the daemon records
+`merged` only if that commit is in the default branch, is newer than `baseCommit` when known, and
+contains the branch if it still exists, and keeps the claim as a note. With the branch gone this
+rests on the caller having named the right commit.
+
+A turn is taken to have started when a message is sent through `aw child`, and when a session shows
+activity newer than the record's last signal; a session waiting on a prompt is busy.
+
 **Closeout** needs a terminal work state, no busy worker and no `pending` integration. `accepted`
 also needs `completed` and no open decision. It does not need `verified`: the record shows what
 verification it had, and there is no mandatory ceremony.
