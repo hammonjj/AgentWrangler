@@ -117,6 +117,7 @@ Busy means `launching`, `running`, `blocked` or `rate-limited`. A terminal item 
 |---|---|
 | `turn-started` | verification back to `unverified`; a `merged` worker back to `pending` |
 | `worker-added` | work `active`; verification `unverified` |
+| `criteria` (owner, user; not when closed) | verification `unverified`; older checks stop counting |
 | `failed`, `stopped` | withdraws that worker's open prompts |
 | `close` | withdraws open decisions |
 
