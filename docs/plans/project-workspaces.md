@@ -1,0 +1,306 @@
+# Project workspaces: contracts (#238, epic #237)
+
+A **project** is derived from a folder. A **durable agent** (#179) is who you talk to. A **work
+item** is what an agent was asked to get done. A **worker** is one attempt at it, usually a child
+conversation (#198). This document is the contract the other tickets build on. The code is pure
+TypeScript in `src/shared/`, so the browser imports the DTOs without any daemon module. Nothing
+here depends on `src/orchestration`, which #199 removes.
+
+| File | Holds | Built on by |
+|---|---|---|
+| `projects.ts` | project identity, default agent | #240, #242 |
+| `workItems.ts` | records, ids, stored-record parser, pruning | #242, #249 |
+| `workEvents.ts` | events, actors, `applyWorkEvent` | #243, #252 |
+| `dispatch.ts` | telling an agent about its work | #247 |
+| `projectViews.ts` | wire DTOs and counts | #240, #245, #246, #248 |
+| `sync.ts` | epoch and revision envelope, types only | #241, #244, #246 |
+| `stableId.ts` | deterministic ids | all |
+
+Nothing uses these yet. The one change to existing behaviour is that a child origin may now carry
+`workItemId` and `workerId`.
+
+## 1. Invariants
+
+| # | Invariant |
+|---|---|
+| 1 | The daemon alone writes work records and dispatches. Browsers and `aw` ask. |
+| 2 | An actor is derived by the daemon from where a request came from, never from the request body. |
+| 3 | A work item has one owning durable agent and one project, both fixed at creation. They are independent: a Global agent may own work in any repository. |
+| 4 | A worker's identity is `workerId`. Session ids, child slugs and branches are attributes of it. |
+| 5 | Intent is persisted before any side effect: the worker before its worktree, the dispatch before `send`. |
+| 6 | No axis moves because another did, except as section 4 lists. |
+| 7 | A worker's own report is never verification. |
+| 8 | Missing information is shown as unknown. It is never read as success or failure. |
+| 9 | Unmerged or dirty work is removed only by an explicit `discarded` from the owner or the user. |
+| 10 | Distinct agents stay distinct, including several on one folder. |
+
+## 2. Project identity
+
+The key is the **main repository's real path**, hashed: `p-<16 hex>`. `global` and `unknown` are
+literal ids.
+
+| Existing helper | What it returns | Use for the key |
+|---|---|---|
+| `checkout.checkoutFor(dir).repoRoot` | main repository root, also from a linked worktree (not realpathed) | **Yes**: realpath the result |
+| `checkout.projectNameFor` | basename of that root | No: two clones collide. Still the table's label |
+| `checkout.checkoutRootFor` | the linked worktree's root when in one | No |
+| `childWorktree.repoRootOf` | `git rev-parse --show-toplevel`: the worktree's root | No. `ChildOrigin.repo` comes from it, so **it can be a worktree**: run it through `checkoutFor` first (`ProjectFacts.recorded`) |
+
+| Case | Project |
+|---|---|
+| Subfolder or linked worktree of a repository | the repository |
+| Folder outside git | that folder. Each subfolder is its own |
+| Repository at the home folder | ignored; the folder itself |
+| Global agent, or the global scratch folder | `global` |
+| No cwd | `unknown` |
+| `git init` later | same id (the path alone is hashed) |
+| Repository moved or renamed | a **new** project. Old work keeps its old id and path and lists under the old label; agents need their folder edited. No automatic re-link |
+| Submodule | its own root |
+
+A work item's `projectId` is recorded and never re-derived.
+
+**Default agent.** The user's stored choice while that agent is unarchived and in the project;
+otherwise the only unarchived agent of the project; otherwise none, and the UI asks and stores the
+answer. Never by recency or name. Several agents on one `scope.dir` are all listed.
+
+**Routes** (#240 implements): `#/p/<projectId>` and `#/p/<projectId>/a/<agentId>`. Neither holds a
+session id, so both survive resume and compaction. `#/c/<key>` and the other routes stay.
+
+## 3. The axes
+
+| Axis | Lives on | Values | Who moves it |
+|---|---|---|---|
+| Conversation availability | agent, derived, not stored | `empty` `ready` `busy` `needs-you` `missing` | the current conversation's status only |
+| Work state | item | `planned` `active` `completed` `failed` `cancelled` | owner, user |
+| Worker execution | worker | `launching` `running` `idle` `blocked` `rate-limited` `reported` `failed` `stopped` | daemon; `report` by the worker |
+| Certainty | worker | `exact` `estimated` `unknown` | daemon |
+| Verification | item | `unverified` `verified` `rejected` | owner, user |
+| Integration | worker; item derives | `none` `pending` `merged` `discarded` | daemon (`none` `pending` `merged`, from git); owner, user (`discarded`) |
+| Closeout | item | `open`, `closed` as `accepted` or `abandoned` | owner, user |
+| Human decision | item | `open` `answered` `withdrawn` | daemon (mirrored prompts); owner raises, user answers `review` and `merge` |
+
+## 4. Transitions
+
+**Work state**
+
+| From | Event | To | Condition |
+|---|---|---|---|
+| `planned` | `worker-added` | `active` | |
+| `planned`, `active` | `work-state completed` | `completed` | no busy worker |
+| `planned`, `active` | `work-state failed` / `cancelled` | same name | |
+| `completed`, `failed`, `cancelled` | `work-state active` | `active` | not closed |
+
+Busy means `launching`, `running`, `blocked` or `rate-limited`. A terminal item takes no new worker.
+
+**Worker execution**
+
+| Signal | Allowed from | To |
+|---|---|---|
+| `worker-added` | (new) | `launching` |
+| `turn-started` | any | `running` |
+| `turn-ended`, `backgroundTasks` 0 | `launching` `running` `idle` `blocked` `rate-limited` | `idle` |
+| `turn-ended`, `backgroundTasks` above 0 | same | `running` |
+| `ask-raised` | those, and `reported` | `blocked` |
+| `ask-resolved` | `blocked` with no other open ask | `running` |
+| `rate-limited` | `launching` `running` `idle` `blocked` | `rate-limited` |
+| `report` | any | `reported` |
+| `failed` | any but `reported` | `failed` |
+| `stopped` | any but `reported`, `failed` | `stopped` |
+
+- `idle` is a finished turn, not a finished assignment.
+- `stopped` means someone stopped it. An idle-stopped or parked host, a daemon restart and a lost
+  link are **not** `stopped` or `failed`: emit nothing, or `certainty unknown`.
+
+**Other side effects** (the whole list)
+
+| Event | Also does |
+|---|---|
+| `turn-started` | verification back to `unverified`; a `merged` worker back to `pending` |
+| `worker-added` | work `active`; verification `unverified` |
+| `failed`, `stopped` | withdraws that worker's open prompts |
+| `close` | withdraws open decisions |
+
+**Verification.** `verified` needs: no busy worker; at least one `passed` check newer than the last
+turn start whose source is not `worker-report`; no `failed` one. Evidence source comes from the
+actor (`user`, `agent-review`, `daemon-observed`, `worker-report`), so a worker cannot write a
+check that counts.
+
+**Integration.** `git merge-base --is-ancestor` is also true of a branch with no commits. The daemon
+reports `merged` only when the branch has moved past `baseCommit` and is in the default branch;
+a branch still at `baseCommit` with a clean tree is `none`.
+
+**Closeout** needs a terminal work state, no busy worker and no `pending` integration. `accepted`
+also needs `completed` and no open decision. It does not need `verified`: the record shows what
+verification it had, and there is no mandatory ceremony.
+
+## 5. Events
+
+| Property | Rule |
+|---|---|
+| Id | `workEventId(workId, type, subject, sourceKey)`. `sourceKey` is unique at the source: prompt id, turn or message id, command client id, commit. Never a session id |
+| Duplicate | id in `appliedEventIds` (last 500): `duplicate`, no change |
+| Order | each worker axis keeps the source time of its newest signal; older is `stale`. Equal times apply in arrival order, and the table above decides |
+| Late facts | a late report is kept as evidence without moving execution; `ask-resolved` before `ask-raised` records the resolution, so the raise opens nothing |
+| Commands | may carry `expectedVersion`; a mismatch is `stale` |
+| Result | `applied`, `duplicate`, `stale` or `refused` with a reason. Only `applied` changes the item and `version` |
+
+**Restart.** Turn-end callbacks are lost when the daemon restarts, for both providers. #243 keeps
+`Worker.watermark` (last message or turn id read) and, at start, reads each open worker's
+transcript or rollout from there, emitting events with the same source keys, so overlap is
+harmless. A worker nothing can see gets `certainty unknown`.
+
+**Spawn** (#242). `spawnKey` is minted by the caller (`aw`) per request and reused on retry;
+`workerId = workerId(workId, spawnKey)`.
+
+1. Choose slug, branch, path and base commit (split `createChildWorktree` into plan and create).
+2. Apply and persist `worker-added` with all of them.
+3. `git worktree add`, launch with `workItemId` and `workerId` in the origin, send the prompt.
+4. `session-linked` once the session id is known.
+
+| At restart, a `launching` worker has | Action |
+|---|---|
+| a session | `session-linked`, carry on |
+| a worktree, no session | orphan: show it, `failed`; never delete it, the owner discards or retries |
+| neither | `failed`, integration `none` |
+
+A `child/*` worktree that no record names (from before this) stays as it is and is listed as
+unfiled. A second spawn with a known `spawnKey` returns the first worker.
+
+**Every new spawn is filed.** With no `--work`, the daemon creates an `implicit` item keyed by the
+spawn key, so idempotency and history do not depend on the agent opting in. `aw child done`
+completes and closes an implicit item. History after `done` is the worker record (branch, session
+id, reports, evidence), not the worktree, so `list` must read records and stop hiding children
+whose worktree is gone. A child id can be reused after `done`: look children up by `childId` only
+among open items.
+
+## 6. Authorization
+
+| Actor | How the daemon knows | May |
+|---|---|---|
+| user | the owner principal (browser; `aw` outside an agent conversation) | work state, verification, discard, evidence, answer `review` and `merge`, close |
+| owning agent | the calling conversation is held by `ownerAgentId` (`holderOf`) | the same except answering decisions; raise `review` and `merge` |
+| worker | the calling conversation's child origin names the `workerId` | `report` and evidence about itself |
+| daemon | its own observations | launch, session, execution, certainty, prompts, `none`/`pending`/`merged` |
+| another agent | | nothing; refused and audited |
+
+`applyWorkEvent` enforces this; it is not a substitute for `authorize`. #242 adds `work.read`
+(read) and `work.write` (mutate) to `core/access.ts`, with a `work` resource whose `agentId` is the
+owner, scoped as the child actions are; #243 adds `work.report` for a child's own conversation,
+which today has no principal of its own. Prompts are still answered only through
+`src/app/approvals.ts`; a decision record mirrors the prompt and grants nothing. #249 enforces
+policy at admission of `worker-added`.
+
+## 7. Telling the agent (#247)
+
+`send` answering `applied` means handed over, not received. Claude drops a repeated message UUID
+in its session host only; Codex takes `clientUserMessageId` and drops nothing; `gone` says nothing
+about arrival.
+
+| From | Signal | To |
+|---|---|---|
+| `pending` | `send-started` (persisted first) | `sending` |
+| `sending` | `send-applied` / `send-refused` / `send-ambiguous` | `accepted` / `pending` / `unknown` |
+| `accepted` | `send-ambiguous` | `unknown` |
+| `pending` `sending` `accepted` `unknown` | `seen-in-transcript` | `received` |
+| `received` | `turn-ended` | `consumed` |
+| `sending` `accepted` `unknown` | `proven-absent` | `pending` |
+| `pending` `unknown` | `drop` | `dropped` |
+
+After a restart every `sending` is `send-ambiguous`; `sending`, `accepted` and `unknown` are then
+looked up by `messageId` in the target's transcript. `proven-absent` needs both absence there and
+no live process that could still hold it. Without that proof it stays `unknown`, is shown, and is
+never resent automatically.
+
+| The agent | Pending dispatches | Already sent, unconfirmed |
+|---|---|---|
+| starts a fresh conversation, or changes harness or folder | wait, then go to the new current conversation | reconciled against the old `target`; never resent to the new one |
+| has no conversation | held. An event never starts one | |
+| is archived | held, visible; sent after unarchiving. Workers are not stopped | reconciled as usual |
+| is deleted | dropped. Work items stay, listed as unowned; only the user can act | reconciled, then dropped |
+
+Events are never lost by holding: the items and their decisions stay visible to the user.
+
+## 8. Freshness (types only; #241 owns behaviour)
+
+`SyncStamp {epoch, revision}`: a random epoch per daemon start, and a revision that rises with each
+change to a projection. A client sends `SyncHave` (the stamp it applied, per scope) and gets
+`unchanged` or a `snapshot`, each with `observedAt` on the daemon's clock. Within an epoch a lower
+revision is discarded; a different epoch replaces everything. `version` on a work item is a
+separate, persisted thing: it guards commands, not rendering.
+
+## 9. Storage and migration
+
+| Data | Where | Bound |
+|---|---|---|
+| Work items | `state.json`, `agentWrangler.workItems`, read fresh before each write, as `DurableAgentStore` does | open items never dropped; 200 closed (`pruneWorkItems`) |
+| Default agents | `agentWrangler.projectAgents` | one per project |
+| Event journal and dispatches | #243 and #247 choose a file beside `state.json` | must keep anything not `consumed` or `dropped` |
+
+- No migration step. Missing keys are empty. Durable agent and registry records are unchanged.
+- Older children have no `workItemId`: they work as in #198, counted as unfiled.
+- Parsers drop an unidentifiable record and read a bad part as the less certain value.
+- **Trap for #249:** `editAgent` and `parseStoredAgents` rebuild an agent field by field, and
+  `parseChildOrigin` does the same. A new field is silently dropped unless added to each. Store
+  policy under its own key, keyed by agent id, or add it to both and test the round trip.
+
+## 10. Wire
+
+`ProjectView` and `WorkItemView` (`projectViews.ts`). Counts are the daemon's; `needsYou` counts
+the same prompts the Inbox shows, so the two are never added.
+
+```json
+{
+  "id": "p-4c1f0a9b2d3e5f61",
+  "kind": "repo",
+  "label": "proj",
+  "agents": [{ "id": "agent-a", "name": "Lead", "role": "Ships the app", "provider": "claude", "availability": "ready", "currentKey": "claude:1111" }],
+  "defaultAgentId": "agent-a",
+  "counts": { "activeWork": 1, "runningWorkers": 1, "unknownWorkers": 0, "needsYou": 0 }
+}
+```
+
+```json
+{
+  "id": "w-9a0b1c2d3e4f5061",
+  "projectId": "p-4c1f0a9b2d3e5f61",
+  "ownerAgentId": "agent-a",
+  "title": "Fix the login test",
+  "objective": "Fix the login test",
+  "criteria": ["npm test passes"],
+  "state": "active",
+  "verification": "unverified",
+  "integration": "pending",
+  "closeout": "open",
+  "openDecisions": [],
+  "workers": [{ "workerId": "wk-0123456789abcdef", "childId": "fix-login-test", "attempt": 1, "provider": "codex", "branch": "child/fix-login-test", "worktree": "/Users/test/proj-child-fix-login-test", "execution": "reported", "certainty": "exact", "integration": "pending", "key": "codex:2222", "since": 1800000000000, "report": { "summary": "Fixed the selector; tests pass for me", "at": 1800000000000 } }],
+  "updatedAt": 1800000000000,
+  "version": 6
+}
+```
+
+Control methods for #242 to add: `work.create` (with a create key), `work.list`, `work.read`,
+`work.update` (criteria, state, verification, evidence, close), and `child.spawn` gains `workId`
+and `spawnKey`. #243 adds `work.report`.
+
+## 11. Who owns which files
+
+| Ticket | Owns | Must not touch |
+|---|---|---|
+| #240 navigation | `src/shared/appRoutes.ts`, `src/webview/workbench/*`, `src/webview/dashboard/*` project rail, project decoration in `src/ui/dashboardHost.ts` | work records, child spawn |
+| #242 persistence | `src/core/workStore.ts` (new), `src/app/childConversations.ts`, `src/core/childWorktree.ts`, `src/core/access.ts`, `src/core/control/protocol.ts`, `src/cli/*`, wiring in `src/app/createApp.ts` | webviews |
+| #241 freshness (after #239) | `src/core/web/*`, `src/webview/webshim/*`, `src/webview/relayLoader/*`, behaviour around `sync.ts` | work and project modules |
+
+`createApp.ts` and `dashboardHost.ts` are shared: keep edits to wiring, merge #242 first where both
+change. A change to any contract file in this document's first table is its own small commit, so
+the others can take it early. #240 can start against `projectViews` with no work items.
+
+## Deliberately left out
+
+- Persistence, control methods, CLI, UI and any change to how children run.
+- Autonomy, budget, concurrency and merge policy (#249).
+- Which events wake an agent, batching, cooldowns, follow-through (#247).
+- Client freshness states and stamp comparison (#241), deltas (#246).
+- Worker steering and cancel commands (#252): they are actions; their results are the events here.
+- Plans, task graphs, routing, reviewers, several owners per item, ownership transfer.
+- Re-linking a moved repository; more than one repository per project.
+- Cross-item dependencies.

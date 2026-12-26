@@ -27,6 +27,9 @@ export interface ChildOrigin {
   worktree: string;
   branch: string;
   repo: string;
+  /** The work item and worker record it is (#238), so the link survives resumes. Absent on older children. */
+  workItemId?: string;
+  workerId?: string;
 }
 
 export function childOrigin(o: Omit<ChildOrigin, 'kind'>): ChildOrigin {
@@ -48,7 +51,9 @@ export function parseChildOrigin(origin: unknown): ChildOrigin | undefined {
   if (!agentId || !childId || !worktree || !branch || !repo) return undefined;
   const parent = p && (p.provider === 'claude' || p.provider === 'codex') && str(p.sessionId) ? { provider: p.provider as SessionProvider, sessionId: p.sessionId as string } : undefined;
   if (!parent) return undefined;
-  return { kind: 'child', agentId, childId, parent, worktree, branch, repo };
+  const workItemId = str(o.workItemId);
+  const workerId = str(o.workerId);
+  return { kind: 'child', agentId, childId, parent, worktree, branch, repo, ...(workItemId ? { workItemId } : {}), ...(workerId ? { workerId } : {}) };
 }
 
 /**
