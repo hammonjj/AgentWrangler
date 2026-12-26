@@ -12,6 +12,7 @@ import { subagentSteps } from '../claude/subagentSteps';
 import { transcriptPathFor } from '../claude/transcriptHistory';
 import { sessionRef, type AccessRequest, type ActionName, type BoundAccess, type ResourceRef } from '../core/access';
 import { runInRequest } from '../core/requestScope';
+import { noteSnapshotBuild } from '../core/web/snapshotTiming';
 import type { TaskBadge } from '../shared/orchestration/taskView';
 import type { MissionOp, MissionsSnapshot } from '../shared/orchestration/missionView';
 import { displayTitle, GLOBAL_PROJECT_DIR, type AgentSession, type HookHealth, type ProjectDTO } from '../shared/model';
@@ -232,6 +233,7 @@ export class DashboardHost {
 
   private async pushSnapshotAsync(): Promise<void> {
     const seq = ++this.snapshotSeq;
+    const startedAt = Date.now();
     const raw = this.store.sessions;
     const livePids = raw
       .filter((s) => s.provider === 'claude' && s.status !== 'ended' && s.pid !== undefined)
@@ -317,6 +319,7 @@ export class DashboardHost {
       jobs: this.jobs?.views(),
       inbox: readInboxSettings(this.settings),
     };
+    noteSnapshotBuild(msg, Date.now() - startedAt);
     void this.webview.postMessage(msg);
   }
 

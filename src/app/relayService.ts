@@ -63,7 +63,7 @@ export interface RelayServiceOptions {
   host: HostServices;
   devices: WebDeviceStore;
   /** Told how each traced batch went (#190). */
-  tracer?: InteractionTracer;
+  tracer?: Pick<InteractionTracer, 'relayBatch'>;
   /** `dist/webview`: the files a remote tab's page is made of. */
   webviewDir: string;
   /** Hand a remote tab to its own `browserConnections`. */

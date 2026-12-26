@@ -26,6 +26,7 @@ import {
   silenceVerdict,
   type RelayItem,
 } from '../../shared/relay';
+import { bootMark } from '../common/bootMark';
 
 /** How long the daemon has to answer a connect, once it is posted, before the Mac counts as unreachable. */
 const OPEN_TIMEOUT_MS = 12_000;
@@ -73,8 +74,10 @@ export class RelayConnection {
     if (this.closed) return;
     const now = Date.now();
     const verdict = silenceVerdict(now, this.lastHeard, this.probedAt, this.probeWindowMs);
-    if (verdict === 'dead') this.end(`${this.probeWhy}: no answer (quiet ${Math.round((now - this.lastHeard) / 1000)} s)`);
-    else if (verdict === 'probe') this.probe(now, RELAY_SILENCE_PROBE_MS, 'silent');
+    if (verdict === 'dead') {
+      bootMark('probe.dead');
+      this.end(`${this.probeWhy}: no answer (quiet ${Math.round((now - this.lastHeard) / 1000)} s)`);
+    } else if (verdict === 'probe') this.probe(now, RELAY_SILENCE_PROBE_MS, 'silent');
   };
   /** The user is back (shown, focused, unfrozen, online again): find out now whether the link lived. */
   private readonly onReturn = () => {
@@ -118,6 +121,7 @@ export class RelayConnection {
       });
     });
     channel.on('broadcast', { event: RELAY_EVENT_FRAME }, (m) => {
+      if (this.probedAt !== undefined && this.probedAt >= this.lastHeard) bootMark('probe.ok');
       this.lastHeard = Date.now();
       this.receive(m.payload);
     });
@@ -143,12 +147,14 @@ export class RelayConnection {
       // supabase-js reports a join it gave up on, but a join waiting on its socket coming back may wait longer.
       const joinTimer = setTimeout(() => this.end('relay-unreachable'), JOIN_TIMEOUT_MS);
       await joined.finally(() => clearTimeout(joinTimer));
+      bootMark('relay.joined');
       // Over REST: the lobby is the daemon's to sit on; a device only posts its request there.
       const lobby = this.client.channel(lobbyTopic(this.uid), { config: { private: true } });
       const r = await lobby.httpSend(RELAY_EVENT_CONNECT, await sealConnect(this.device.key, this.device.deviceId, this.uid, id, Date.now()));
       void this.client.removeChannel(lobby);
       if (!r.success) throw new Error(r.status === 401 || r.status === 403 ? 'not-owner' : 'relay-unreachable');
       if (this.closed) throw new Error('closed');
+      bootMark('relay.connectSent');
       // From the connect, not from the start: a join that waited on supabase-js rejoining after a
       // sleep used up the window, and the daemon's `open` came just after the tab had given up,
       // leaving the daemon a tab nobody answered for two minutes.
@@ -190,6 +196,7 @@ export class RelayConnection {
     this.probedAt = now;
     this.probeWindowMs = windowMs;
     this.probeWhy = why;
+    bootMark('probe.sent');
     this.send({ k: 'ping' }, true);
     this.armProbeTimer(windowMs);
   }
@@ -272,7 +279,9 @@ export class RelayConnection {
     this.inbound = this.inbound.then(async () => {
       if (this.closed || !this.codec) return;
       const part = parseSealedPart(raw);
+      const startedAt = performance.now();
       const items = part ? await this.codec.open(part) : undefined;
+      bootMark('decode', performance.now() - startedAt);
       if (!items) return this.end('refused');
       const rest: RelayItem[] = [];
       let close: Extract<RelayItem, { k: 'close' }> | undefined;
@@ -280,6 +289,7 @@ export class RelayConnection {
         if (i.k === 'open') {
           this.build = i.build;
           this.vapid = i.vapid;
+          bootMark('relay.open');
           this.opened?.(i.build);
           this.opened = undefined;
         } else if (i.k === 'asset') this.assetListener?.(i);
