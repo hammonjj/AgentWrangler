@@ -15,7 +15,7 @@ import type {
 import { decodedBytes, IMAGE_MEDIA_TYPES, MAX_IMAGE_BYTES } from '../../shared/conversation';
 import { describeDictation, spliceDictation } from '../../shared/dictationText';
 import { renderMarkdown as mdToHtml } from '../../shared/markdown';
-import type { ConversationToHost, HostToConversation } from '../../shared/messages';
+import type { ConversationToHost, DashboardToHost, HostToConversation, HostToDashboard } from '../../shared/messages';
 import { displayTitle, messageTimeTitle, STATUS_LABEL, type SessionDTO, type SessionStatus } from '../../shared/model';
 import {
   assessmentChipTitle,
@@ -59,6 +59,9 @@ import { trackTouch } from '../common/phone';
 import { CONV_NARROW_PX, isNarrowWidth } from '../../shared/phoneLayout';
 import { announceConversation } from '../common/shellBus';
 import { createMemoryStrip } from './agentMemory';
+import { createAgentHeader } from './agentHeader';
+import type { AgentHeaderView } from '../../shared/agentHeader';
+import { agentIdOfDraftKey } from '../../shared/durableAgents';
 import { createHandoffCard } from './handoff';
 import { mountUpNext } from './upNext';
 import { mountShortcuts } from './shortcuts';
@@ -107,6 +110,7 @@ const MODES: { value: PermissionModeName; label: string }[] = [
 
 const app = document.getElementById('convApp')!;
 app.innerHTML = `
+<div id="agentHdr" hidden></div>
 <div id="hdr">
   <span id="pill" class="pill"></span>
   <span id="ttl"></span>
@@ -1198,7 +1202,7 @@ function followAfterAnswer(): void {
 
 let pillBase = '';
 function setStatus(status: SessionStatus, estimated: boolean, uncertain?: string): void {
-  pill.className = `pill st-${status}${uncertain ? ' unknown' : ''}`;
+  pill.className = `pill st-${status}${uncertain ? ' unknown' : ''}${estimated ? ' estimated' : ''}`;
   // §8: `~` estimated, `?` unknown (a host reconnecting), never a guess.
   pill.textContent = uncertain ? `? ${STATUS_LABEL[status]}` : estimated ? `~ ${STATUS_LABEL[status]}` : STATUS_LABEL[status];
   pillBase = uncertain
@@ -1222,13 +1226,15 @@ function setMeta(session: SessionDTO): void {
   document.getElementById('findtoggle')!.hidden = activeProvider !== 'claude';
   (notch as HTMLButtonElement).disabled = activeProvider !== 'claude';
   notch.textContent = activeProvider === 'claude' ? 'Load earlier messages' : 'Earlier messages not shown';
-  ttl.textContent = displayTitle(session);
+  // An agent with nothing to continue is titled with its own name, which the header already says.
+  ttl.textContent = header && agentIdOfDraftKey(session.key) !== undefined ? 'New conversation' : displayTitle(session);
   meta.textContent = [session.projectName, session.gitBranch !== 'HEAD' ? session.gitBranch : undefined, session.name]
     .filter(Boolean)
     .join(' · ');
   // The handoff card follows the session: it shows for a finished turn and hides while it works (#208).
   handoffCwd = session.cwd;
-  handoff.set(session);
+  // An agent with nothing to continue has no finished turn to hand off (#245).
+  handoff.set(agentIdOfDraftKey(session.key) === undefined ? session : undefined);
 
   // A classified rate-limit stoppage (#75): which window, and its reported
   // reset time when the source gave one. Shown even mid-turn — the session
@@ -1402,8 +1408,69 @@ function setBusy(next: boolean): void {
   if (busy === next) return;
   busy = next;
   sendBtn.textContent = pendingSend ? 'Cancel queued send' : next ? 'Stop' : 'Send';
-  sendBtn.title = next ? 'Interrupt what Claude is doing (Enter still queues a message)' : 'Send this message';
+  setSendTitle();
   sendBtn.classList.toggle('stop', next);
+}
+
+/** Stop ends this conversation's reply and nothing else (#245). */
+function setSendTitle(): void {
+  const who = activeProvider === 'codex' ? 'Codex' : 'Claude';
+  const workers = header ? ' Workers it started keep running.' : '';
+  sendBtn.title = busy ? `Stop this reply: interrupts ${who} here.${workers} (Enter still queues a message)` : 'Send this message';
+}
+
+// ---- the durable agent's header (#245) ----
+
+const table = paneApi('dashboard');
+/** The *Make current* this pane is waiting to hear a refusal of. */
+let makingCurrent: string | undefined;
+table.onMessage((body) => {
+  const m = body as HostToDashboard;
+  if (m.type !== 'agentResult' || m.requestId !== makingCurrent) return;
+  makingCurrent = undefined;
+  if (m.error) note(m.error);
+});
+const agentHeader = createAgentHeader(document.getElementById('agentHdr')!, {
+  open: (sessionKey) => post({ type: 'openAttempt', sessionKey }),
+  newConversation: (id) => {
+    table.post({ type: 'agentNewConversation', id } satisfies DashboardToHost);
+    // Shown from here: a phone's table may not be listening. The old conversation keeps running.
+    table.post({ type: 'openAgent', id } satisfies DashboardToHost);
+  },
+  makeCurrent: (id, key) => {
+    makingCurrent = `head-${Date.now().toString(36)}`;
+    table.post({ type: 'agentMakeCurrent', id, key, requestId: makingCurrent } satisfies DashboardToHost);
+    table.post({ type: 'openAgent', id } satisfies DashboardToHost);
+  },
+});
+let header: AgentHeaderView | undefined;
+/** The driven session's composer, when the pane has one: its turn is newer than any snapshot. */
+let turnState: { queued: number } | undefined;
+/** Messages accepted while a turn ran; the CLI only counts them when that turn ends. */
+let sentWhileBusy = 0;
+let rowStatus: SessionStatus | undefined;
+
+function queuedCount(): number {
+  if (turnState) return turnState.queued + sentWhileBusy;
+  // A terminal's session that is mid-turn: the send waits for it to finish.
+  return pendingSend && caps?.adoptOnSend && (rowStatus === 'busy' || rowStatus === 'stuck' || rowStatus === 'blocked') ? 1 : 0;
+}
+
+/** The header and the composer's queue chip, after anything they read has changed. */
+function syncTurn(): void {
+  const queued = queuedCount();
+  queuedEl.hidden = queued === 0;
+  queuedEl.textContent = `${queued} queued`;
+  agentHeader.turn(turnState ? { busy } : undefined, queued);
+}
+
+function setAgentHeader(next: AgentHeaderView | undefined): void {
+  header = next;
+  // Only for the current conversation does the header speak for the session's own status.
+  app.classList.toggle('agent-chat', next?.shown === 'current');
+  agentHeader.set(next);
+  setSendTitle();
+  syncTurn();
 }
 
 /**
@@ -1415,7 +1482,9 @@ function setBusy(next: boolean): void {
  */
 function clearComposer(): void {
   setBusy(false);
-  queuedEl.hidden = true;
+  turnState = undefined;
+  sentWhileBusy = 0;
+  syncTurn();
 }
 
 let slashCommands: string[] = [];
@@ -1429,8 +1498,10 @@ function setComposer(c: ComposerState): void {
   selectEffort(c.effort);
   setBusy(c.busy);
   sendBtn.disabled = false; // sends queue behind a running turn, so never blocked
-  queuedEl.hidden = c.queued === 0;
-  queuedEl.textContent = c.queued === 1 ? '1 queued' : `${c.queued} queued`;
+  // Once the turn is over, or the CLI has counted them, what was sent meanwhile is its count.
+  if (!c.busy || c.queued !== (turnState?.queued ?? 0)) sentWhileBusy = 0;
+  turnState = { queued: c.queued };
+  syncTurn();
 }
 
 function setBanner(next: ConversationCapabilities): void {
@@ -2800,7 +2871,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) keepDraft();
 });
 /** `quick`: a chip or an offered reply sent it, so the draft in the box is not the message and stays. */
-let pendingSend: { id: string; text: string; session: string; quick?: true } | undefined;
+let pendingSend: { id: string; text: string; session: string; quick?: true; whileBusy?: boolean } | undefined;
 
 // One-click replies (#231): the agent's offers and the pinned chips.
 const shortcuts = mountShortcuts(document.getElementById('offers')!, document.getElementById('replyChips')!, {
@@ -2821,11 +2892,12 @@ const shortcuts = mountShortcuts(document.getElementById('offers')!, document.ge
 function sendQuick(text: string): void {
   if (pendingSend || !caps?.canSend) return;
   const requestId = String(Date.now());
-  pendingSend = { id: requestId, text, session: activeSession, quick: true };
+  pendingSend = { id: requestId, text, session: activeSession, quick: true, whileBusy: busy };
   post({ type: 'send', requestId, sessionKey: activeSession, text });
   sendBtn.textContent = 'Cancel queued send';
   msgEl.readOnly = true;
   shortcuts.refresh();
+  syncTurn();
 }
 
 function sendMessage(): void {
@@ -2835,11 +2907,12 @@ function sendMessage(): void {
   // An image or a file on its own is a real message; only all being empty is a no-op.
   if (!text && attachments.length === 0) return;
   const requestId = String(Date.now());
-  pendingSend = { id: requestId, text: msgEl.value, session: activeSession };
+  pendingSend = { id: requestId, text: msgEl.value, session: activeSession, whileBusy: busy };
   post({ type: 'send', requestId, sessionKey: activeSession, text, images: attachments.length > 0 ? attachments : undefined });
   sendBtn.textContent = 'Cancel queued send';
   msgEl.readOnly = true;
   shortcuts.refresh();
+  syncTurn();
   return;
 }
 
@@ -3269,7 +3342,9 @@ vscodeApi.onMessage((body) => {
       if (pendingSend?.id !== m.requestId) break;
       const sentSession = pendingSend.session;
       const quick = pendingSend.quick === true;
+      if (!m.error && pendingSend.whileBusy && busy && turnState && sentSession === activeSession) sentWhileBusy++;
       pendingSend = undefined;
+      syncTurn();
       msgEl.readOnly = false;
       shortcuts.refresh();
       if (sentSession !== activeSession) { if (!m.error && !quick) dropDraft(sentSession); break; }
@@ -3310,6 +3385,10 @@ vscodeApi.onMessage((body) => {
       blocksEl.innerHTML = '';
       currentWork = undefined;
       notch.hidden = !m.truncated;
+      turnState = undefined;
+      sentWhileBusy = 0;
+      rowStatus = m.session.status;
+      setAgentHeader(m.agentHeader);
       setMeta(m.session);
       convWait = m.wait ?? m.session.wait;
       setStatus(m.session.status, m.caps.estimated, m.session.statusUncertain);
@@ -3377,10 +3456,15 @@ vscodeApi.onMessage((body) => {
         vscodeApi.setState({ key: activeSession });
         announceConversation({ key: activeSession, previous });
       }
+      rowStatus = m.session.status;
       setMeta(m.session);
       setStatus(m.session.status, m.caps.estimated, m.session.statusUncertain);
       setCaps(m.caps);
       setBanner(m.caps);
+      syncTurn();
+      break;
+    case 'agentHeader':
+      setAgentHeader(m.header);
       break;
     case 'linked':
       // Beside the transcript, never into it (H1): nothing already drawn is touched.

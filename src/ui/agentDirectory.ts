@@ -6,6 +6,7 @@
  * (`AgentConversations`).
  */
 import type { Disposable } from '../core/events';
+import type { AgentHeaderView } from '../shared/agentHeader';
 import type { ImageAttachment } from '../shared/conversation';
 import type { AgentMemoryPaneView, DurableAgentView } from '../shared/durableAgents';
 import type { AgentSession } from '../shared/model';
@@ -54,5 +55,7 @@ export interface AgentConversations {
   memory(id: string, op: unknown): { error?: string };
   /** Whether typing to this stopped Codex thread should resume it: it is an agent's current conversation (#181). */
   resumesOnType(provider: string, sessionId: string): boolean;
+  /** The header of an agent's conversation, by its session key or draft key (#245). */
+  headerFor?(key: string): AgentHeaderView | undefined;
   onDidChange(listener: () => void): Disposable;
 }

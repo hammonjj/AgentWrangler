@@ -52,6 +52,19 @@ function rig(answer: string | undefined = 'Save') {
 const INPUT = { name: 'PO', role: 'Owns the backlog', provider: 'claude' };
 
 describe('durable agents in the app', () => {
+  it("heads the agent's conversations: the draft, the current one, an earlier one, and nobody else's (#245)", async () => {
+    const r = rig();
+    await r.app.directory.save(undefined, { ...INPUT, scope: { kind: 'folder', dir } });
+    r.row('claude', 's1');
+    r.row('claude', 's2');
+    expect(r.app.conversations.headerFor!('agent:a1')).toMatchObject({ agentName: 'PO', availability: 'empty', shown: 'current', history: [] });
+    r.agents.link('a1', { provider: 'claude', sessionId: 's1' });
+    r.agents.link('a1', { provider: 'claude', sessionId: 's2' });
+    expect(r.app.conversations.headerFor!('claude:s2')).toMatchObject({ availability: 'ready', shown: 'current', currentKey: 'claude:s2' });
+    expect(r.app.conversations.headerFor!('claude:s1')).toMatchObject({ shown: 'earlier', history: [{ key: 'claude:s1', title: 't' }] });
+    expect(r.app.conversations.headerFor!('claude:other')).toBeUndefined();
+  });
+
   it('saves an agent with an instructions file, and refuses a missing one at the form (#182)', async () => {
     const r = rig();
     expect(await r.app.directory.save(undefined, { ...INPUT, scope: { kind: 'folder', dir }, instructionsFile: 'docs/missing.md' })).toMatchObject({ error: expect.stringContaining('was not found') });

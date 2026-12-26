@@ -13,7 +13,7 @@ import { Emitter, type Disposable } from '../core/events';
 import type { KeyValueStorage } from '../core/keyValueStorage';
 import type { AgentChildView } from '../shared/childConversations';
 import type { SessionStatus } from '../shared/model';
-import { parseProjectDefaults, projectDir, projectId, projectOfScope, resolveProject, type ProjectRef } from '../shared/projects';
+import { distinctLabels, parseProjectDefaults, projectDir,projectId, projectOfScope, resolveProject, type ProjectRef } from '../shared/projects';
 import { projectViews, type ProjectView, type UnfiledChild } from '../shared/projectViews';
 import type { WorkItem } from '../shared/workItems';
 
@@ -108,6 +108,8 @@ export function createProjectWorkspaces(deps: ProjectWorkspaceDeps): ProjectWork
         defaults: parseProjectDefaults(deps.storage.get<unknown>(PROJECT_AGENTS_KEY, {})),
         statusOf: deps.statusOf,
       });
+      const labels = distinctLabels([...projects.values()]);
+      for (const view of views) view.label = labels.get(view.id) ?? view.label;
       // By name, Global last; a stable order, so a status change never moves a row under the pointer.
       const dirOf = (id: string) => (projects.get(id) ? (projectDir(projects.get(id)!) ?? '') : '');
       return views.sort((a, b) => Number(a.kind === 'global') - Number(b.kind === 'global') || a.label.localeCompare(b.label) || dirOf(a.id).localeCompare(dirOf(b.id)));

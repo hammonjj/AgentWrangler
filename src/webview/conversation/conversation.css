@@ -124,6 +124,125 @@ body,
   background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.3));
 }
 
+/* ---- a durable agent's header (#245) ---- */
+
+#agentHdr {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 12px 6px;
+  border-bottom: 1px solid var(--aw-rule);
+  min-width: 0;
+}
+#convApp .agh-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#convApp .agh-name {
+  flex: 0 1 auto;
+  min-width: 3em;
+  font-weight: 600;
+  font-size: 1.08em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#convApp .agh-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 0.8em;
+  font-weight: 600;
+  border: 1px solid currentColor;
+}
+#convApp .agh-state.av-ready { color: var(--aw-done); }
+#convApp .agh-state.av-busy { color: var(--aw-busy); }
+#convApp .agh-state.av-needs-you,
+#convApp .agh-state.av-missing { color: var(--aw-blocked); }
+#convApp .agh-state.av-empty,
+#convApp .agh-state.av-earlier { color: var(--vscode-descriptionForeground); }
+#convApp .agh-grow { flex: 1 1 0; }
+#convApp #agentHdr .hdrbtn:disabled { opacity: 0.5; cursor: default; }
+#convApp .agh-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  font-size: 0.86em;
+  color: var(--vscode-descriptionForeground);
+  min-width: 0;
+}
+#convApp .agh-project {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#convApp .agh-work.asks { color: var(--aw-blocked); }
+#convApp .agh-earlier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 0.86em;
+}
+#convApp .agh-history {
+  max-height: 40vh;
+  overflow: auto;
+  padding-top: 4px;
+  border-top: 1px solid var(--aw-rule);
+}
+#convApp .agh-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#convApp .agh-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 3px 0;
+}
+#convApp .agh-title {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#convApp .agh-age,
+#convApp .agh-note {
+  font-size: 0.86em;
+  color: var(--vscode-descriptionForeground);
+  margin: 0;
+}
+#convApp .agh-manage {
+  display: inline-block;
+  padding: 4px 0;
+  font-size: 0.86em;
+  color: var(--vscode-textLink-foreground);
+}
+#convApp.narrow #agentHdr { padding: 6px 8px 4px; }
+/* At 300px the name and availability stack, with the two buttons beside both. */
+#convApp.narrow .agh-top { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 6px; }
+#convApp.narrow .agh-name { grid-area: 1 / 1; }
+#convApp.narrow .agh-state { grid-area: 2 / 1; justify-self: start; max-width: 100%; }
+#convApp.narrow .agh-grow { display: none; }
+#convApp.narrow .agh-top [data-fk='new'] { grid-area: 1 / 2 / 3 / 3; }
+#convApp.narrow .agh-top [data-fk='history'] { grid-area: 1 / 3 / 3 / 4; }
+#convApp.touch #agentHdr .hdrbtn { min-height: 40px; min-width: 44px; }
+#convApp.touch .agh-manage { padding: 12px 0; }
+/* The header says whether you can talk to the agent; the session pill repeats it unless it is a
+   guess, or says something the header does not (stuck, ended). */
+#convApp.agent-chat:not(.switching) #pill:is(.st-waiting, .st-done, .st-busy, .st-blocked):not(.unknown, .estimated) {
+  display: none;
+}
+
 #banner {
   flex: 0 0 auto;
   display: flex;
@@ -711,7 +830,7 @@ body,
 /* A click in the table, before the host's answer: the last conversation is
  * hidden (not dropped, in case the open never comes) and the pane says what
  * it is opening. */
-#convApp.switching > :is(#scroll, #taskStrip, #delegated, #agentMemory, #banner, #handoff, #jump, #asknav) {
+#convApp.switching > :is(#scroll, #agentHdr, #taskStrip, #delegated, #agentMemory, #banner, #handoff, #jump, #asknav) {
   display: none !important;
 }
 #convApp #opening {

@@ -119,7 +119,10 @@ body.aw-rail #wbSplit {
 /* The launcher and the usage strip are the session table's, not the rail's. */
 body.aw-rail #bar,
 body.aw-rail #wbTable > #usage,
-body.aw-rail #awBar .aw-bar-newopts {
+body.aw-rail #awBar .aw-bar-newopts,
+/* A phone's *+ New* would start a session in the hidden launcher's folder, not the project's
+   (#245): the agent's header has its own *New*. */
+body.aw-rail #awBar .aw-bar-new {
   display: none !important;
 }
 

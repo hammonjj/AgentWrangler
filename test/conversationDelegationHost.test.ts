@@ -9,7 +9,7 @@ const request = 'Implement a bounded retry policy for the importer with regressi
 const hosts: ConversationHost[] = [];
 afterEach(() => { hosts.splice(0).forEach((host) => host.dispose()); });
 
-function rig(provider: 'claude' | 'codex') {
+function rig(provider: 'claude' | 'codex', durable = false) {
   const disposable = () => ({ dispose() {} });
   let receive!: (m: ConversationToHost) => void;
   const messages: HostToConversation[] = [];
@@ -31,6 +31,9 @@ function rig(provider: 'claude' | 'codex') {
     { context: ownerContext('browser'), gate: createAccessGate() },
     { viewFor: () => undefined, run: async () => {}, onDidChange: disposable,
       conversationDelegation: { context: () => ({ repoRoot: session.cwd!, policyVersion: 'default', verificationCommands: [] }), delegate, record } },
+    durable
+      ? { draft: () => undefined, start: async () => {}, memoryFor: () => ({ agentId: 'a1', agentName: 'PO', items: [], proposals: [], chars: 0, cap: 4000 }), memory: () => ({}), resumesOnType: () => false, onDidChange: disposable }
+      : undefined,
   );
   hosts.push(host);
   host.showSession(handle);
@@ -55,6 +58,15 @@ describe.each(['claude', 'codex'] as const)('%s conversation host consent', (pro
     expect(r.send).toHaveBeenCalledTimes(outcome === 'accepted' ? 0 : 1);
     expect(r.delegate).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
     if (outcome !== 'accepted') expect(r.send).toHaveBeenCalledWith(request, undefined);
+  });
+
+  it("sends straight to a durable agent: its message is never offered as a mission (#245)", async () => {
+    const r = rig(provider, true);
+    r.submit();
+    await vi.waitFor(() => expect(r.result()).toBeDefined());
+    expect(r.send).toHaveBeenCalledWith(request, undefined);
+    expect(r.offer()).toBeUndefined();
+    expect(r.delegate).not.toHaveBeenCalled();
   });
 
   it('cancels an ignored offer on conversation switch and preserves the unsent draft', async () => {
