@@ -352,7 +352,8 @@ function onFrame(data: string): void {
   attentionTrace.incoming(message);
   // Same delivery as the preload: a `message` event on the window, which is
   // what `paneApi.onMessage` listens for. Same-origin target, not `*`.
-  window.postMessage(message, location.origin);
+  // A frame can still arrive after the page has gone (a torn-down tab, a test).
+  if (typeof window !== 'undefined') window.postMessage(message, location.origin);
 }
 
 /** How many times this tab has reconnected: part of the reconnect rate #190 reports. */
