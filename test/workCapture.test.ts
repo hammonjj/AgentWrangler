@@ -17,7 +17,7 @@ import { authorize, workerContext } from '../src/core/access';
 import { JsonStore } from '../src/core/jsonStore';
 import type { SessionHandle } from '../src/core/session/sessionHandle';
 import { readTurnLog, type LoggedTurn } from '../src/core/turnLog';
-import { WorkJournal } from '../src/core/workJournal';
+import { keepCorruptJournal, WorkJournal } from '../src/core/workJournal';
 import { WorkStore } from '../src/core/workStore';
 import { childOrigin } from '../src/shared/childConversations';
 import type { HostEvent, HostSnapshot } from '../src/shared/sessionProtocol';
@@ -57,6 +57,7 @@ function codex(origin: unknown) {
     fail: (message: string) => notify({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: `turn-${turns}`, status: 'failed', error: { message } } } }),
     prompt: () => ask({ id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', command: ['ls'] } }),
     answer: (handle: SessionHandle) => handle.decide((handle.blocks.find((b) => b.kind === 'permission') as { requestId: string }).requestId, 'allow'),
+    say: (text: string) => notify({ method: 'item/completed', params: { threadId: 'thread-1', turnId: `turn-${turns}`, item: { id: `msg-${turns}`, type: 'agentMessage', text } } }),
     exit: () => runner.shutdown(),
   };
 }
@@ -67,6 +68,7 @@ function claude(origin: unknown) {
   let link!: (s: 'connecting' | 'live' | 'unreachable') => void;
   let state: HostSnapshot['state'] = 'idle';
   let latest: Record<string, unknown> = {};
+  let said = '';
   const exec: ClaudeExecution = {
     cwd: '/Users/test/proj-child-kid',
     startedAt: 1,
@@ -87,7 +89,9 @@ function claude(origin: unknown) {
     handle: view as SessionHandle,
     sessionId: 'sess-1',
     start: () => host('running'),
-    end: (extra: object = {}) => result(extra),
+    end: (extra: object = {}) => result({ ...(said ? { result: said } : {}), ...extra }),
+    say: (text: string) => (said = text),
+    interrupt: () => view.interrupt(),
     fail: (message: string) => result({ is_error: true, result: message }),
     prompt: () => emit({ type: 'ask', ask: { requestId: 'req-1', toolName: 'Bash', input: { command: 'ls' } } } as never),
     answer: (handle: SessionHandle) => handle.decide('req-1', 'allow'),
@@ -152,8 +156,72 @@ describe.each(['claude', 'codex'] as const)('a %s worker, live', (provider) => {
     await d.capture.settled();
     expect(worker().execution).toBe('idle');
     expect(d.store.get(id)).toMatchObject({ state: 'active', verification: { state: 'unverified' } });
+    // No report: the agent is still told, without anything being claimed.
+    expect(waiting()).toEqual(['turn-ended']);
+  });
+
+  it('ending with no report raises the start of its final reply, one waiting at a time', async () => {
+    const { d, id, s, worker, waiting } = await running(provider);
+    s.say(`Changed the synthetic file. ${'x'.repeat(900)}`);
+    s.end();
+    await d.capture.settled();
+    expect(worker().execution).toBe('idle');
+    expect(d.store.get(id)).toMatchObject({ verification: { state: 'unverified' }, evidence: [] });
+    const [entry] = d.journal.pending();
+    expect(entry).toMatchObject({ kind: 'turn-ended', attention: true });
+    expect(entry.summary).toMatch(/^Changed the synthetic file/);
+    expect(entry.summary!.length).toBe(600);
+    s.start();
+    await d.capture.settled();
     expect(waiting()).toEqual([]);
-    expect(d.journal.list().map((e) => [e.kind, e.attention])).toEqual([['turn-ended', false]]);
+    s.say('Second synthetic reply');
+    s.end();
+    await d.capture.settled();
+    expect(d.journal.pending().map((e) => e.summary)).toEqual(['Second synthetic reply']);
+  });
+
+  it('a report mid-turn leaves it busy until the turn ends, then says it is done again', async () => {
+    const { d, id, s, worker, waiting } = await running(provider);
+    d.work.report(id, 'wk-1', 'Done, says the worker', 'r1');
+    expect(worker()).toMatchObject({ execution: 'running', reportedAt: expect.any(Number) });
+    const actor = { kind: 'agent' as const, agentId: 'agent-a' };
+    expect((await d.work.update(id, { state: 'completed' }, actor))!.outcome).toBe('refused');
+    expect((await d.work.update(id, { verification: 'verified' }, actor))!.outcome).toBe('refused');
+    d.journal.ack([d.journal.pending()[0].id]);
+    s.end();
+    await d.capture.settled();
+    expect(worker().execution).toBe('reported');
+    expect(d.journal.pending()).toMatchObject([{ kind: 'report', summary: 'Done, says the worker' }]);
+    expect(waiting()).toEqual(['report']);
+  });
+
+  it.each(['failure', 'limit'] as const)('a %s after the report still surfaces', async (what) => {
+    const { d, id, s, worker, waiting } = await running(provider);
+    d.work.report(id, 'wk-1', 'Done, says the worker', 'r1');
+    if (what === 'failure') s.fail('synthetic failure');
+    else if (provider === 'codex') s.fail('You have hit your usage limit');
+    else s.end({ is_error: true, api_error_status: 429 });
+    await d.capture.settled();
+    expect(worker().execution).toBe(what === 'failure' ? 'failed' : 'rate-limited');
+    expect(waiting()).toContain(what === 'failure' ? 'failed' : 'rate-limit');
+    expect(worker().reportedAt === undefined || what === 'limit').toBe(true);
+    // The next turn does not inherit the old claim.
+    s.start();
+    s.end();
+    await d.capture.settled();
+    expect(worker().execution).toBe('idle');
+  });
+
+  it('a report that arrives before the turn is on record does not end it', async () => {
+    const d = daemon();
+    const id = file(d, provider);
+    d.work.record(id, { type: 'execution', workerId: 'wk-1', signal: 'turn-ended' });
+    const s = provider === 'codex' ? codex(originFor(id)) : claude(originFor(id));
+    d.rows.set(`${provider}:${s.sessionId}`, { status: 'busy' });
+    d.handles.push(s.handle);
+    await d.capture.reconcile();
+    d.work.report(id, 'wk-1', 'Early', 'r1');
+    expect(d.store.get(id)!.workers[0].execution).toBe('running');
   });
 
   it('a prompt blocks it and waits in the journal until it is answered', async () => {
@@ -177,7 +245,7 @@ describe.each(['claude', 'codex'] as const)('a %s worker, live', (provider) => {
     expect(worker().execution).toBe('reported');
     expect(d.store.get(id)).toMatchObject({ verification: { state: 'unverified' }, evidence: [{ source: 'worker-report' }] });
     expect(waiting()).toEqual(['report']);
-    expect(d.journal.pending({ ownerAgentId: 'agent-a' })[0]).toMatchObject({ summary: 'Did it; tests pass for me', via: 'report', workerId: 'wk-1' });
+    expect(d.journal.pending({ ownerAgentId: 'agent-a' })[0]).toMatchObject({ summary: 'Did it; tests pass for me', via: 'live', workerId: 'wk-1' });
     expect(d.journal.pending({ ownerAgentId: 'agent-b' })).toEqual([]);
     d.journal.ack([d.journal.pending()[0].id]);
     expect(daemon().journal.pending()).toEqual([]);
@@ -357,7 +425,7 @@ describe.each(['claude', 'codex'] as const)('after a restart, a %s worker', (pro
     if (provider === 'claude') (fresh as ReturnType<typeof claude>).host('idle');
     await next.capture.reconcile();
     expect(next.store.get(id)).toMatchObject({ workers: [{ execution: 'idle' }], decisions: [{ state: 'withdrawn' }] });
-    expect(next.journal.pending()).toEqual([]);
+    expect(next.journal.pending()).toMatchObject([{ kind: 'turn-ended' }]);
   });
 });
 
@@ -402,9 +470,102 @@ describe('turns in the files', () => {
     expect((await readTurnLog(at, codexTurns)).map((t) => [t.id, t.outcome])).toEqual([['t1', 'completed'], ['t2', 'interrupted'], ['t3', 'failed'], ['t4', undefined]]);
   });
 
-  it('an interrupted turn is not a failed one', () => {
-    expect(turnOutcome('claude', { subtype: 'error_during_execution', is_error: true }).outcome).toBe('interrupted');
+  it('an interrupted turn is not a failed one, and an error during execution alone is a failure', () => {
+    const broke = { subtype: 'error_during_execution', is_error: true };
+    expect(turnOutcome('claude', broke).outcome).toBe('failed');
+    expect(turnOutcome('claude', { ...broke, terminal_reason: 'aborted_streaming' }).outcome).toBe('interrupted');
+    expect(turnOutcome('claude', { ...broke, aw_interrupted: true }).outcome).toBe('interrupted');
     expect(turnOutcome('codex', { turn: { status: 'interrupted' } }).outcome).toBe('interrupted');
+  });
+
+  it("claude: the CLI's own commands are not turns; a custom command the model answers is", () => {
+    const user = (uuid: string, n: number, content: string) => line({ type: 'user', uuid, timestamp: ts(n), message: { content } });
+    const reply = (uuid: string, n: number, text: string) => line({ type: 'assistant', uuid, timestamp: ts(n), message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
+    const turns = claudeTurns([
+      user('u1', 1, 'go'),
+      reply('a1', 2, 'first reply'),
+      user('c1', 3, '<command-name>/model</command-name>\n<command-message>model</command-message>'),
+      user('o1', 4, '<local-command-stdout>Set model</local-command-stdout>'),
+      user('b1', 5, '<bash-input>ls</bash-input>'),
+      user('b2', 6, '<bash-stdout>x</bash-stdout>'),
+      user('c2', 7, '<command-message>ship</command-message>\n<command-name>/ship</command-name>'),
+      reply('a2', 8, 'shipped'),
+    ]);
+    expect(turns.map((t) => [t.id, t.reply])).toEqual([['u1', 'first reply'], ['c2', 'shipped']]);
+  });
+});
+
+describe('an interrupted claude worker', () => {
+  it('is idle when we interrupted it, whatever the result calls itself', async () => {
+    const { d, s, worker } = await running('claude');
+    await (s as ReturnType<typeof claude>).interrupt();
+    s.end({ subtype: 'error_during_execution', is_error: true });
+    await d.capture.settled();
+    expect(worker().execution).toBe('idle');
+    // The mark does not carry to the next turn.
+    s.start();
+    s.end({ subtype: 'error_during_execution', is_error: true });
+    await d.capture.settled();
+    expect(worker().execution).toBe('failed');
+  });
+});
+
+describe.each(['claude', 'codex'] as const)('a %s worker that died mid-turn over a restart', (provider) => {
+  it('is unknown with a reattached idle session whose file shows the turn open', async () => {
+    const before = await running(provider);
+    before.d.capture.dispose();
+    const next = daemon({ turns: [{ id: 'turn-1', startedAt: clock - 1 }] });
+    const fresh = provider === 'codex' ? codex(originFor(before.id)) : claude(originFor(before.id));
+    next.handles.push(fresh.handle);
+    if (provider === 'claude') (fresh as ReturnType<typeof claude>).host('idle');
+    await next.capture.reconcile();
+    next.work.list();
+    expect(next.store.get(before.id)!.workers[0]).toMatchObject({ execution: 'running', certainty: 'unknown' });
+  });
+
+  it('is unknown, not idle, when only an old waiting row is left', async () => {
+    const before = await running(provider);
+    before.d.capture.dispose();
+    clock += 60_000;
+    const next = daemon();
+    next.rows.set(`${provider}:${before.s.sessionId}`, { status: 'waiting', lastActivityAt: clock - 60_000 });
+    await next.capture.reconcile();
+    next.work.reconcile();
+    next.work.list();
+    expect(next.store.get(before.id)!.workers[0]).toMatchObject({ execution: 'running', certainty: 'unknown' });
+  });
+});
+
+describe('saving and telling', () => {
+  it('a subscriber that writes cannot be overwritten by what told it', () => {
+    const d = daemon();
+    const id = file(d, 'claude');
+    let once = true;
+    d.journal.onDidChange(() => {
+      if (!once) return;
+      once = false;
+      d.work.record(id, { type: 'session-linked', workerId: 'wk-1', sessionId: 'from-subscriber' });
+    });
+    d.work.record(id, { type: 'execution', workerId: 'wk-1', signal: 'failed' });
+    expect(once).toBe(false);
+    expect(daemon().store.get(id)!.workers[0]).toMatchObject({ execution: 'failed', sessionId: 'from-subscriber' });
+  });
+
+  it('a journal that cannot be read is kept aside, never overwritten', () => {
+    const at = path.join(root, 'work-events.json');
+    for (const bad of ['{ not json', JSON.stringify({ 'agentWrangler.workJournal': { entries: [{ junk: true }] } })]) {
+      fs.writeFileSync(at, bad);
+      const logged: string[] = [];
+      keepCorruptJournal(at, (l) => logged.push(l), () => bad.length);
+      expect(fs.readFileSync(`${at}.corrupt-${bad.length}`, 'utf8')).toBe(bad);
+      expect(fs.existsSync(at)).toBe(false);
+      expect(logged).toHaveLength(1);
+    }
+    daemon().journal.ack([]);
+    const d = daemon();
+    d.work.record(file(d, 'claude'), { type: 'execution', workerId: 'wk-1', signal: 'failed' });
+    keepCorruptJournal(at, () => expect.unreachable());
+    expect(daemon().journal.pending()).toHaveLength(1);
   });
 });
 

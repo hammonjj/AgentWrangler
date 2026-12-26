@@ -5,12 +5,14 @@
  * listener per live worker session, dropped with it.
  *
  * Nothing here claims an assignment is done. A finished turn is `idle`; only the
- * worker's own `aw work report` is `reported`, and even that is a claim.
+ * worker's own `aw work report` makes it `reported`, once its turn ends, and
+ * even that is a claim. A turn that ends without one goes to the journal with
+ * the start of its final reply.
  */
 import type { Disposable } from '../core/events';
 import type { SessionExecutors } from '../core/session/sessionExecutors';
 import type { SessionHandle, SessionLifecycle, SessionViewEvent } from '../core/session/sessionHandle';
-import type { LoggedTurn, TurnOutcome } from '../core/turnLog';
+import { MAX_TURN_REPLY, TURN_INTERRUPTED_KEY, type LoggedTurn, type TurnOutcome } from '../core/turnLog';
 import { codexErrorOutcome } from '../codex/turnLog';
 import { parseChildOrigin } from '../shared/childConversations';
 import type { ConvBlock } from '../shared/conversation';
@@ -37,6 +39,8 @@ interface Attached {
   scheduled: boolean;
   /** A turn ended with background work running: it is not idle until that stops. */
   background: boolean;
+  /** That turn's final reply, for when the background work stops. */
+  reply?: string;
   /** Prompts seen waiting, by block id. */
   asks: Map<string, { requestId: string; kind: AskKind }>;
   /** Counts turns started, so a slow read cannot end a newer one. */
@@ -61,10 +65,23 @@ export function turnOutcome(provider: 'claude' | 'codex', raw: unknown, rateLimi
   }
   if (r.api_error_status === 429 && r.is_error === true) return { outcome: 'rate-limited' };
   const subtype = typeof r.subtype === 'string' ? r.subtype : 'success';
-  // An interrupted turn reports itself as an error during execution.
-  if (subtype === 'error_during_execution' || String(r.terminal_reason ?? '').startsWith('aborted')) return { outcome: 'interrupted' };
+  // An interrupted turn also reports an error during execution, as does one that
+  // broke: only an abort, or our own interrupt, makes it the former.
+  if (String(r.terminal_reason ?? '').startsWith('aborted') || r[TURN_INTERRUPTED_KEY] === true) return { outcome: 'interrupted' };
   if (r.is_error !== true && subtype === 'success') return { outcome: 'completed' };
   return { outcome: rateLimited ? 'rate-limited' : 'failed' };
+}
+
+/** The start of the turn's final reply: the payload's own, else the last thing the model said since it was asked. */
+function finalReply(handle: SessionHandle, raw: unknown): string | undefined {
+  const result = (raw as { result?: unknown } | undefined)?.result;
+  if (typeof result === 'string' && result.trim()) return result.trim().slice(0, MAX_TURN_REPLY);
+  for (let i = handle.blocks.length - 1; i >= 0; i--) {
+    const block = handle.blocks[i];
+    if (block.kind === 'user') break;
+    if (block.kind === 'assistant' && block.text.trim()) return block.text.trim().slice(0, MAX_TURN_REPLY);
+  }
+  return undefined;
 }
 
 export type WorkCapture = ReturnType<typeof createWorkCapture>;
@@ -85,7 +102,7 @@ export function createWorkCapture(deps: WorkCaptureDeps) {
   const apply = (s: { workId: string }, body: WorkEventBody, opts: { sourceKey?: string; at?: number; via?: 'live' | 'log' } = {}) =>
     work.record(s.workId, body, { kind: 'daemon' }, { via: 'live', ...opts });
 
-  const signal = (s: Attached, sig: 'turn-started' | 'turn-ended' | 'rate-limited' | 'failed', extra: { backgroundTasks?: number; watermark?: string } = {}, sourceKey?: string) =>
+  const signal = (s: Attached, sig: 'turn-started' | 'turn-ended' | 'rate-limited' | 'failed', extra: { backgroundTasks?: number; watermark?: string; reply?: string } = {}, sourceKey?: string) =>
     apply(s, { type: 'execution', workerId: s.workerId, signal: sig, ...extra }, sourceKey !== undefined ? { sourceKey } : {});
 
   /** A resume, compaction or `/clear` gives Claude a new id; the worker stays. */
@@ -116,13 +133,16 @@ export function createWorkCapture(deps: WorkCaptureDeps) {
 
   // ---- the transcript or rollout ----
 
-  /** Apply what the file shows that the record does not have. Source times, so old news changes nothing. */
-  const catchUp = async (workId: string, workerId: string, sessionId: string | undefined, live?: SessionHandle): Promise<void> => {
+  /**
+   * Apply what the file shows that the record does not have. Source times, so
+   * old news changes nothing. True when its newest turn has no end.
+   */
+  const catchUp = async (workId: string, workerId: string, sessionId: string | undefined, live?: SessionHandle): Promise<boolean> => {
     const worker = workerOf(workId, workerId);
-    if (!worker || !sessionId) return;
+    if (!worker || !sessionId) return false;
     const turns = await deps.turns(worker, sessionId);
     const now = workerOf(workId, workerId);
-    if (!now) return;
+    if (!now) return false;
     const seen = now.watermark === undefined ? -1 : turns.findIndex((t) => t.id === now.watermark);
     for (const turn of turns.slice(seen + 1)) {
       const held = workerOf(workId, workerId)!;
@@ -134,9 +154,12 @@ export function createWorkCapture(deps: WorkCaptureDeps) {
       const sig = turn.outcome === 'failed' ? 'failed' : turn.outcome === 'rate-limited' ? 'rate-limited' : 'turn-ended';
       // Idle is not done while this session's background work runs.
       const background = sig === 'turn-ended' ? (live?.backgroundTasks ?? 0) : 0;
-      apply({ workId }, { type: 'execution', workerId, signal: sig, watermark: turn.id, ...(background > 0 ? { backgroundTasks: background } : {}) }, { sourceKey: `turn:${turn.id}`, at: turn.endedAt, via: 'log' });
+      const reply = sig === 'turn-ended' && turn.reply ? { reply: turn.reply } : {};
+      apply({ workId }, { type: 'execution', workerId, signal: sig, watermark: turn.id, ...reply, ...(background > 0 ? { backgroundTasks: background } : {}) }, { sourceKey: `turn:${turn.id}`, at: turn.endedAt, via: 'log' });
       withdrawAsks({ workId, workerId }, turn.endedAt, 'log');
     }
+    const last = turns[turns.length - 1];
+    return last !== undefined && last.endedAt === undefined;
   };
 
   // ---- a live session ----
@@ -171,9 +194,10 @@ export function createWorkCapture(deps: WorkCaptureDeps) {
         else {
           const backgroundTasks = s.handle.backgroundTasks ?? 0;
           s.background = backgroundTasks > 0;
+          s.reply = finalReply(s.handle, raw);
           // Still `running`: nothing to write.
           if (backgroundTasks > 0) return;
-          signal(s, 'turn-ended', mark, key);
+          signal(s, 'turn-ended', { ...mark, ...(s.reply ? { reply: s.reply } : {}) }, key);
         }
       }),
     );
@@ -183,7 +207,7 @@ export function createWorkCapture(deps: WorkCaptureDeps) {
   const settleBackground = (s: Attached) => {
     if (!s.background || s.handle.lifecycle !== 'idle' || (s.handle.backgroundTasks ?? 0) > 0) return;
     s.background = false;
-    if (workerOf(s.workId, s.workerId)?.execution === 'running') signal(s, 'turn-ended');
+    if (workerOf(s.workId, s.workerId)?.execution === 'running') signal(s, 'turn-ended', s.reply ? { reply: s.reply } : {});
   };
 
   const started = (s: Attached, from: SessionLifecycle) => {
@@ -192,6 +216,7 @@ export function createWorkCapture(deps: WorkCaptureDeps) {
     s.turn++;
     const resumedWaiting = s.background;
     s.background = false;
+    s.reply = undefined;
     // Already on record; or a reconnect to the turn that reported.
     if (MID_TURN.has(w.execution) && !resumedWaiting) return;
     if (from !== 'idle' && w.execution === 'reported') return;
@@ -246,11 +271,18 @@ export function createWorkCapture(deps: WorkCaptureDeps) {
   };
 
   /** Make the record agree with what the session shows now, after what was missed has been read. */
-  const reflect = (s: Attached) => {
+  const reflect = (s: Attached, open: boolean) => {
     if (attached.get(s.handle) !== s) return;
     const w = workerOf(s.workId, s.workerId);
     if (!w) return;
     const now = s.handle.lifecycle;
+    // Idle, yet the file shows its last turn never ended: it died under that turn
+    // (a restart). Not a finished turn, and not a failure: unknown.
+    if (now === 'idle' && open && MID_TURN.has(w.execution)) {
+      withdrawAsks(s);
+      if (w.certainty !== 'unknown') apply(s, { type: 'certainty', workerId: s.workerId, certainty: 'unknown' });
+      return;
+    }
     if ((now === 'running' || now === 'idle') && w.certainty === 'unknown') apply(s, { type: 'certainty', workerId: s.workerId, certainty: 'exact' });
     if (now === 'running') {
       if (!MID_TURN.has(w.execution) && w.execution !== 'reported') signal(s, 'turn-started');
@@ -273,9 +305,9 @@ export function createWorkCapture(deps: WorkCaptureDeps) {
     for (const block of handle.blocks) raise(s, block);
     const at = s.turn;
     track(
-      catchUp(workId, workerId, handle.sessionId, handle).then(() => {
+      catchUp(workId, workerId, handle.sessionId, handle).then((open) => {
         // A turn that started meanwhile has said so itself.
-        if (s.turn === at) reflect(s);
+        if (s.turn === at) reflect(s, open);
       }),
     );
   };

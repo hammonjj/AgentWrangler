@@ -2,7 +2,7 @@
  * Codex rollout lines → turns (#243): `task_started`, then `task_complete` or
  * `turn_aborted`, carrying the same `turn_id` the app server reports live.
  */
-import type { LoggedTurn, TurnOutcome } from '../core/turnLog';
+import { MAX_TURN_REPLY, type LoggedTurn, type TurnOutcome } from '../core/turnLog';
 
 const RATE_LIMITED = /usage.?limit|rate.?limit|\b429\b/i;
 
@@ -36,6 +36,8 @@ export function codexTurns(lines: string[]): LoggedTurn[] {
         turns.push(turn);
       }
       turn.endedAt = at;
+      const reply = typeof payload.last_agent_message === 'string' ? payload.last_agent_message.trim() : '';
+      if (reply) turn.reply = reply.slice(0, MAX_TURN_REPLY);
       turn.outcome = payload.type === 'turn_aborted' ? 'interrupted' : payload.error ? codexErrorOutcome(payload.error) : 'completed';
     }
   }

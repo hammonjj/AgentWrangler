@@ -341,7 +341,7 @@ describe('what the conversations are told', () => {
   });
 
   it('a child is told its branch, that the parent merges, and that it cannot spawn', () => {
-    const text = childInstructions(ORIGIN, 'PO');
+    const text = childInstructions(ORIGIN, 'PO', 'claude');
     expect(text).toContain('child/fix-login-test');
     expect(text).toContain('Do not merge');
     expect(text).toContain('cannot start child conversations');

@@ -37,8 +37,10 @@ export class WorkStore {
     /**
      * Told of applied events **before** they are saved: a crash in between
      * leaves an event to be applied again, never a change nobody heard of.
+     * It must not call back into the store; what it returns is run after the
+     * save, so anything that does (its subscribers) sees the saved state.
      */
-    private onApply?: (applied: readonly AppliedWorkEvent[]) => void,
+    private onApply?: (applied: readonly AppliedWorkEvent[]) => void | (() => void),
   ) {
     this.items = this.read();
   }
@@ -97,15 +99,16 @@ export class WorkStore {
       if (result.outcome === 'applied' || last.outcome !== 'applied') last = result;
     }
     if (item !== held) {
-      this.onApply?.(applied);
-      this.save(all.map((i) => (i === held ? item : i)));
+      const notify = this.onApply?.(applied);
+      this.save(all.map((i) => (i === held ? item : i)), notify);
     }
     return { ...last, item };
   }
 
-  private save(next: WorkItem[]): void {
+  private save(next: WorkItem[], notify?: void | (() => void)): void {
     this.items = pruneWorkItems(next);
     void this.storage.update(WORK_STORAGE_KEY, this.items);
+    if (notify) notify();
     this.emitter.fire();
   }
 }

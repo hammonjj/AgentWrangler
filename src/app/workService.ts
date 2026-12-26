@@ -166,8 +166,17 @@ export function createWorkService(deps: WorkServiceDeps) {
       const activity = Math.max(row.turnStartedAt ?? 0, row.lastActivityAt ?? 0);
       // A finished worker (its worktree gone) can do no more work.
       const newer = activity > w.executionAt && (w.worktree === undefined || deps.pathExists(w.worktree));
-      // A report is made mid-turn: the rest of that turn is not new work.
+      // A row can lag the end of the turn that reported: that turn is not new work.
       const sameTurn = w.execution === 'reported' && row.turnStartedAt !== undefined && row.turnStartedAt <= w.executionAt;
+      // Mid-turn under an earlier daemon, no session to ask and no sign of life
+      // since: it may have died with the turn open. Unknown, not a finished turn.
+      const live = s?.live !== undefined && s.live.lifecycle !== 'ended' && s.live.lifecycle !== 'error';
+      if (!live && !working && BUSY_EXECUTIONS.has(w.execution) && (row.status === 'ended' || (w.executionAt < bootedAt && activity < bootedAt))) {
+        // Just launched or sent to: the row may not have caught up.
+        if (now() - w.executionAt < UNSEEN_GRACE_MS && w.executionAt >= bootedAt) continue;
+        if (w.certainty !== 'unknown') record(workId, { type: 'certainty', workerId, certainty: 'unknown' }, undefined, { via: 'observed' });
+        continue;
+      }
       if (working) {
         if (sameTurn) continue;
         if (newer) turnStarted(workId, workerId, activity, 'observed');
@@ -288,6 +297,13 @@ export function createWorkService(deps: WorkServiceDeps) {
 
     /** The worker's own completion report (`aw work report`): a claim, never proof. The same request twice is one. */
     report(workId: string, workerId: string, summary: string, requestId: string = randomUUID()): { outcome: 'applied' | 'unchanged' | 'refused'; message: string } {
+      const held = store.get(workId)?.workers.find((w) => w.workerId === workerId);
+      if (held && !BUSY_EXECUTIONS.has(held.execution)) {
+        // Its turn is running but not on record yet: record it first, or the report would read as the turn over.
+        const s = sessionFor(held);
+        const status = rowFor(held, s)?.status;
+        if (s?.live?.lifecycle === 'running' || status === 'busy' || status === 'stuck' || status === 'blocked') turnStarted(workId, workerId);
+      }
       const result = record(workId, { type: 'report', workerId, summary }, { kind: 'worker', workerId }, { sourceKey: requestId, via: 'report' });
       if (result.outcome === 'applied') return { outcome: 'applied', message: 'Reported.' };
       if (result.outcome === 'refused') return { outcome: 'refused', message: result.reason };

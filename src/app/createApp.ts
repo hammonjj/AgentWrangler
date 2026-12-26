@@ -178,7 +178,7 @@ import { createDurableAgents } from './durableAgents';
 import { createChildConversations, type ChildConversations } from './childConversations';
 import { createWorkService, projectRefFor, type WorkService } from './workService';
 import { WorkStore } from '../core/workStore';
-import { WorkJournal } from '../core/workJournal';
+import { keepCorruptJournal, WorkJournal } from '../core/workJournal';
 import { JsonStore } from '../core/jsonStore';
 import { createWorkCapture } from './workCapture';
 import { createWorkLogs } from './workLogs';
@@ -2109,7 +2109,9 @@ export function createApp(host: HostServices): AgentWranglerApp {
 
   // Work records (#242): what each agent was asked to get done, and its workers.
   // What happened to workers (#243), for whoever tells the agent (#247): its own file, beside state.json.
-  const workJournal = new WorkJournal(new JsonStore(path.join(host.dataDir, 'work-events.json')));
+  const journalFile = path.join(host.dataDir, 'work-events.json');
+  keepCorruptJournal(journalFile, log);
+  const workJournal = new WorkJournal(new JsonStore(journalFile));
   const workStore = new WorkStore(host.globalState, Date.now, workJournal.record);
   const work: WorkService = createWorkService({
     store: workStore,

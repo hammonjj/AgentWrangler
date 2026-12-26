@@ -55,6 +55,8 @@ export type WorkEventBody =
       backgroundTasks?: number;
       /** Where in the transcript or rollout this was read. */
       watermark?: string;
+      /** On `turn-ended`: the start of its final reply, for the journal. Untrusted; not kept on the item. */
+      reply?: string;
     }
   | { type: 'certainty'; workerId: string; certainty: Certainty }
   | { type: 'ask-raised'; workerId: string; requestId: string; ask: AskKind }
@@ -131,7 +133,10 @@ const SOURCE: Record<Who, EvidenceSource> = {
   daemon: 'daemon-observed',
 };
 
-/** Where a signal may move a worker from. A report survives the turn ending and the process going. */
+/**
+ * Where a signal may move a worker from. A report made mid-turn takes effect
+ * when that turn ends; `reported` survives the process going.
+ */
 const LIVE: readonly WorkerExecution[] = ['launching', 'running', 'idle', 'blocked', 'rate-limited'];
 const FROM: Record<'turn-started' | 'turn-ended' | 'rate-limited' | 'failed' | 'stopped' | 'ask', ReadonlySet<WorkerExecution>> = {
   'turn-started': new Set<WorkerExecution>([...LIVE, 'reported', 'failed', 'stopped']),
@@ -204,8 +209,13 @@ function change(item: WorkItem, event: WorkEvent, who: Who): Change {
     case 'execution': {
       if (event.at < worker!.executionAt || !FROM[event.signal].has(worker!.execution)) return STALE;
       // A turn that ended with shells or subagents still going can start another by itself.
-      const execution = event.signal === 'turn-ended' && (event.backgroundTasks ?? 0) > 0 ? 'running' : AFTER[event.signal];
+      let execution: WorkerExecution = event.signal === 'turn-ended' && (event.backgroundTasks ?? 0) > 0 ? 'running' : AFTER[event.signal];
+      // It said during the turn that it had finished, and the turn is now over.
+      if (execution === 'idle' && worker!.reportedAt !== undefined) execution = 'reported';
       const own: Partial<Worker> = { execution, executionAt: event.at, certainty: 'exact', certaintyAt: Math.max(event.at, worker!.certaintyAt), ...(event.watermark ? { watermark: event.watermark } : {}) };
+      // A failure, a stop or another turn makes an earlier report no longer the last word.
+      const carriesOn = event.signal === 'turn-started' && BUSY_EXECUTIONS.has(worker!.execution) && worker!.execution !== 'rate-limited';
+      if (event.signal === 'failed' || event.signal === 'stopped' || (event.signal === 'turn-started' && !carriesOn)) own.reportedAt = undefined;
       const next: Partial<WorkItem> = {};
       if (event.signal === 'failed' || event.signal === 'stopped') next.decisions = withdrawAsks(item.decisions, worker!.workerId);
       if (event.signal === 'turn-started') {
@@ -242,7 +252,10 @@ function change(item: WorkItem, event: WorkEvent, who: Who): Change {
       if (event.actor.kind !== 'worker' || event.actor.workerId !== event.workerId) return no('A worker reports only on itself.');
       const evidence = addEvidence(item.evidence, { id: event.id, source: 'worker-report', kind: 'report', result: 'none', summary: bounded(event.summary), workerId: event.workerId, at: event.at });
       // A report older than the newest turn is kept, but that turn is what the worker is doing.
-      return { evidence, ...(event.at >= worker!.executionAt ? { workers: patch({ execution: 'reported', executionAt: event.at }) } : {}) };
+      if (event.at < worker!.executionAt) return { evidence };
+      // Made mid-turn, it does not end the turn: the worker stays busy until that ends.
+      const busy = BUSY_EXECUTIONS.has(worker!.execution);
+      return { evidence, workers: patch(busy ? { reportedAt: event.at } : { execution: 'reported', executionAt: event.at, reportedAt: event.at }) };
     }
     case 'evidence': {
       if (event.actor.kind === 'worker' && event.workerId !== event.actor.workerId) return no('A worker adds evidence only about itself.');

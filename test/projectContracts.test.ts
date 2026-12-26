@@ -145,12 +145,18 @@ describe('the axes move only on their own events', () => {
   });
 
   it('a report is a claim: no work state, no verification', () => {
-    const item = apply(running(), { type: 'report', workerId: WK, summary: 'All tests pass' }, WORKER, 4);
+    const midTurn = apply(running(), { type: 'report', workerId: WK, summary: 'All tests pass' }, WORKER, 4);
+    // Made mid-turn, it does not end the turn: still busy.
+    expect(midTurn.workers[0]).toMatchObject({ execution: 'running', reportedAt: 4 });
+    expect(outcome(applyWorkEvent(midTurn, event({ type: 'work-state', state: 'completed' }, OWNER, 5)))).toBe('refused');
+    const item = apply(midTurn, signal('turn-ended'), DAEMON, 5);
     expect(item.workers[0].execution).toBe('reported');
     expect(item.state).toBe('active');
     // The process going afterwards does not erase what it claimed.
-    expect(outcome(applyWorkEvent(item, event(signal('stopped'), DAEMON, 5)))).toBe('stale');
-    expect(outcome(applyWorkEvent(item, event({ type: 'verification', verdict: 'verified' }, OWNER, 6)))).toBe('refused');
+    expect(outcome(applyWorkEvent(item, event(signal('stopped'), DAEMON, 6)))).toBe('stale');
+    expect(outcome(applyWorkEvent(item, event({ type: 'verification', verdict: 'verified' }, OWNER, 7)))).toBe('refused');
+    // A failure mid-turn after the report is a failure.
+    expect(apply(midTurn, signal('failed'), DAEMON, 6).workers[0]).toMatchObject({ execution: 'failed', reportedAt: undefined });
   });
 
   it('verification needs a passing non-worker check of the current work', () => {
@@ -234,8 +240,8 @@ describe('event identity, duplicates and order', () => {
   it('a late turn end does not undo a newer turn or a report', () => {
     const newer = apply(idle(), signal('turn-started'), DAEMON, 10);
     expect(outcome(applyWorkEvent(newer, event(signal('turn-ended'), DAEMON, 9)))).toBe('stale');
-    const reported = apply(running(), { type: 'report', workerId: WK, summary: 'done' }, WORKER, 4);
-    expect(outcome(applyWorkEvent(reported, event(signal('turn-ended'), DAEMON, 5)))).toBe('stale');
+    const reported = apply(idle(), { type: 'report', workerId: WK, summary: 'done' }, WORKER, 5);
+    expect(outcome(applyWorkEvent(reported, event(signal('turn-ended'), DAEMON, 6)))).toBe('stale');
   });
 
   it('a report older than the newest turn is kept but changes no state', () => {

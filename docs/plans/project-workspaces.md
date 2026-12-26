@@ -99,16 +99,19 @@ Busy means `launching`, `running`, `blocked` or `rate-limited`. A terminal item 
 |---|---|---|
 | `worker-added` | (new) | `launching` |
 | `turn-started` | any | `running` |
-| `turn-ended`, `backgroundTasks` 0 | `launching` `running` `idle` `blocked` `rate-limited` | `idle` |
+| `turn-ended`, `backgroundTasks` 0 | `launching` `running` `idle` `blocked` `rate-limited` | `idle`; `reported` if it reported during the turn |
 | `turn-ended`, `backgroundTasks` above 0 | same | `running` |
 | `ask-raised` | those, and `reported` | `blocked` |
 | `ask-resolved` | `blocked` with no other open ask | `running` |
 | `rate-limited` | `launching` `running` `idle` `blocked` | `rate-limited` |
-| `report` | any | `reported` |
+| `report` | busy | unchanged; `reportedAt` is set and takes effect when the turn ends |
+| `report` | not busy | `reported` |
 | `failed` | any but `reported` | `failed` |
 | `stopped` | any but `reported`, `failed` | `stopped` |
 
 - `idle` is a finished turn, not a finished assignment.
+- A report never ends busyness. `failed`, `stopped`, or a new turn (other than one that simply
+  carries on a running or blocked worker) clears `reportedAt`.
 - `stopped` means someone stopped it. An idle-stopped or parked host, a daemon restart and a lost
   link are **not** `stopped` or `failed`: emit nothing, or `certainty unknown`.
 
@@ -170,21 +173,34 @@ time is what keeps a replay from applying twice.
 | A session says | Recorded |
 |---|---|
 | running | `turn-started` |
-| turn end, or idle | `turn-ended`, `failed` or `rate-limited`; an interrupt is `turn-ended` |
+| turn end, or idle | `turn-ended`, `failed` or `rate-limited`; an interrupt is `turn-ended`. A Claude `error_during_execution` is an interrupt only with an `aborted` terminal reason or when the daemon interrupted it, else `failed` |
 | idle with background tasks | nothing until they stop |
 | permission, question, plan | `ask-raised`, then `ask-resolved` |
 | link unreachable, or gone mid-turn | `certainty unknown`, never `failed` |
 | error mid-turn, not while being ended | `failed` |
+| after a restart: the file's last turn is open but the session is idle, or only an older idle or ended row is left | `certainty unknown`, not `idle` |
+
+The CLI's own commands (`/model`, `!ls`) in a Claude transcript are not turns.
 
 The worker's completion report is `aw work report "<text>"` from its own conversation
-(`work.report`, asked as `worker:<workerId>`).
+(`work.report`, asked as `worker:<workerId>`). A Codex sandbox cannot connect to the control
+socket, so a Codex child is told to say its result in its final reply instead, and nothing
+depends on the command: a turn that ends without a report reaches the journal as below.
 
 **Journal** (`core/workJournal.ts`, `work-events.json` in the data folder; on the app as
-`workJournal`). Written from applied events, before the record is saved. `pending()` is what
-needs the owning agent: `report`, `failed`, `ask`, `rate-limit`, until `ack(ids)` or a later event
-supersedes it. `turn-ended`, `stopped`, `lost` and `recovered` are context (`list()`), one per
-worker: a worker that finishes without reporting wakes nobody by itself, so #247 decides whether a
-`turn-ended` is worth a look. Cap 500 entries; waiting ones go last and are counted in `dropped`.
+`workJournal`). Written from applied events, before the record is saved; listeners are told after
+it is. `pending()` is what needs the owning agent: `report`, `turn-ended`, `failed`, `ask`,
+`rate-limit`, until `ack(ids)` or a later event supersedes it.
+
+- `turn-ended` is a turn that ended with no report. Its `summary` is the first 600 characters of
+  the final reply (untrusted, absent if none was seen). It claims nothing: execution is `idle` and
+  no verification or evidence is added. The next turn supersedes it.
+- A report made mid-turn is entered at once, while the worker is still busy, and again when the
+  turn ends and it becomes `reported`.
+- `stopped`, `lost` and `recovered` are context (`list()`), one per worker.
+
+Cap 500 entries; waiting ones go last and are counted in `dropped`. A journal file that cannot be
+read in full is renamed to `work-events.json.corrupt-<time>` and logged, never overwritten.
 
 **Spawn** (#242). `spawnKey` is minted by the caller (`aw`) per request and reused on retry;
 `workerId = workerId(workId, spawnKey)`.

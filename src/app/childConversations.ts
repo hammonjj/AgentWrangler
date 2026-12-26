@@ -103,7 +103,7 @@ export interface ChildConversations {
   rowInfo(provider: string, sessionId: string): ChildRowInfo | undefined;
   isChild(provider: string, sessionId: string): boolean;
   /** The resume instructions of a child, or undefined for any other session. */
-  resumeInstructions(origin: unknown): string | undefined;
+  resumeInstructions(origin: unknown, provider: 'claude' | 'codex'): string | undefined;
   /** An agent's children that are not finished (their worktree still exists), newest first. */
   list(agentId: string): AgentChildView[];
   /** The agent's workers whose worktree is gone, from the records, newest first. */
@@ -320,7 +320,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         throw error;
       }
       const origin = childOrigin({ agentId: agent.id, childId: plan.slug, parent: { provider: caller.provider, sessionId: caller.sessionId }, worktree: plan.path, branch: plan.branch, repo: root.root, workItemId: item.id, workerId: id });
-      const instructions = childInstructions(origin, agent.name);
+      const instructions = childInstructions(origin, agent.name, provider);
       let handle: SessionHandle;
       try {
         handle = await deps.sessions.launch(
@@ -386,9 +386,9 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
 
     isChild: (_provider, sessionId) => parseChildOrigin(originOfSession(sessionId)) !== undefined,
 
-    resumeInstructions(origin) {
+    resumeInstructions(origin, provider) {
       const o = parseChildOrigin(origin);
-      return o ? childInstructions(o, deps.agents.get(o.agentId)?.name) : undefined;
+      return o ? childInstructions(o, deps.agents.get(o.agentId)?.name, provider) : undefined;
     },
 
     list(agentId) {

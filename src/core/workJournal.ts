@@ -4,13 +4,18 @@
  * (`WorkStore`'s `onApply`), so nothing reaches it that the records refused,
  * and an entry's id is its event's id: the same occurrence is one entry.
  *
- * `attention` entries (a report, a failure, a prompt, a rate limit) wait until
- * a reader acks them or a later event supersedes them. The rest are context,
+ * `attention` entries (a report, a turn that ended without one, a failure, a
+ * prompt, a rate limit) wait until a reader acks them or a later event
+ * supersedes them. A report made mid-turn is entered at once and again when
+ * that turn ends, so a reader that acked the first hears the worker is done.
+ * The rest are context,
  * one per worker and kind. Bounded: over the cap, acked and superseded entries
  * go first, then context, and only then the oldest waiting ones, counted in
  * `dropped` so the loss is visible. The work records still hold the state.
  */
+import * as fs from 'node:fs';
 import { Emitter, type Disposable, type Listener } from './events';
+import { MAX_TURN_REPLY } from './turnLog';
 import type { KeyValueStorage } from './keyValueStorage';
 import type { AppliedWorkEvent, WorkEventVia } from './workStore';
 import type { AskKind, Certainty } from '../shared/workItems';
@@ -23,7 +28,7 @@ export const MAX_WAITING_REPORTS = 5;
 export const JOURNAL_KINDS = ['report', 'failed', 'ask', 'rate-limit', 'turn-ended', 'stopped', 'lost', 'recovered'] as const;
 export type JournalKind = (typeof JOURNAL_KINDS)[number];
 
-const ATTENTION: ReadonlySet<JournalKind> = new Set<JournalKind>(['report', 'failed', 'ask', 'rate-limit']);
+const ATTENTION: ReadonlySet<JournalKind> = new Set<JournalKind>(['report', 'failed', 'ask', 'rate-limit', 'turn-ended']);
 
 export interface JournalEntry {
   /** The work event's id. */
@@ -42,7 +47,10 @@ export interface JournalEntry {
   via: WorkEventVia;
   /** `estimated`: inferred from a row. `unknown`: the worker was lost sight of. */
   certainty: Certainty;
-  /** A report's text, as the worker wrote it: untrusted. */
+  /**
+   * A report's text, or on `turn-ended` the start of the turn's final reply,
+   * as the worker wrote it: untrusted.
+   */
   summary?: string;
   requestId?: string;
   ask?: AskKind;
@@ -58,6 +66,40 @@ interface Stored {
 }
 
 const waiting = (e: JournalEntry) => e.attention && !e.acked && !e.superseded;
+
+const isEntry = (e: JournalEntry) => !!e && typeof e.id === 'string' && typeof e.workerId === 'string' && JOURNAL_KINDS.includes(e.kind);
+
+/**
+ * A journal file that cannot be read in full would be read as empty (or short)
+ * and then overwritten. Keep it aside first. Call before opening the store.
+ */
+export function keepCorruptJournal(file: string, log: (line: string) => void, now: () => number = Date.now): void {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`work journal: cannot read ${file}: ${String(error)}`);
+    return;
+  }
+  let whole = false;
+  try {
+    const doc = JSON.parse(text) as Record<string, Partial<Stored> | undefined> | null;
+    if (doc && typeof doc === 'object' && !Array.isArray(doc)) {
+      const held = doc[WORK_JOURNAL_KEY];
+      whole = held === undefined || (Array.isArray(held?.entries) && held.entries.every(isEntry));
+    }
+  } catch {
+    // Not JSON.
+  }
+  if (whole) return;
+  const aside = `${file}.corrupt-${now()}`;
+  try {
+    fs.renameSync(file, aside);
+    log(`work journal: ${file} could not be read in full; kept as ${aside} and starting again`);
+  } catch (error) {
+    log(`work journal: ${file} could not be read in full, nor set aside: ${String(error)}`);
+  }
+}
 
 export class WorkJournal {
   private emitter = new Emitter<void>();
@@ -102,16 +144,17 @@ export class WorkJournal {
       changed = true;
       return { ...e, acked: true as const };
     });
-    if (changed) this.save(stored);
+    if (changed) this.save(stored)();
   }
 
-  readonly record = (applied: readonly AppliedWorkEvent[]): void => {
+  /** `WorkStore`'s `onApply`: written now; listeners are told by what it returns, after the records are saved. */
+  readonly record = (applied: readonly AppliedWorkEvent[]): void | (() => void) => {
     const stored = this.read();
     let changed = false;
     for (const a of applied) changed = fold(stored, a) || changed;
     if (!changed) return;
     this.trim(stored);
-    this.save(stored);
+    return this.save(stored);
   };
 
   private trim(stored: Stored): void {
@@ -130,9 +173,9 @@ export class WorkJournal {
     stored.entries = stored.entries.filter((e) => !gone.has(e));
   }
 
-  private save(stored: Stored): void {
+  private save(stored: Stored): () => void {
     void this.storage.update(WORK_JOURNAL_KEY, stored);
-    this.emitter.fire();
+    return () => this.emitter.fire();
   }
 }
 
@@ -156,7 +199,7 @@ function fold(stored: Stored, { event, before, after, via }: AppliedWorkEvent): 
     if (stored.entries.some((e) => e.id === event.id)) return;
     const same = (e: JournalEntry) => e.workerId === workerId && e.workId === after.id && e.kind === kind;
     if (!ATTENTION.has(kind)) stored.entries = stored.entries.filter((e) => !same(e));
-    else if (kind === 'failed' || kind === 'rate-limit') supersede(same);
+    else if (kind === 'failed' || kind === 'rate-limit' || kind === 'turn-ended') supersede(same);
     stored.entries.push({
       id: event.id,
       seq: stored.nextSeq++,
@@ -176,10 +219,17 @@ function fold(stored: Stored, { event, before, after, via }: AppliedWorkEvent): 
 
   switch (event.type) {
     case 'execution':
-      // It is working again: that it had failed or hit a limit is no longer news.
-      if (event.signal === 'turn-started') supersede((e) => e.kind === 'failed' || e.kind === 'rate-limit');
+      // It is working again: that it had stopped, failed or hit a limit is no longer news.
+      if (event.signal === 'turn-started') supersede((e) => e.kind === 'failed' || e.kind === 'rate-limit' || e.kind === 'turn-ended');
       if (now.execution === was.execution) break;
-      if (now.execution === 'idle') add('turn-ended');
+      // Ended without a report: the reader is told, with what it said last.
+      if (now.execution === 'idle') add('turn-ended', event.reply?.trim() ? { summary: event.reply.trim().slice(0, MAX_TURN_REPLY) } : {});
+      // The turn that reported is over.
+      else if (now.execution === 'reported') {
+        const summary = [...after.evidence].reverse().find((e) => e.workerId === workerId && e.kind === 'report')?.summary;
+        supersede((e) => e.kind === 'report' && e.at >= (now.reportedAt ?? event.at));
+        add('report', summary ? { summary } : {});
+      }
       else if (now.execution === 'failed') add('failed');
       else if (now.execution === 'rate-limited') add('rate-limit');
       else if (now.execution === 'stopped') add('stopped');
@@ -187,6 +237,7 @@ function fold(stored: Stored, { event, before, after, via }: AppliedWorkEvent): 
       break;
     case 'report': {
       const summary = after.evidence.find((e) => e.id === event.id)?.summary;
+      if (now.execution === 'reported') supersede((e) => e.kind === 'turn-ended');
       add('report', summary ? { summary } : {});
       const reports = stored.entries.filter((e) => e.workerId === workerId && e.workId === after.id && e.kind === 'report' && waiting(e));
       const old = new Set(reports.slice(0, -MAX_WAITING_REPORTS).map((e) => e.id));

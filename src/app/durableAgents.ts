@@ -407,7 +407,7 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       const held = agents.holderOf(ref.provider, ref.sessionId);
       if (held) return instructionsFor(held.agent);
       // A child conversation (#198) is told it is one, every time, and never gets the delegation guidance.
-      const child = deps.children?.resumeInstructions(origin);
+      const child = deps.children?.resumeInstructions(origin, ref.provider === 'codex' ? 'codex' : 'claude');
       if (child !== undefined) return child;
       // Launched by an agent it no longer belongs to: drop that agent's role and memory.
       return agentIdOfOrigin(origin) !== undefined ? CONVERSATION_DELEGATION_INSTRUCTIONS : undefined;
