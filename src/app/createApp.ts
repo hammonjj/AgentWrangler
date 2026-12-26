@@ -2099,8 +2099,9 @@ export function createApp(host: HostServices): AgentWranglerApp {
   };
 
   // Work records (#242): what each agent was asked to get done, and its workers.
+  const workStore = new WorkStore(host.globalState);
   const work = createWorkService({
-    store: new WorkStore(host.globalState),
+    store: workStore,
     sessions,
     registry: sessionRegistry,
     rows: store,
@@ -2158,7 +2159,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
     children,
     log,
     storage: host.globalState,
-    assigned: (key, assigned) => attention.lifecycle(key, assigned ? 'assigned' : 'unassigned', { client: clientOf(currentRequest()) }),
+    workStore,
+    assigned:(key, assigned) => attention.lifecycle(key, assigned ? 'assigned' : 'unassigned', { client: clientOf(currentRequest()) }),
   });
   host.subscribe({ dispose: () => durableAgents.dispose() });
 

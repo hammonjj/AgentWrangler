@@ -19,6 +19,7 @@ import type { DurableAgentStore } from '../core/durableAgentStore';
 import type { Disposable } from '../core/events';
 import type { KeyValueStorage } from '../core/keyValueStorage';
 import type { LaunchDefaults } from '../core/launchDefaults';
+import type { WorkStore } from '../core/workStore';
 import { createProjectWorkspaces } from './projectWorkspaces';
 import type { SessionExecutors } from '../core/session/sessionExecutors';
 import type { SessionHandle } from '../core/session/sessionHandle';
@@ -65,6 +66,8 @@ export interface DurableAgentDeps {
   log: (line: string) => void;
   /** Where each project's default agent is stored; given, the directory also lists projects (#240). */
   storage?: KeyValueStorage;
+  /** Work records (#242), for the project counts. */
+  workStore?: Pick<WorkStore, 'list' | 'onDidChange'>;
   /** A session was assigned to an agent or taken off one, by hand (#201's attention records). */
   assigned?(sessionKey: string, assigned: boolean): void;
 }
@@ -155,6 +158,7 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
         storage: deps.storage,
         statusOf: (key) => (store.get(key) ?? liveFor(key)?.liveSession)?.status,
         children: (id) => deps.children?.list(id) ?? [],
+        work: () => deps.workStore?.list ?? [],
       })
     : undefined;
 
@@ -278,7 +282,7 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       return {};
     },
     onDidChange: (listener) => {
-      const list = [agents.onDidChange(listener), ...(workspaces ? [workspaces.onDidChange(listener)] : [])];
+      const list = [agents.onDidChange(listener), ...(workspaces ? [workspaces.onDidChange(listener)] : []), ...(deps.workStore ? [deps.workStore.onDidChange(() => listener())] : [])];
       return { dispose: () => list.forEach((s) => s.dispose()) };
     },
   };
