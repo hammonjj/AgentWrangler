@@ -115,11 +115,24 @@ export async function repoRootOf(dir: string, git: GitExec = nodeGit): Promise<{
   return { root: r.stdout.trim() };
 }
 
+/** A worktree not made yet: everything a record needs before the side effect (#242). */
+export interface ChildWorktreePlan extends ChildWorktree {
+  /** The commit the branch will be cut from. */
+  baseCommit: string;
+}
+
 /**
  * A new worktree and branch, cut from `repoRoot`'s HEAD. `node_modules` is
  * linked when the checkout has one, as CLAUDE.md does by hand.
  */
 export async function createChildWorktree(repoRoot: string, name: string, opts: { reserved?: ReadonlySet<string>; git?: GitExec } = {}): Promise<ChildWorktree> {
+  const plan = await planChildWorktree(repoRoot, name, opts);
+  await addChildWorktree(plan, opts.git);
+  return { repoRoot: plan.repoRoot, path: plan.path, branch: plan.branch, slug: plan.slug };
+}
+
+/** Choose the slug, branch, path and base commit. Changes nothing. */
+export async function planChildWorktree(repoRoot: string, name: string, opts: { reserved?: ReadonlySet<string>; git?: GitExec } = {}): Promise<ChildWorktreePlan> {
   const git = opts.git ?? nodeGit;
   const head = await git(['rev-parse', '--verify', 'HEAD^{commit}'], repoRoot);
   if (head.code !== 0) throw new Error(`${repoRoot} has no commit to branch from.`);
@@ -129,9 +142,13 @@ export async function createChildWorktree(repoRoot: string, name: string, opts: 
   // `reserved`: other children's ids, so a child id stays unique across repositories.
   const slug = uniqueSlug(base, (s) => opts.reserved?.has(s) === true || branches.has(childBranch(s)) || fs.existsSync(childWorktreePath(repoRoot, s)));
   if (!slug) throw new Error(`Too many child worktrees named ${base}; give --name.`);
-  const wt = childWorktreePath(repoRoot, slug);
-  const branch = childBranch(slug);
-  const add = await git(['worktree', 'add', '--quiet', '-b', branch, wt, head.stdout.trim()], repoRoot);
+  return { repoRoot, path: childWorktreePath(repoRoot, slug), branch: childBranch(slug), slug, baseCommit: head.stdout.trim() };
+}
+
+/** `git worktree add` for a plan. Throws when the branch or path has been taken since. */
+export async function addChildWorktree(plan: ChildWorktreePlan, git: GitExec = nodeGit): Promise<void> {
+  const { repoRoot, path: wt, branch, baseCommit } = plan;
+  const add = await git(['worktree', 'add', '--quiet', '-b', branch, wt, baseCommit], repoRoot);
   if (add.code !== 0) throw new Error(`git worktree add failed: ${add.stderr.trim() || `exit ${add.code}`}`);
   const modules = path.join(repoRoot, 'node_modules');
   const link = path.join(wt, 'node_modules');
@@ -140,7 +157,26 @@ export async function createChildWorktree(repoRoot: string, name: string, opts: 
   } catch {
     // Without the link the child runs npm install itself; not a reason to fail the spawn.
   }
-  return { repoRoot, path: wt, branch, slug };
+}
+
+/** The commit a branch was created at, from its reflog; undefined when git no longer says. */
+export async function branchCreatedAt(repoRoot: string, branch: string, git: GitExec = nodeGit): Promise<string | undefined> {
+  const r = await git(['reflog', 'show', '--format=%H', `refs/heads/${branch}`], repoRoot);
+  return r.code === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean).pop() : undefined;
+}
+
+/**
+ * Whether a child's branch has been merged, for its work record (#242).
+ * `merge-base --is-ancestor` is also true of a branch with no commits, so
+ * `merged` needs the branch to have moved past its base. Undefined: git
+ * cannot say (the branch is gone, or the base is not known), which is never
+ * read as merged.
+ */
+export function integrationFrom(f: Pick<DoneFacts, 'head' | 'merged' | 'dirty'>, baseCommit: string | undefined): 'none' | 'pending' | 'merged' | undefined {
+  if (f.dirty.length > 0) return 'pending';
+  if (f.head === undefined || baseCommit === undefined) return undefined;
+  if (f.head === baseCommit) return 'none';
+  return f.merged === true ? 'merged' : 'pending';
 }
 
 /** Whether `wt/node_modules` is the link `createChildWorktree` made (so it is not the child's work). */
@@ -157,6 +193,8 @@ export interface DoneFacts {
   dirty: string[];
   merged: boolean | undefined;
   defaultBranch?: string;
+  /** The branch's newest commit; absent when the branch is gone. */
+  head?: string;
 }
 
 /** What `done` needs to decide, read without changing anything. */
@@ -186,7 +224,7 @@ export async function inspectChildWorktree(c: { repoRoot: string; path: string; 
     const anc = await git(['merge-base', '--is-ancestor', head.stdout.trim(), `refs/heads/${defaultBranch}`], c.repoRoot);
     merged = anc.code === 0 ? true : anc.code === 1 ? false : undefined;
   }
-  return { registered, dirty, merged, ...(defaultBranch ? { defaultBranch } : {}) };
+  return { registered, dirty, merged, ...(defaultBranch ? { defaultBranch } : {}), ...(head.code === 0 ? { head: head.stdout.trim() } : {}) };
 }
 
 /**

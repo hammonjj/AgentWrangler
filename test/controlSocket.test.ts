@@ -175,6 +175,26 @@ function fakeBackend() {
       calls.push(`childDone ${p.ref} ${p.discard}`);
       return { outcome: 'refused', message: 'unmerged', child: childView };
     },
+    workCreate: (p) => {
+      calls.push(`workCreate ${p.origin?.sessionId ?? 'owner'} ${p.objective}`);
+      return { work: {} as never, evidence: [] };
+    },
+    workList: (p) => {
+      calls.push(`workList ${p.all}`);
+      return { work: [] };
+    },
+    workRead: async (p) => {
+      calls.push(`workRead ${p.ref}`);
+      return { work: {} as never, evidence: [] };
+    },
+    workUpdate: async (p) => {
+      calls.push(`workUpdate ${p.ref} ${p.state ?? '-'}`);
+      return { outcome: 'applied', message: 'Updated.', work: { work: {} as never, evidence: [] } };
+    },
+    workLink: async (p) => {
+      calls.push(`workLink ${p.ref} ${p.child}`);
+      return { outcome: 'linked', message: 'Linked.' };
+    },
     jobCreate: (p) => {
       calls.push(`jobCreate ${String(p.job.name)} ${String(p.job.prompt)}`);
       if (p.job.name === 'bad') throw new ControlError(RPC_INVALID_PARAMS, 'Pick at least one day.');
@@ -521,6 +541,24 @@ describe('control socket', () => {
     expect(await codeOf(client.request('child.done', { origin, ref: 'fix-login-test' }))).toBe(RPC_UNSUPPORTED);
     // Reads still work while quitting.
     expect(await client.request('child.list', { origin })).toMatchObject({ agent: 'PO' });
+    client.close();
+  });
+
+  it('work.*: a bad origin never falls back to the owner, and objectives stay out of the log (#242)', async () => {
+    const fake = fakeBackend();
+    await serve(fake.backend);
+    const client = (await ControlClient.connect(dirs, { build: 'test' }))!;
+    expect(await codeOf(client.request('work.create', { origin: { provider: 'gpt', sessionId: 'x' }, objective: 'x' }))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('work.update', { origin: null, ref: 'w-1', state: 'completed' }))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('work.update', { ref: 'w-1' }))).toBe(RPC_INVALID_PARAMS);
+    expect(await codeOf(client.request('work.update', { ref: 'w-1', verification: 'sure' }))).toBe(RPC_INVALID_PARAMS);
+    await client.request('work.create', { objective: 'Secret synthetic objective' });
+    await client.request('work.list', { all: true });
+    await client.request('work.read', { ref: 'w-1' });
+    await client.request('work.update', { ref: 'w-1', state: 'completed' });
+    await client.request('work.link', { ref: 'w-1', child: 'kid' });
+    expect(fake.calls).toEqual(['workCreate owner Secret synthetic objective', 'workList true', 'workRead w-1', 'workUpdate w-1 completed', 'workLink w-1 kid']);
+    expect(logs.join('\n')).not.toContain('Secret synthetic objective');
     client.close();
   });
 

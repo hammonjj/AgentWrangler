@@ -92,12 +92,21 @@ export type Command =
    * `text` undefined: read stdin. `provider` undefined: the agent's own.
    * `folder` undefined: the conversation's own folder.
    */
-  | { kind: 'childSpawn'; prompt: string | undefined; provider?: 'claude' | 'codex'; folder?: string; name?: string; json: boolean }
+  | { kind: 'childSpawn'; prompt: string | undefined; provider?: 'claude' | 'codex'; folder?: string; name?: string; workId?: string; spawnKey?: string; retryOf?: string; json: boolean }
   | { kind: 'childList'; json: boolean }
   | { kind: 'childSend'; ref: string; text: string | undefined }
   | { kind: 'childRead'; ref: string; last?: number; json: boolean }
   | { kind: 'childStop'; ref: string; force: boolean }
   | { kind: 'childDone'; ref: string; discard: boolean; json: boolean }
+  /**
+   * Work items (#242): the user from their own terminal, or a durable agent's
+   * conversation on its own work (scoped by the core). `folder`: a project.
+   */
+  | { kind: 'workCreate'; objective: string; title?: string; criteria?: string[]; folder?: string; agent?: string; createKey?: string; json: boolean }
+  | { kind: 'workList'; all: boolean; json: boolean }
+  | { kind: 'workShow'; ref: string; json: boolean }
+  | { kind: 'workUpdate'; ref: string; change: WorkChange; json: boolean }
+  | { kind: 'workLink'; ref: string; child: string; json: boolean }
   /**
    * `aw job add`: create a scheduled job. It is created OFF; only the user turns it
    * on, in Jobs. `prompt` undefined: read stdin. `folder` undefined: the current directory.
@@ -176,6 +185,20 @@ Usage:
   aw child done <id> [--discard] once you merged its branch: remove its worktree and finish
                             it. Refuses while its branch is unmerged or its tree is dirty
                             (--discard: throw that work away; an unmerged branch is kept)
+      --work <id>           the work item it is for (default: one of its own)
+      --key <key>           reuse a key to retry a spawn without starting a second child
+      --retry <workerId>    with --work: another attempt at that worker
+  aw work create "<objective>"   record work; from a durable agent's conversation it is that
+                            agent's (your own terminal: --agent <id>)
+      --title <t> --criteria <c> (repeatable) --folder <dir> --key <key>
+  aw work list [--all]      open work (--all: closed too)
+  aw work show <id>         one item: workers, evidence, what is verified and merged
+  aw work update <id>       --state active|completed|failed|cancelled,
+                            --verification verified|rejected|unverified,
+                            --evidence <text> [--passed|--failed] [--commit <sha>] [--worker <id>],
+                            --criteria <c> (replaces), --discard <workerId>,
+                            --close accepted|abandoned, --version <n>
+  aw work link <id> <child>  put an older child, which has no work record, on a work item
   aw job add <name…> --at HH:MM --prompt "<text>"   create a scheduled job. It is created OFF:
                             you review and turn it on in Jobs (#/jobs); nothing runs before
       --days <days>         daily, weekdays (default), weekends, or a list: mon,wed,fri
@@ -228,6 +251,7 @@ export function parseArgs(argv: readonly string[]): Command | { error: string } 
   if (argv[0] === 'mission') return parseMission(argv.slice(1));
   // Free text after the id or among options.
   if (argv[0] === 'child') return parseChild(argv.slice(1));
+  if (argv[0] === 'work') return parseWork(argv.slice(1));
   // `--since` takes a value.
   if (argv[0] === 'metrics') return parseMetrics(argv.slice(1));
   const flags = new Set(argv.filter((a) => a.startsWith('--')));
@@ -537,17 +561,21 @@ export function parseChild(tail: readonly string[]): Command | { error: string }
     let folder: string | undefined;
     let name: string | undefined;
     let json = false;
+    const ids: { workId?: string; spawnKey?: string; retryOf?: string } = {};
     for (let i = 0; i < rest.length; i++) {
       const a = rest[i];
       if (a === '--') {
         words.push(...rest.slice(i + 1));
         break;
       }
-      if (a === '--folder' || a === '--name') {
+      if (a === '--folder' || a === '--name' || a === '--work' || a === '--key' || a === '--retry') {
         const value = rest[i + 1];
         if (value === undefined || value.startsWith('--')) return { error: `aw child spawn: ${a} needs a value.` };
         if (a === '--folder') folder = value;
-        else name = value;
+        else if (a === '--name') name = value;
+        else if (a === '--work') ids.workId = value;
+        else if (a === '--key') ids.spawnKey = value;
+        else ids.retryOf = value;
         i++;
         continue;
       }
@@ -566,7 +594,7 @@ export function parseChild(tail: readonly string[]): Command | { error: string }
       words.push(a);
     }
     if (words.length === 0) return { error: 'aw child spawn: what should the child do? Give a self-contained prompt, or "-" to read it from stdin.' };
-    const base = { kind: 'childSpawn' as const, ...(provider ? { provider } : {}), ...(folder !== undefined ? { folder } : {}), ...(name !== undefined ? { name } : {}), json };
+    const base = { kind: 'childSpawn' as const, ...(provider ? { provider } : {}), ...(folder !== undefined ? { folder } : {}), ...(name !== undefined ? { name } : {}), ...ids, json };
     if (words.length === 1 && words[0] === '-') return { ...base, prompt: undefined };
     const prompt = words.join(' ');
     if (prompt.trim().length === 0) return { error: 'aw child spawn: the prompt is empty.' };
@@ -607,6 +635,111 @@ export function parseChild(tail: readonly string[]): Command | { error: string }
   if (action === 'read') return { kind: 'childRead', ref, ...(last !== undefined ? { last } : {}), json };
   if (action === 'stop') return { kind: 'childStop', ref, force: flags.has('--force') };
   return { kind: 'childDone', ref, discard: flags.has('--discard'), json };
+}
+
+/** What `aw work update` changes. Everything given applies, or none. */
+export interface WorkChange {
+  state?: 'active' | 'completed' | 'failed' | 'cancelled';
+  verification?: 'unverified' | 'verified' | 'rejected';
+  close?: 'accepted' | 'abandoned';
+  criteria?: string[];
+  evidence?: { summary: string; result: 'passed' | 'failed' | 'none'; commit?: string; workerId?: string };
+  discard?: string;
+  expectedVersion?: number;
+}
+
+/** The options each `aw work` action takes; `true`: it has a value. */
+const WORK_OPTIONS: Record<string, Record<string, boolean>> = {
+  create: { '--title': true, '--criteria': true, '--folder': true, '--agent': true, '--key': true, '--json': false },
+  list: { '--all': false, '--json': false },
+  show: { '--json': false },
+  update: { '--state': true, '--verification': true, '--close': true, '--criteria': true, '--evidence': true, '--passed': false, '--failed': false, '--commit': true, '--worker': true, '--discard': true, '--version': true, '--json': false },
+  link: { '--json': false },
+};
+
+/** `aw work create|list|show|update|link …` (#242). `--` ends the options. */
+export function parseWork(tail: readonly string[]): Command | { error: string } {
+  const [action, ...rest] = tail;
+  const usage = 'aw work: create, list, show, update or link? (aw help)';
+  if (action === '--help' || action === '-h' || action === 'help') return { kind: 'help' };
+  if (action === undefined || !Object.hasOwn(WORK_OPTIONS, action)) return { error: usage };
+  const words: string[] = [];
+  const values = new Map<string, string>();
+  const criteria: string[] = [];
+  const flags = new Set<string>();
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === '--') {
+      words.push(...rest.slice(i + 1));
+      break;
+    }
+    if (a === '--help' || a === '-h') return { kind: 'help' };
+    if (!a.startsWith('--')) {
+      words.push(a);
+      continue;
+    }
+    const takesValue = WORK_OPTIONS[action][a];
+    if (takesValue === undefined) return { error: `aw work ${action}: unknown option ${a}` };
+    if (!takesValue) {
+      flags.add(a);
+      continue;
+    }
+    const value = rest[++i];
+    if (value === undefined || value.startsWith('--')) return { error: `aw work ${action}: ${a} needs a value.` };
+    if (a === '--criteria') criteria.push(value);
+    else values.set(a, value);
+  }
+  const json = flags.has('--json');
+  const opt = <K extends string>(key: K, flag: string) => {
+    const v = values.get(flag);
+    return (v === undefined ? {} : { [key]: v }) as Partial<Record<K, string>>;
+  };
+  if (action === 'create') {
+    const objective = words.join(' ').trim();
+    if (!objective) return { error: 'aw work create: say what the work is.' };
+    return { kind: 'workCreate', objective, ...opt('title', '--title'), ...opt('folder', '--folder'), ...opt('agent', '--agent'), ...opt('createKey', '--key'), ...(criteria.length ? { criteria } : {}), json };
+  }
+  if (action === 'list') {
+    if (words.length > 0) return { error: `aw work list: unexpected "${words[0]}"` };
+    return { kind: 'workList', all: flags.has('--all'), json };
+  }
+  const [ref, second, extra] = words;
+  if (!ref) return { error: `aw work ${action}: which work? Give its id (aw work list shows them).` };
+  if (action === 'link') {
+    if (!second) return { error: 'aw work link: which child? Give its id after the work id.' };
+    if (extra !== undefined) return { error: `aw work link: unexpected "${extra}"` };
+    return { kind: 'workLink', ref, child: second, json };
+  }
+  if (second !== undefined) return { error: `aw work ${action}: unexpected "${second}"` };
+  if (action === 'show') return { kind: 'workShow', ref, json };
+
+  const one = <T extends string>(flag: string, list: readonly T[]): { v?: T; error?: string } => {
+    const v = values.get(flag);
+    if (v === undefined) return {};
+    return list.includes(v as T) ? { v: v as T } : { error: `aw work update: ${flag} is ${list.join(', ')}.` };
+  };
+  const state = one('--state', ['active', 'completed', 'failed', 'cancelled'] as const);
+  const verification = one('--verification', ['unverified', 'verified', 'rejected'] as const);
+  const close = one('--close', ['accepted', 'abandoned'] as const);
+  const bad = state.error ?? verification.error ?? close.error;
+  if (bad) return { error: bad };
+  if (flags.has('--passed') && flags.has('--failed')) return { error: 'aw work update: give --passed or --failed, not both.' };
+  const summary = values.get('--evidence');
+  if (summary === undefined && (flags.has('--passed') || flags.has('--failed') || values.has('--commit') || values.has('--worker'))) {
+    return { error: 'aw work update: --passed, --failed, --commit and --worker go with --evidence.' };
+  }
+  const version = values.get('--version');
+  if (version !== undefined && !/^\d+$/.test(version)) return { error: 'aw work update: --version is a whole number.' };
+  const change: WorkChange = {
+    ...(state.v ? { state: state.v } : {}),
+    ...(verification.v ? { verification: verification.v } : {}),
+    ...(close.v ? { close: close.v } : {}),
+    ...(criteria.length ? { criteria } : {}),
+    ...(summary !== undefined ? { evidence: { summary, result: flags.has('--passed') ? 'passed' : flags.has('--failed') ? 'failed' : 'none', ...opt('commit', '--commit'), ...opt('workerId', '--worker') } } : {}),
+    ...opt('discard', '--discard'),
+  };
+  if (Object.keys(change).length === 0) return { error: 'aw work update: nothing to change.' };
+  return { kind: 'workUpdate', ref, change: { ...change, ...(version !== undefined ? { expectedVersion: Number(version) } : {}) }, json };
 }
 
 /** `aw rename [--session <id>] [--json] <name…>` or `aw rename [--session <id>] --clear`. `--` ends the options. */

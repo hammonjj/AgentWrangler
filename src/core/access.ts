@@ -77,7 +77,19 @@ export function agentContext(agentId: string, via: Via = 'cli'): RequestContext 
  * The child actions (#198) are scoped here, by `authorize`, to the agent's
  * own children: see `childTargetAllowed`.
  */
-export const AGENT_ACTIONS: ReadonlySet<ActionName> = new Set<ActionName>(['view.read', 'mission.agent', 'child.spawn', 'child.send', 'child.read', 'child.stop', 'child.done']);
+export const AGENT_ACTIONS: ReadonlySet<ActionName> = new Set<ActionName>(['view.read', 'mission.agent', 'child.spawn', 'child.send', 'child.read', 'child.stop', 'child.done', 'work.read', 'work.write']);
+
+/** The work-record actions (#242): an agent principal may take them only on work it owns. */
+export const WORK_ACTIONS: ReadonlySet<ActionName> = new Set<ActionName>(['work.read', 'work.write']);
+
+/**
+ * Whether agent `agentId` may take a work action on `resource`: its own items
+ * (`work`, carrying the owner), or itself (`agent`: to create and to list).
+ */
+export function workTargetAllowed(agentId: string, resource: ResourceRef | undefined): boolean {
+  if (resource?.kind === 'agent') return resource.id === agentId;
+  return resource?.kind === 'work' && resource.agentId === agentId;
+}
 
 /** The child-conversation actions (#198): an agent principal may take them only on its own children. */
 export const CHILD_ACTIONS: ReadonlySet<ActionName> = new Set<ActionName>(['child.spawn', 'child.send', 'child.read', 'child.stop', 'child.done']);
@@ -234,6 +246,12 @@ export const ACTIONS = {
   'child.read': 'read',
   'child.stop': 'mutate',
   'child.done': 'mutate',
+  /**
+   * Work records (#242): read and change what a durable agent was asked to get
+   * done. The owner may; an agent only on its own (`workTargetAllowed`).
+   */
+  'work.read': 'read',
+  'work.write': 'mutate',
   /** Mint a single-use browser login link (`aw web open`, #127). */
   'web.link': 'mutate',
   /** Exchange a login link, or a device cookie at `/login`, for a signed-in browser (#127). */
@@ -262,13 +280,14 @@ export function actionKind(action: ActionName): ActionKind {
 
 /** What an action is about, by id. Never a path or any content: it is written to the audit log. */
 export interface ResourceRef {
-  readonly kind: 'session' | 'mission' | 'setting' | 'proposal' | 'device' | 'file' | 'agent' | 'job' | 'skill';
+  readonly kind: 'session' | 'mission' | 'setting' | 'proposal' | 'device' | 'file' | 'agent' | 'job' | 'skill' | 'work';
   readonly id: string;
   /** A file's size in bytes (#139). A number says nothing about what is in it. */
   readonly size?: number;
   /**
    * A session: the durable agent whose child it is (#198), from its origin;
-   * absent when it is no child. What scopes an agent's child actions.
+   * absent when it is no child. Work (#242): its owning agent. What scopes an
+   * agent's child and work actions.
    */
   readonly agentId?: string;
 }
@@ -292,6 +311,7 @@ export const authorize: Authorizer = (ctx, action, resource) => {
   if (p.kind === 'agent') {
     if (typeof p.agentId !== 'string' || p.agentId === '' || p.id !== `agent:${p.agentId}` || !AGENT_ACTIONS.has(action)) return 'deny';
     if (CHILD_ACTIONS.has(action)) return childTargetAllowed(p.agentId, action, resource) ? 'allow' : 'deny';
+    if (WORK_ACTIONS.has(action)) return workTargetAllowed(p.agentId, resource) ? 'allow' : 'deny';
     return 'allow';
   }
   return 'deny';

@@ -11,9 +11,26 @@
  * A child is found by its origin (`{kind: 'child'}`), on the live handle or in
  * the registry, which carries it across resumes and id changes. Its `childId`
  * is stable, so a Claude child that took a new id is still the same child.
+ *
+ * Every spawn is also a worker on a work item (#242): recorded before the
+ * worktree exists, and kept after `done`. A worker whose session cannot be
+ * found (an interrupted launch) is still a child, from its record.
  */
 import { randomUUID } from 'node:crypto';
-import { createChildWorktree, inspectChildWorktree, nodeGit, removeChildWorktree, repoRootOf, doneDecision, type GitExec } from '../core/childWorktree';
+import {
+  addChildWorktree,
+  branchCreatedAt,
+  inspectChildWorktree,
+  integrationFrom,
+  nodeGit,
+  planChildWorktree,
+  removeChildWorktree,
+  repoRootOf,
+  doneDecision,
+  type ChildWorktreePlan,
+  type DoneFacts,
+  type GitExec,
+} from '../core/childWorktree';
 import type { DurableAgentStore } from '../core/durableAgentStore';
 import type { LaunchDefaults } from '../core/launchDefaults';
 import type { SessionExecutors } from '../core/session/sessionExecutors';
@@ -25,6 +42,9 @@ import { resolveSessionRef } from '../core/control/protocol';
 import { childCallerDecision, childInstructions, childOrigin, parseChildOrigin, type AgentChildView, type ChildOrigin, type ChildRowInfo } from '../shared/childConversations';
 import { sessionKeyOf, type DurableAgent } from '../shared/durableAgents';
 import { displayTitle, type AgentSession } from '../shared/model';
+import { projectId } from '../shared/projects';
+import { MAX_WORK_OBJECTIVE, workerId as workerIdOf, type Worker, type WorkItem } from '../shared/workItems';
+import { isWorkerOrigin, type WorkService } from './workService';
 
 export interface ChildConversationDeps {
   agents: Pick<DurableAgentStore, 'get' | 'holderOf'>;
@@ -32,6 +52,7 @@ export interface ChildConversationDeps {
   sessions: Pick<SessionExecutors, 'list' | 'get' | 'launch'>;
   registry: Pick<SessionRegistry, 'all' | 'get'>;
   launchDefaults: Pick<LaunchDefaults, 'request'>;
+  work: WorkService;
   /** Whether a path exists. A child whose worktree is gone is finished, and leaves its agent's list. */
   pathExists(path: string): boolean;
   stopSession(key: string, opts: { force?: boolean }): Promise<StopOutcome | 'gone'>;
@@ -48,9 +69,32 @@ export interface ChildEntry {
   sessionId: string;
   key: string;
   live?: SessionHandle;
+  /** Known only from its work record: no session of it can be found. */
+  recorded?: boolean;
 }
 
 export type ChildResolution = { key: string; entry?: ChildEntry } | { error: 'notFound' } | { error: 'ambiguous'; matches: { key: string; sessionId: string; title: string }[] };
+
+export interface SpawnParams {
+  prompt: string;
+  provider?: 'claude' | 'codex';
+  folder?: string;
+  name?: string;
+  /** The work item it is for; without one the daemon files an implicit item. */
+  workId?: string;
+  /** The request's idempotency key: the same one twice is one worker. */
+  spawnKey?: string;
+  /** The worker this is another attempt at. */
+  retryOf?: string;
+}
+
+export interface SpawnResult {
+  child: AgentChildView;
+  repo: string;
+  note?: string;
+  workId: string;
+  workerId: string;
+}
 
 export interface ChildConversations {
   /** The durable agent a conversation is, for a child action, or why it may not act. */
@@ -62,13 +106,19 @@ export interface ChildConversations {
   resumeInstructions(origin: unknown): string | undefined;
   /** An agent's children that are not finished (their worktree still exists), newest first. */
   list(agentId: string): AgentChildView[];
+  /** The agent's workers whose worktree is gone, from the records, newest first. */
+  history(agentId: string): AgentChildView[];
   view(entry: ChildEntry): AgentChildView;
   /** A child by its id, a session id or prefix, or a key. A non-child session resolves without `entry`. */
   resolve(ref: string): ChildResolution;
-  spawn(agent: DurableAgent, caller: { provider: 'claude' | 'codex'; sessionId: string }, params: { prompt: string; provider?: 'claude' | 'codex'; folder?: string; name?: string }): Promise<{ child: AgentChildView; repo: string; note?: string }>;
+  spawn(agent: DurableAgent, caller: { provider: 'claude' | 'codex'; sessionId: string }, params: SpawnParams): Promise<SpawnResult>;
   send(entry: ChildEntry, text: string): Promise<{ outcome: 'applied' | 'stale' | 'gone' | 'unsupported'; reason?: string }>;
   stop(entry: ChildEntry, force: boolean): Promise<StopOutcome | 'gone'>;
   done(entry: ChildEntry, discard: boolean): Promise<{ outcome: 'done' | 'refused'; message: string }>;
+  /** Put a child that has no work record (started before #242) on a work item of its agent's. */
+  link(entry: ChildEntry, workId: string): Promise<{ outcome: 'linked' | 'refused'; message: string }>;
+  /** Settle what an earlier daemon left half-started. Removes nothing. */
+  reconcile(): void;
   /**
    * Finish children nobody will finish (#235): no live session, no row (it
    * never had a transcript: its first prompt never ran), and a worktree that
@@ -79,10 +129,42 @@ export interface ChildConversations {
 
 export function createChildConversations(deps: ChildConversationDeps): ChildConversations {
   const git = deps.git ?? nodeGit;
+  const work = deps.work;
 
   const originOfSession = (sessionId: string): unknown => deps.sessions.get(sessionId)?.origin ?? deps.registry.get(sessionId)?.origin;
 
-  /** Every child, by child id: the live handle when there is one, else its newest record. */
+  const recordOf = (o: ChildOrigin) => work.store.findWorker((w) => isWorkerOrigin(o, w));
+
+  /** A child from its record alone, or from the session that is that worker now. */
+  const entryOfWorker = (item: WorkItem, w: Worker): ChildEntry | undefined => {
+    if (!w.childId || !w.worktree || !w.branch || !w.repo) return undefined;
+    const s = work.sessionFor(w);
+    const sessionId = s?.sessionId ?? w.sessionId;
+    const origin = childOrigin({
+      agentId: item.ownerAgentId,
+      childId: w.childId,
+      parent: { provider: w.provider, sessionId: sessionId ?? w.childId },
+      worktree: w.worktree,
+      branch: w.branch,
+      repo: w.repo,
+      workItemId: item.id,
+      workerId: w.workerId,
+    });
+    return {
+      origin,
+      provider: w.provider,
+      sessionId: sessionId ?? w.childId,
+      key: `${w.provider}:${sessionId ?? w.childId}`,
+      ...(s?.live ? { live: s.live } : {}),
+      ...(s ? {} : { recorded: true }),
+    };
+  };
+
+  /**
+   * Every child, by child id: the live handle when there is one, else its newest
+   * record. A child id is free again after `done`, so where a worktree exists
+   * the worker that record puts in it wins over an older session of that id.
+   */
   const entries = (): Map<string, ChildEntry> => {
     const out = new Map<string, ChildEntry>();
     for (const h of deps.sessions.list()) {
@@ -99,6 +181,27 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       newest.set(o.childId, { at: r.updatedAt, entry: { origin: o, provider: r.provider, sessionId: r.sessionId, key: sessionKeyOf({ provider: r.provider, sessionId: r.sessionId }) } });
     }
     for (const [id, { entry }] of newest) out.set(id, entry);
+
+    const claimed = new Set<string>();
+    const workers = work.store.list
+      .flatMap((item) => item.workers.map((worker) => ({ item, worker })))
+      .sort((a, b) => Number(b.item.closeout.status === 'open') - Number(a.item.closeout.status === 'open') || b.worker.sessionAt - a.worker.sessionAt);
+    for (const { item, worker } of workers) {
+      const id = worker.childId;
+      if (!id || !worker.worktree || claimed.has(id)) continue;
+      const exists = deps.pathExists(worker.worktree);
+      if (!exists && item.closeout.status !== 'open') continue;
+      const held = out.get(id);
+      if (held && isWorkerOrigin(held.origin, worker)) {
+        claimed.add(id);
+        continue;
+      }
+      if (held && !exists) continue;
+      const entry = entryOfWorker(item, worker);
+      if (!entry) continue;
+      claimed.add(id);
+      out.set(id, entry);
+    }
     return out;
   };
 
@@ -107,6 +210,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
   const view = (entry: ChildEntry): AgentChildView => {
     const row = rowOf(entry);
     const needsYou = row?.status === 'blocked' || entry.live?.pendingQuestion !== undefined || entry.live?.pendingPlan !== undefined;
+    const record = recordOf(entry.origin);
     return {
       childId: entry.origin.childId,
       key: entry.key,
@@ -115,9 +219,146 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       worktree: entry.origin.worktree,
       ...(row ? { title: displayTitle(row), status: row.status, lastActivityAt: row.lastActivityAt } : {}),
       ...(needsYou ? { needsYou: true } : {}),
+      ...(record ? { workId: record.item.id, workerId: record.worker.workerId, execution: record.worker.execution } : {}),
+      ...(deps.pathExists(entry.origin.worktree) ? {} : { finished: true }),
     };
   };
 
+  // ---- spawn ----
+
+  /** Choosing a name and recording it happen one spawn at a time, so two never choose the same. */
+  let planning: Promise<unknown> = Promise.resolve();
+  const oneAtATime = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = planning.then(fn, fn);
+    planning = run.catch(() => undefined);
+    return run;
+  };
+  /** Spawns running now, by owner and key: a retry that overtakes the first joins it. */
+  const spawning = new Map<string, Promise<SpawnResult>>();
+  const inFlight = new Set<string>();
+
+  /** The worker this agent's spawn key already made, if any. */
+  const priorSpawn = (agentId: string, spawnKey: string) => work.store.findWorker((w, item) => item.ownerAgentId === agentId && w.spawnKey === spawnKey);
+
+  const priorResult = (item: WorkItem, w: Worker): SpawnResult => {
+    const entry = entryOfWorker(item, w);
+    if (!entry) throw new Error('That spawn key names a worker with no child to show.');
+    const failed = w.execution === 'failed' && !deps.pathExists(w.worktree ?? '');
+    if (failed) throw new Error(`That spawn already failed (${w.childId}); start it again with a new key.`);
+    return { child: view(entry), repo: w.repo!, workId: item.id, workerId: w.workerId, note: 'This spawn had already been made; nothing new was started.' };
+  };
+
+  /** A launch that did not happen: the record says so, and an implicit item ends with it. */
+  const failSpawn = (workId: string, id: string, worktree: string) => {
+    work.record(workId, { type: 'execution', workerId: id, signal: 'failed' });
+    if (deps.pathExists(worktree)) return;
+    work.record(workId, { type: 'integration', workerId: id, integration: 'none' });
+    work.closeImplicit(workId, 'failed');
+  };
+
+  const launchChild = async (agent: DurableAgent, caller: { provider: 'claude' | 'codex'; sessionId: string }, params: SpawnParams, spawnKey: string): Promise<SpawnResult> => {
+    const provider = params.provider ?? agent.provider;
+    const callerKey = sessionKeyOf(caller);
+    const folder = params.folder ?? deps.store.get(callerKey)?.cwd ?? deps.sessions.get(caller.sessionId)?.cwd;
+    if (!folder) throw new Error('Could not tell which folder this conversation is in; pass --folder <dir>.');
+    const root = await repoRootOf(folder, git);
+    if ('error' in root) throw new Error(root.error);
+
+    // Intent first: the record exists before the worktree does.
+    const planned = await oneAtATime(async (): Promise<{ plan: ChildWorktreePlan; item: WorkItem; id: string }> => {
+      let item = params.workId === undefined ? undefined : work.store.get(params.workId);
+      if (params.workId !== undefined) {
+        if (!item || item.ownerAgentId !== agent.id) throw new Error(`You have no work item ${params.workId}.`);
+        const here = projectId(work.projectRef(root.root));
+        if (item.project.kind !== 'global' && item.project.kind !== 'unknown' && item.projectId !== here) {
+          throw new Error('That work belongs to another project; a work item has one repository.');
+        }
+      } else if (params.retryOf !== undefined) {
+        throw new Error('A retry needs the work item it belongs to (--work).');
+      }
+      const reserved = new Set(entries().keys());
+      for (const i of work.store.list) if (i.closeout.status === 'open') for (const w of i.workers) if (w.childId) reserved.add(w.childId);
+      const plan = await planChildWorktree(root.root, params.name ?? params.prompt, { reserved, git });
+      if (!item) {
+        const made = work.create(agent.id, {
+          objective: params.prompt.trim().slice(0, MAX_WORK_OBJECTIVE),
+          ...(params.name ? { title: params.name } : {}),
+          createKey: spawnKey,
+          folder: root.root,
+          implicit: true,
+        });
+        if ('error' in made) throw new Error(made.error);
+        item = made.item;
+      }
+      const id = workerIdOf(item.id, spawnKey);
+      const added = work.record(item.id, {
+        type: 'worker-added',
+        worker: {
+          workerId: id,
+          spawnKey,
+          childId: plan.slug,
+          ...(params.retryOf !== undefined ? { retryOf: params.retryOf } : {}),
+          provider,
+          repo: root.root,
+          worktree: plan.path,
+          branch: plan.branch,
+          baseCommit: plan.baseCommit,
+        },
+      });
+      if (added.outcome !== 'applied') throw new Error(added.outcome === 'refused' ? added.reason : 'The work record could not be written.');
+      inFlight.add(id);
+      return { plan, item, id };
+    });
+    const { plan, item, id } = planned;
+
+    try {
+      try {
+        await addChildWorktree(plan, git);
+      } catch (error) {
+        failSpawn(item.id, id, plan.path);
+        throw error;
+      }
+      const origin = childOrigin({ agentId: agent.id, childId: plan.slug, parent: { provider: caller.provider, sessionId: caller.sessionId }, worktree: plan.path, branch: plan.branch, repo: root.root, workItemId: item.id, workerId: id });
+      const instructions = childInstructions(origin, agent.name);
+      let handle: SessionHandle;
+      try {
+        handle = await deps.sessions.launch(
+          deps.launchDefaults.request(provider, plan.path, {
+            ...(provider === 'claude'
+              ? { sessionId: randomUUID(), policy: { claude: { conversationInstructions: instructions } } }
+              : { policy: { codex: { developerInstructions: instructions } } }),
+            origin,
+          }),
+        );
+      } catch (error) {
+        // Nothing ran in it: take the fresh worktree and branch away again.
+        await removeChildWorktree({ repoRoot: root.root, path: plan.path, branch: plan.branch }, { registered: true, clean: false, deleteBranch: true }, git).catch(() => undefined);
+        failSpawn(item.id, id, plan.path);
+        throw error;
+      }
+      deps.log(`durable agent ${agent.id} started a ${provider} child conversation ${plan.slug}`);
+      const linkSession = () => {
+        if (handle.sessionId) work.record(item.id, { type: 'session-linked', workerId: id, sessionId: handle.sessionId });
+      };
+      linkSession();
+      const outcome = await handle.send(params.prompt).catch(() => 'unsupported' as const);
+      // Codex may name the thread only once it has a turn.
+      if (work.store.get(item.id)?.workers.find((w) => w.workerId === id)?.sessionId !== handle.sessionId) linkSession();
+      const sessionId = handle.sessionId;
+      const entry: ChildEntry = sessionId
+        ? { origin, provider, sessionId, key: sessionKeyOf({ provider, sessionId }), live: handle }
+        : { origin, provider, sessionId: plan.slug, key: `${provider}:${plan.slug}`, live: handle };
+      return {
+        child: view(entry),
+        repo: root.root,
+        workId: item.id,
+        workerId: id,
+        ...(outcome !== 'applied' ? { note: 'The child started but did not take the prompt; send it again with aw child send.' } : {}),
+      };
+    } finally {
+      inFlight.delete(id);
+    }
+  };
 
   return {
     callerOf(origin) {
@@ -131,11 +372,13 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       const o = parseChildOrigin(originOfSession(sessionId));
       if (!o) return undefined;
       const agent = deps.agents.get(o.agentId);
+      const workId = o.workItemId ?? recordOf(o)?.item.id;
       return {
         agentId: o.agentId,
         agentName: agent?.name ?? 'a deleted agent',
         childId: o.childId,
         ...(agent?.current ? { parentKey: sessionKeyOf(agent.current) } : {}),
+        ...(workId ? { workId } : {}),
       };
     },
 
@@ -151,6 +394,27 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         .filter((e) => e.origin.agentId === agentId && deps.pathExists(e.origin.worktree))
         .map(view)
         .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
+    },
+
+    history(agentId) {
+      return work.store.list
+        .filter((item) => item.ownerAgentId === agentId)
+        .flatMap((item) => item.workers.map((w) => ({ item, w })))
+        .filter(({ w }) => w.childId && w.branch && w.worktree && !deps.pathExists(w.worktree))
+        .sort((a, b) => b.w.executionAt - a.w.executionAt)
+        .map(({ item, w }) => ({
+          childId: w.childId!,
+          key: `${w.provider}:${w.sessionId ?? w.childId}`,
+          provider: w.provider,
+          branch: w.branch!,
+          worktree: w.worktree!,
+          ...(item.title ? { title: item.title } : {}),
+          lastActivityAt: w.executionAt,
+          workId: item.id,
+          workerId: w.workerId,
+          execution: w.execution,
+          finished: true,
+        }));
     },
 
     view,
@@ -173,42 +437,16 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       return entry ? { key: entry.key, entry } : { key: s.key };
     },
 
-    async spawn(agent, caller, params) {
-      const provider = params.provider ?? agent.provider;
-      const callerKey = sessionKeyOf(caller);
-      const folder = params.folder ?? deps.store.get(callerKey)?.cwd ?? deps.sessions.get(caller.sessionId)?.cwd;
-      if (!folder) throw new Error('Could not tell which folder this conversation is in; pass --folder <dir>.');
-      const root = await repoRootOf(folder, git);
-      if ('error' in root) throw new Error(root.error);
-      const wt = await createChildWorktree(root.root, params.name ?? params.prompt, { reserved: new Set(entries().keys()), git });
-      const origin = childOrigin({ agentId: agent.id, childId: wt.slug, parent: { provider: caller.provider, sessionId: caller.sessionId }, worktree: wt.path, branch: wt.branch, repo: root.root });
-      const instructions = childInstructions(origin, agent.name);
-      let handle: SessionHandle;
-      try {
-        handle = await deps.sessions.launch(
-          deps.launchDefaults.request(provider, wt.path, {
-            ...(provider === 'claude'
-              ? { sessionId: randomUUID(), policy: { claude: { conversationInstructions: instructions } } }
-              : { policy: { codex: { developerInstructions: instructions } } }),
-            origin,
-          }),
-        );
-      } catch (error) {
-        // Nothing ran in it: take the fresh worktree and branch away again.
-        await removeChildWorktree(wt, { registered: true, clean: false, deleteBranch: true }, git).catch(() => undefined);
-        throw error;
-      }
-      deps.log(`durable agent ${agent.id} started a ${provider} child conversation ${wt.slug}`);
-      const outcome = await handle.send(params.prompt).catch(() => 'unsupported' as const);
-      const sessionId = handle.sessionId;
-      const entry: ChildEntry = sessionId
-        ? { origin, provider, sessionId, key: sessionKeyOf({ provider, sessionId }), live: handle }
-        : { origin, provider, sessionId: wt.slug, key: `${provider}:${wt.slug}`, live: handle };
-      return {
-        child: view(entry),
-        repo: root.root,
-        ...(outcome !== 'applied' ? { note: 'The child started but did not take the prompt; send it again with aw child send.' } : {}),
-      };
+    spawn(agent, caller, params) {
+      const spawnKey = params.spawnKey ?? randomUUID();
+      const flight = `${agent.id}\0${spawnKey}`;
+      const running = spawning.get(flight);
+      if (running) return running;
+      const prior = priorSpawn(agent.id, spawnKey);
+      if (prior) return Promise.resolve().then(() => priorResult(prior.item, prior.worker));
+      const made = launchChild(agent, caller, params, spawnKey).finally(() => spawning.delete(flight));
+      spawning.set(flight, made);
+      return made;
     },
 
     async send(entry, text) {
@@ -217,6 +455,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         if (!h.canSend) return h.readOnlyReason ? { outcome: 'unsupported', reason: h.readOnlyReason } : { outcome: 'stale' };
         return { outcome: await h.send(text) };
       }
+      if (entry.recorded) return { outcome: 'unsupported', reason: 'No conversation of this child can be found (its launch was interrupted). Start it again with aw child spawn --work.' };
       try {
         await deps.resumeAndSend(entry.key, text);
         return { outcome: 'applied' };
@@ -240,17 +479,54 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         if (stopped === 'working') return { outcome: 'refused', message: 'Not done: it is still working; pass --discard to stop it anyway.' };
         if (stopped === 'refused' || stopped === 'hostRefused') return { outcome: 'refused', message: 'Not done: its process could not be stopped, so its worktree was left alone. See the app log.' };
       }
+      // Recorded before the removal: once the branch is gone, git can no longer say.
+      const record = settleRecord(o, facts, discard);
       const removed = await removeChildWorktree(c, { registered: facts.registered, clean: decision.clean, deleteBranch: decision.deleteBranch }, git);
+      if (record) finishImplicit(record);
       deps.log(`child conversation ${o.childId} finished${discard ? ' (discarded)' : ''}`);
       const branchText = removed.branchKept ? `kept ${o.branch}${facts.merged === false ? ' (unmerged)' : ''}` : `deleted ${o.branch}`;
       return { outcome: 'done', message: `Removed the worktree ${o.worktree}, ${branchText}, and finished the child.` };
     },
 
+    async link(entry, workId) {
+      const o = entry.origin;
+      const item = work.store.get(workId);
+      if (!item || item.ownerAgentId !== o.agentId) return { outcome: 'refused', message: `That agent has no work item ${workId}.` };
+      const held = recordOf(o);
+      if (held) return held.item.id === workId ? { outcome: 'linked', message: 'It is already on that work.' } : { outcome: 'refused', message: `${o.childId} is already on work ${held.item.id}.` };
+      if (!deps.pathExists(o.worktree)) return { outcome: 'refused', message: 'That child is finished: its worktree is gone.' };
+      const baseCommit = await branchCreatedAt(o.repo, o.branch, git);
+      const spawnKey = `link:${o.childId}:${o.worktree}`;
+      const id = workerIdOf(workId, spawnKey);
+      const added = work.record(workId, {
+        type: 'worker-added',
+        worker: {
+          workerId: id,
+          spawnKey,
+          childId: o.childId,
+          provider: entry.provider,
+          sessionId: entry.sessionId,
+          repo: o.repo,
+          worktree: o.worktree,
+          branch: o.branch,
+          ...(baseCommit ? { baseCommit } : {}),
+        },
+      });
+      if (added.outcome !== 'applied') return { outcome: 'refused', message: added.outcome === 'refused' ? added.reason : 'The work record could not be written.' };
+      // It was not just launched: with nothing to observe, say it is unknown.
+      if (!rowOf(entry) && !entry.live) work.record(workId, { type: 'certainty', workerId: id, certainty: 'unknown' });
+      await work.refresh(workId);
+      return { outcome: 'linked', message: `Linked ${o.childId} to work ${workId}.` };
+    },
+
+    reconcile: () => work.reconcile((w) => inFlight.has(w.workerId)),
+
     async expireNeverStarted() {
       const finished: string[] = [];
       for (const entry of entries().values()) {
         const live = entry.live && entry.live.lifecycle !== 'ended' && entry.live.lifecycle !== 'error';
-        if (live || rowOf(entry) || !deps.pathExists(entry.origin.worktree)) continue;
+        // A record with no session is an interrupted launch: its owner's to discard, never removed here.
+        if (live || entry.recorded || rowOf(entry) || !deps.pathExists(entry.origin.worktree)) continue;
         const o = entry.origin;
         const c = { repoRoot: o.repo, path: o.worktree, branch: o.branch };
         const facts = await inspectChildWorktree(c, git).catch(() => undefined);
@@ -258,11 +534,36 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         // Only what `aw child done` would do without --discard: nothing unmerged is lost.
         const decision = doneDecision({ ...facts, working: false, discard: false, branch: o.branch });
         if (!decision.ok) continue;
-        await removeChildWorktree(c, { registered: facts.registered, clean: false, deleteBranch: decision.deleteBranch }, git).catch(() => undefined);
+        const record = settleRecord(o, facts, false, 'failed');
+        const removed = await removeChildWorktree(c, { registered: facts.registered, clean: false, deleteBranch: decision.deleteBranch }, git).catch(() => undefined);
+        if (record && removed) finishImplicit(record);
         deps.log(`child conversation ${o.childId} never started; removed its clean worktree`);
         finished.push(o.childId);
       }
       return finished;
     },
   };
+
+  /** Write what is about to be removed into the child's worker, if it has one. */
+  function settleRecord(o: ChildOrigin, facts: DoneFacts, discard: boolean, signal: 'stopped' | 'failed' = 'stopped') {
+    const record = recordOf(o);
+    if (!record) return undefined;
+    const { item, worker } = record;
+    work.record(item.id, { type: 'execution', workerId: worker.workerId, signal });
+    const found = integrationFrom(facts, worker.baseCommit);
+    // A clean branch with no commits has nothing to lose, merged or not.
+    const lost = discard && (facts.dirty.length > 0 || (found !== 'none' && facts.merged !== true));
+    const integration = lost ? 'discarded' : found;
+    if (integration && integration !== worker.integration && worker.integration !== 'discarded') {
+      // Only the owner discards; only the daemon says what git shows.
+      work.record(item.id, { type: 'integration', workerId: worker.workerId, integration }, lost ? { kind: 'agent', agentId: item.ownerAgentId } : { kind: 'daemon' });
+    }
+    return record;
+  }
+
+  function finishImplicit({ item, worker }: { item: WorkItem; worker: Worker }) {
+    const now = work.store.get(item.id)?.workers.find((w) => w.workerId === worker.workerId);
+    if (!now) return;
+    work.closeImplicit(item.id, now.execution === 'failed' ? 'failed' : now.integration === 'discarded' ? 'cancelled' : 'completed');
+  }
 }

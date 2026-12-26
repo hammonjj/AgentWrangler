@@ -176,6 +176,8 @@ import { adoptActionFor } from '../ui/openTarget';
 import { resumeInTerminal } from '../ui/terminal';
 import { createDurableAgents } from './durableAgents';
 import { createChildConversations, type ChildConversations } from './childConversations';
+import { createWorkService, projectRefFor, type WorkService } from './workService';
+import { WorkStore } from '../core/workStore';
 import { DurableAgentStore } from '../core/durableAgentStore';
 import { createJobDirectory, createScheduledJobs } from './scheduledJobs';
 import { runSessionKey } from '../shared/scheduledJobs';
@@ -370,6 +372,10 @@ export interface AgentWranglerApp {
   missionGrants: MissionGrants;
   /** Child conversations (#198): what `aw child …` runs, once `authorize` let the calling agent through. */
   children: ChildConversations;
+  /** Work items (#242): what `aw work …` reads and changes. */
+  work: WorkService;
+  /** Durable agents' own records, by id. */
+  agentRecords: Pick<DurableAgentStore, 'get'>;
   /**
    * The app is quitting. Hosted Claude sessions are left running and adopted
    * on the next start, unless `includeHosted` (Quit and Stop All Agents),
@@ -2092,6 +2098,17 @@ export function createApp(host: HostServices): AgentWranglerApp {
     return closeSessionNow(s);
   };
 
+  // Work records (#242): what each agent was asked to get done, and its workers.
+  const work = createWorkService({
+    store: new WorkStore(host.globalState),
+    sessions,
+    registry: sessionRegistry,
+    rows: store,
+    pathExists: (p) => fs.existsSync(p),
+    projectRef: (dir) => projectRefFor(dir, { globalDir: globalConversationDir() }),
+    log,
+  });
+
   // Child conversations (#198): a durable agent's conversation spawns and drives its own.
   const children = createChildConversations({
     agents: durableAgentStore,
@@ -2099,6 +2116,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     sessions,
     registry: sessionRegistry,
     launchDefaults,
+    work,
     pathExists: (p) => fs.existsSync(p),
     stopSession: stopSessionByKey,
     // Typing to an idle child resumes it, as the pane does; `actions` is defined below and only called later.
@@ -2112,6 +2130,20 @@ export function createApp(host: HostServices): AgentWranglerApp {
   }, HOUSEKEEPING_INTERVAL_MS);
   childExpiry.unref?.();
   host.subscribe({ dispose: () => clearInterval(childExpiry) });
+  // Spawns an earlier daemon left half-started, once its hosts and threads are back; then
+  // keep each worker's session id current (a resume or compaction changes Claude's).
+  void startupSettled.then(() => children.reconcile()).catch((err) => log(`work reconcile failed: ${String(err)}`));
+  let workSync: NodeJS.Timeout | undefined;
+  host.subscribe(
+    sessions.onDidChange(() => {
+      workSync ??= setTimeout(() => {
+        workSync = undefined;
+        work.syncSessions();
+      }, 1_000);
+      workSync.unref?.();
+    }),
+  );
+  host.subscribe({ dispose: () => clearTimeout(workSync) });
 
   // Durable agents (#179): Agent Wrangler's own record, in its own state.
   const durableAgents = createDurableAgents({
@@ -3306,6 +3338,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
       return (await hostSupervisor.stopHost(m)) === 'refused' ? 'refused' : 'stopped';
     },
     children,
+    work,
+    agentRecords: durableAgentStore,
     proposeTask,
     delegate,
     proposeAgentMemory: (origin, input) => durableAgents.propose(origin, input),

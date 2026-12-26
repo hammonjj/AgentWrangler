@@ -36,6 +36,8 @@ import type { MissionFinish } from '../../shared/orchestration/types';
 import type { ReadOutcome, ReadState } from '../../shared/readState';
 import type { ParkOutcome } from '../../shared/parking';
 import type { OfferSpec } from '../../shared/replyShortcuts';
+import type { WorkItemView } from '../../shared/projectViews';
+import type { Evidence } from '../../shared/workItems';
 
 export const CONTROL_PROTOCOL_VERSION = 1;
 /** Beside the host sockets, or in the fallback run directory when that path is too long. */
@@ -56,10 +58,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'job.create', 'read', 'park', 'offer'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'work.create', 'work.list', 'work.read', 'work.update', 'work.link', 'job.create', 'read', 'park', 'offer'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'job.create', 'read', 'park', 'offer'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'work.create', 'work.update', 'work.link', 'job.create', 'read', 'park', 'offer'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -570,6 +572,12 @@ export interface ControlChildSpawnParams extends ControlChildOriginParams {
   folder?: string;
   /** A short name for the worktree and branch. Default: from the prompt. */
   name?: string;
+  /** The work item it is for (id or unique prefix). Default: an implicit one of its own. */
+  workId?: string;
+  /** The request's idempotency key, reused on retry. The core mints one when absent. */
+  spawnKey?: string;
+  /** With `workId`: the worker (`workerId`) this is another attempt at. */
+  retryOf?: string;
 }
 
 /** One child, as `child.list` and the other methods return it. `status` may grow. */
@@ -583,11 +591,96 @@ export interface ControlChildView {
   status?: string;
   needsYou?: boolean;
   lastActivityAt?: number;
+  workId?: string;
+  workerId?: string;
+  execution?: string;
+  /** Its worktree is gone: history, kept in the work record. */
+  finished?: boolean;
 }
 
 export interface ControlChildSpawnResult {
   child: ControlChildView;
   repo: string;
+  workId?: string;
+  workerId?: string;
+  note?: string;
+}
+
+// ---- work items (#242, docs/plans/project-workspaces.md) ----
+
+/**
+ * Every `work.*` method runs as the owner when there is no `origin` (the user's
+ * own terminal), and as the durable agent whose conversation `origin` is
+ * otherwise, which may act on its own work only. A child, or a conversation
+ * that is no agent's, is refused.
+ */
+export interface ControlWorkParams {
+  origin?: { provider: 'claude' | 'codex'; sessionId: string };
+}
+
+export interface ControlWorkCreateParams extends ControlWorkParams {
+  objective: string;
+  title?: string;
+  criteria?: string[];
+  /** The project's folder. Default: the calling conversation's, else the agent's own. */
+  folder?: string;
+  /** The owning agent's id. The user's only: an agent creates its own. */
+  agent?: string;
+  /** Idempotency key: the same one twice makes one item. */
+  createKey?: string;
+}
+
+export interface ControlWorkListParams extends ControlWorkParams {
+  /** Closed items too. */
+  all?: boolean;
+}
+
+/** `ref`: a work id, or a unique prefix of four characters or more. */
+export interface ControlWorkRefParams extends ControlWorkParams {
+  ref: string;
+}
+
+/** Everything given applies, or none of it. */
+export interface ControlWorkUpdateParams extends ControlWorkRefParams {
+  criteria?: string[];
+  evidence?: { summary: string; result: 'passed' | 'failed' | 'none'; commit?: string; workerId?: string };
+  /** A worker whose unmerged work is given up (`workerId`). Nothing on disk is removed. */
+  discard?: string;
+  state?: 'active' | 'completed' | 'failed' | 'cancelled';
+  verification?: 'unverified' | 'verified' | 'rejected';
+  close?: 'accepted' | 'abandoned';
+  /** Refused as `stale` unless the item is still at this version. */
+  expectedVersion?: number;
+  requestId?: string;
+}
+
+/** `child`: a child id, session id or prefix, or key, of a child that has no work record yet. */
+export interface ControlWorkLinkParams extends ControlWorkRefParams {
+  child: string;
+}
+
+export interface ControlWorkDetail {
+  work: WorkItemView;
+  evidence: Evidence[];
+  disposition?: 'accepted' | 'abandoned';
+  implicit?: boolean;
+}
+
+export interface ControlWorkListResult {
+  work: WorkItemView[];
+}
+
+export interface ControlWorkUpdateResult {
+  /** `applied`, `unchanged`, `stale` or `refused`. May grow. */
+  outcome: string;
+  message: string;
+  work: ControlWorkDetail;
+}
+
+export interface ControlWorkLinkResult {
+  /** `linked` or `refused`. May grow. */
+  outcome: string;
+  message: string;
 }
 
 export interface ControlChildListResult {

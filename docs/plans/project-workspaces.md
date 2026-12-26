@@ -16,8 +16,9 @@ here depends on `src/orchestration`, which #199 removes.
 | `sync.ts` | epoch and revision envelope, types only | #241, #244, #246 |
 | `stableId.ts` | deterministic ids | all |
 
-Nothing uses these yet. The one change to existing behaviour is that a child origin may now carry
-`workItemId` and `workerId`.
+The records, their store (`core/workStore.ts`), the spawn path and `aw work` are built (#242).
+Lifecycle capture (#243) is not: until it is, a worker's execution is brought up to date only when
+its item is read or changed, so a turn that starts and ends between two looks is not seen.
 
 ## 1. Invariants
 
@@ -169,7 +170,8 @@ unfiled. A second spawn with a known `spawnKey` returns the first worker.
 
 **Every new spawn is filed.** With no `--work`, the daemon creates an `implicit` item keyed by the
 spawn key, so idempotency and history do not depend on the agent opting in. `aw child done`
-completes and closes an implicit item. History after `done` is the worker record (branch, session
+completes and closes an implicit item (one whose work was discarded is `cancelled`, one whose
+worker failed is `failed`, both closed as `abandoned`). History after `done` is the worker record (branch, session
 id, reports, evidence), not the worktree, so `list` must read records and stop hiding children
 whose worktree is gone. A child id can be reused after `done`: look children up by `childId` only
 among open items.
@@ -281,7 +283,9 @@ the same prompts the Inbox shows, so the two are never added.
 
 Control methods for #242 to add: `work.create` (with a create key), `work.list`, `work.read`,
 `work.update` (criteria, state, verification, evidence, close), and `child.spawn` gains `workId`
-and `spawnKey`. #243 adds `work.report`.
+and `spawnKey`. `work.link` puts a child started before records on an item; its `baseCommit` is
+where its branch's reflog starts. Raising and answering `review` and `merge` decisions has no
+control method yet. #243 adds `work.report`.
 
 ## 11. Who owns which files
 

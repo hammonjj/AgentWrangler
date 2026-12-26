@@ -5,6 +5,7 @@
  * control socket, and with the app quit it can only read (`status`,
  * `sessions`). Run by `bin/aw`, with the installed app's own runtime as Node.
  */
+import { randomUUID } from 'node:crypto';
 import { RpcRemoteError } from '../core/rpc/ndjsonPeer';
 import { defaultRunDirs } from '../core/control/paths';
 import {
@@ -51,6 +52,15 @@ import {
   type ControlChildReadParams,
   type ControlChildReadResult,
   type ControlChildDoneResult,
+  type ControlWorkCreateParams,
+  type ControlWorkDetail,
+  type ControlWorkLinkParams,
+  type ControlWorkLinkResult,
+  type ControlWorkListParams,
+  type ControlWorkListResult,
+  type ControlWorkRefParams,
+  type ControlWorkUpdateParams,
+  type ControlWorkUpdateResult,
   type ControlJobCreateParams,
   type ControlJobCreateResult,
 } from '../core/control/protocol';
@@ -67,6 +77,8 @@ import {
   formatChildList,
   formatChildReadHead,
   formatChildSpawn,
+  formatWork,
+  formatWorkList,
   formatDelegation,
   formatMission,
   formatMissionAct,
@@ -464,6 +476,12 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
     case 'childStop':
     case 'childDone':
       return child(cmd, client, now);
+    case 'workCreate':
+    case 'workList':
+    case 'workShow':
+    case 'workUpdate':
+    case 'workLink':
+      return work(cmd, client, now);
     case 'webRevoke': {
       const r = await client.request<ControlWebRevokeResult>('web.devices.revoke', { id: cmd.id });
       process.stdout.write(`Revoked ${safe(r.device.name)} (${r.device.id.slice(0, 8)}). Its open tabs have been disconnected.\n`);
@@ -503,9 +521,19 @@ async function child(
         ...(cmd.provider ? { provider: cmd.provider } : {}),
         ...(cmd.folder !== undefined ? { folder: path.resolve(cmd.folder) } : {}),
         ...(cmd.name !== undefined ? { name: cmd.name } : {}),
+        ...(cmd.workId !== undefined ? { workId: cmd.workId } : {}),
+        ...(cmd.retryOf !== undefined ? { retryOf: cmd.retryOf } : {}),
+        // One per request: the same key again is the same child, never a second one.
+        spawnKey: cmd.spawnKey ?? randomUUID(),
       };
       // Cutting a worktree and starting a session takes longer than a read.
-      const r = await client.request<ControlChildSpawnResult>('child.spawn', params, { timeoutMs: 180_000 });
+      let r: ControlChildSpawnResult;
+      try {
+        r = await client.request<ControlChildSpawnResult>('child.spawn', params, { timeoutMs: 180_000 });
+      } catch (error) {
+        process.stderr.write(`aw child spawn: if the child may have started, retry with --key ${params.spawnKey} to avoid a second one.\n`);
+        throw error;
+      }
       print(r, () => formatChildSpawn(r), cmd.json);
       return 0;
     }
@@ -551,6 +579,52 @@ async function child(
       const r = await client.request<ControlChildDoneResult>('child.done', { origin, ref: cmd.ref, discard: cmd.discard }, { timeoutMs: 120_000 });
       print(r, () => formatChildDone(r), cmd.json);
       return r.outcome === 'done' ? 0 : 1;
+    }
+  }
+}
+
+/**
+ * `aw work …` (#242). Inside an agent's conversation it runs as that agent, on
+ * its own work only (the core scopes it); from the user's own terminal, as the
+ * user. An agent shell that cannot say which conversation it is may not borrow
+ * the user's standing.
+ */
+async function work(cmd: Extract<Command, { kind: 'workCreate' | 'workList' | 'workShow' | 'workUpdate' | 'workLink' }>, client: ControlClient, now: number): Promise<number> {
+  const origin = originOf(process.env);
+  const inside = agentEnvironment(process.env);
+  if (!origin && inside) {
+    process.stderr.write(`aw work: refused, because this shell looks like ${inside} but names no conversation. Run it from your own terminal.\n`);
+    return 3;
+  }
+  const who = origin ? { origin } : {};
+  const print = (value: unknown, text: () => string, json: boolean) => process.stdout.write(`${json ? JSON.stringify(value, null, 2) : text()}\n`);
+  switch (cmd.kind) {
+    case 'workCreate': {
+      const { kind: _kind, json, folder, createKey, ...fields } = cmd;
+      const r = await client.request<ControlWorkDetail>('work.create', { ...who, ...fields, ...(folder !== undefined ? { folder: path.resolve(folder) } : {}), createKey: createKey ?? randomUUID() } satisfies ControlWorkCreateParams);
+      print(r, () => formatWork(r), json);
+      return 0;
+    }
+    case 'workList': {
+      const r = await client.request<ControlWorkListResult>('work.list', { ...who, all: cmd.all } satisfies ControlWorkListParams);
+      print(r, () => formatWorkList(r, now, width()), cmd.json);
+      return 0;
+    }
+    case 'workShow': {
+      const r = await client.request<ControlWorkDetail>('work.read', { ...who, ref: cmd.ref } satisfies ControlWorkRefParams);
+      print(r, () => formatWork(r), cmd.json);
+      return 0;
+    }
+    case 'workUpdate': {
+      const r = await client.request<ControlWorkUpdateResult>('work.update', { ...who, ref: cmd.ref, ...cmd.change, requestId: randomUUID() } satisfies ControlWorkUpdateParams, { timeoutMs: 120_000 });
+      const ok = r.outcome === 'applied' || r.outcome === 'unchanged';
+      print(r, () => `${ok ? r.message : `Refused. ${r.message}`}\n${formatWork(r.work)}`, cmd.json);
+      return ok ? 0 : 1;
+    }
+    case 'workLink': {
+      const r = await client.request<ControlWorkLinkResult>('work.link', { ...who, ref: cmd.ref, child: cmd.child } satisfies ControlWorkLinkParams, { timeoutMs: 120_000 });
+      print(r, () => r.message, cmd.json);
+      return r.outcome === 'linked' ? 0 : 1;
     }
   }
 }

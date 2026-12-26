@@ -7,7 +7,7 @@ import type {
   ControlChildDoneResult,
   ControlChildListResult,
   ControlChildReadResult,
-  ControlChildSpawnResult,
+  ControlChildSpawnResult, ControlWorkDetail, ControlWorkListResult,
   ControlChildView,
   ControlDelegateResult,
   ControlMissionActResult,
@@ -290,8 +290,12 @@ export function formatMissionAct(r: ControlMissionActResult): string {
 
 function childStatus(c: ControlChildView): string {
   if (c.needsYou) return 'waiting on the user';
+  if (c.finished) return 'finished';
+  if (!c.status && c.execution === 'failed') return 'failed to start';
   return c.status ? statusLabel(c.status) : 'not started';
 }
+
+const MAX_FINISHED_CHILDREN = 10;
 
 export function formatChildSpawn(r: ControlChildSpawnResult): string {
   const c = r.child;
@@ -301,6 +305,8 @@ export function formatChildSpawn(r: ControlChildSpawnResult): string {
     `  session:  ${safe(c.key)}`,
     `  worktree: ${safe(c.worktree)}`,
     `  branch:   ${safe(c.branch)} (from the HEAD of ${safe(r.repo)})`,
+    ...(r.workId ? [`  work:     ${safe(r.workId)}`] : []),
+    ...(r.note ? ['', safe(r.note)] : []),
     '',
     `Follow it with aw child read ${safe(c.childId)}. When it is finished, merge ${safe(c.branch)} to main yourself, then run aw child done ${safe(c.childId)}.`,
   ].join('\n');
@@ -308,8 +314,33 @@ export function formatChildSpawn(r: ControlChildSpawnResult): string {
 
 export function formatChildList(r: ControlChildListResult, now: number, width = 100): string {
   if (r.children.length === 0) return `${safe(r.agent)} has no child conversations. Start one with aw child spawn "<prompt>".`;
-  const rows = r.children.map((c) => [c.childId, childStatus(c), c.provider, c.lastActivityAt ? ago(c.lastActivityAt, now) : '—', c.branch, c.title ?? '']);
-  return table(['ID', 'STATUS', 'HARNESS', 'ACTIVE', 'BRANCH', 'TITLE'], rows, width);
+  // Open children, then the newest of those already finished; `aw work list --all` has the rest.
+  const done = r.children.filter((c) => c.finished);
+  const shown = [...r.children.filter((c) => !c.finished), ...done.slice(0, MAX_FINISHED_CHILDREN)];
+  const rows = shown.map((c) => [c.childId, childStatus(c), c.provider, c.lastActivityAt ? ago(c.lastActivityAt, now) : '—', c.workId ?? '—', c.branch, c.title ?? '']);
+  const more = done.length > MAX_FINISHED_CHILDREN ? `\n${done.length - MAX_FINISHED_CHILDREN} more finished: aw work list --all` : '';
+  return `${table(['ID', 'STATUS', 'HARNESS', 'ACTIVE', 'WORK', 'BRANCH', 'TITLE'], rows, width)}${more}`;
+}
+
+export function formatWorkList(r: ControlWorkListResult, now: number, width = 100): string {
+  if (r.work.length === 0) return 'No work.';
+  const rows = r.work.map((w) => [w.id, w.closeout === 'closed' ? `${w.state}, closed` : w.state, w.verification, w.integration, String(w.workers.length), ago(w.updatedAt, now), w.title]);
+  return table(['ID', 'STATE', 'CHECKED', 'MERGE', 'WORKERS', 'UPDATED', 'TITLE'], rows, width);
+}
+
+export function formatWork(r: ControlWorkDetail): string {
+  const w = r.work;
+  return [
+    `${safe(w.id)}  ${clip(w.title, 80)}`,
+    `  state:    ${w.state}${w.closeout === 'closed' ? `, closed${r.disposition ? ` as ${r.disposition}` : ''}` : ''} (version ${w.version})`,
+    `  checked:  ${w.verification}`,
+    `  merge:    ${w.integration}`,
+    `  owner:    ${safe(w.ownerAgentId)}`,
+    ...(w.criteria.length ? ['  criteria:', ...w.criteria.map((c) => `    - ${clip(c, 200)}`)] : []),
+    ...(w.workers.length ? ['  workers:'] : []),
+    ...w.workers.map((k) => `    ${safe(k.childId ?? '—')}  ${safe(k.workerId)}  ${k.provider}  ${k.execution}${k.certainty === 'exact' ? '' : ` (${k.certainty})`}  merge: ${k.integration}  attempt ${k.attempt}${k.branch ? `  ${safe(k.branch)}` : ''}`),
+    ...(r.evidence.length ? ['  evidence:', ...r.evidence.slice(-10).map((e) => `    ${e.source} ${e.kind} ${e.result}: ${clip(e.summary, 160)}`)] : []),
+  ].join('\n');
 }
 
 /** The head of `aw child read`; the blocks below it are rendered as `aw attach` renders them. */
