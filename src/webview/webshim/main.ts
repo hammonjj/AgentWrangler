@@ -22,6 +22,9 @@
  *   socket dropped are sent again on the next one. The server acts on a
  *   mutating one once however often it arrives.
  * - **Visibility.** The tab says when it is hidden, and gets the table less often.
+ * - **Freshness.** What the tab shows counts as current only once the daemon's
+ *   data or receipt says so (#241, `common/freshness.ts`); until then approvals
+ *   and destructive actions are refused here.
  *
  * The `shell` channel (#126) is split: the connection's own messages (`hello`,
  * `ack`, `visibility`) are handled here, and everything else — prompts the host
@@ -55,6 +58,10 @@ import { MAX_1009_CLOSES, MAX_ASSEMBLED_CHARS, envelopeLabel, mb, oversizedResen
 import { REAUTH_STORAGE_KEY, REAUTH_TOKEN_PATH } from '../../shared/webReauth';
 import { ClickTrace } from '../common/clickTrace';
 import { ResumeTrace } from '../common/resumeTrace';
+import { FreshnessTracker } from '../common/freshness';
+import { STALE_REFUSAL, installStaleClickGuard, renderFreshness } from '../common/freshnessUi';
+import { guardedScope } from '../../shared/freshness';
+import { newTraceId } from '../../shared/trace';
 import { takeBootMarks } from '../common/bootMark';
 import type { ResumeReport, ResumeSurface } from '../../shared/resumeTrace';
 import { AttentionTrace, routeOfHash } from '../common/attentionTrace';
@@ -165,6 +172,7 @@ function connect(): void {
     socket = undefined;
     live = false;
     clickTrace.reset();
+    freshness.disconnected();
     resumeTrace.socketClosed(typeof document !== 'undefined' && !document.hidden);
     if (!opened) failedOpens++;
     scheduleReconnect();
@@ -226,6 +234,7 @@ let lastVisibility: string | undefined;
 function sendVisibility(): void {
   if (!live) return;
   const table = document.body ? tableShownForClasses(document.body.classList) : true;
+  noteSurface();
   const key = `${document.hidden}|${table}`;
   if (key === lastVisibility) return;
   lastVisibility = key;
@@ -265,12 +274,14 @@ function keepRecoveryToken(): void {
 }
 
 /** The server's `hello`: on this build, the connection is live; on another, reload. */
-function onHello(protocol: number, build: string): void {
+function onHello(protocol: number, build: string, epoch: string | undefined): void {
   if (protocol !== WIRE_PROTOCOL || build !== BUILD) {
     location.reload();
     return;
   }
   live = true;
+  // First: the probe the trace sends next must count as asked after this socket opened.
+  freshness.connected(epoch);
   // Before anything else is said, so the daemon puts the table it sends next down to this trace.
   resumeTrace.live();
   flushResumeReports();
@@ -318,7 +329,7 @@ function onFrame(data: string): void {
   if (!envelope || typeof envelope !== 'object') return;
   if (envelope.pane === SHELL_PANE) {
     const body = envelope.body as HostToShell | undefined;
-    if (body?.type === 'hello') return onHello(body.protocol, body.build);
+    if (body?.type === 'hello') return onHello(body.protocol, body.build, body.epoch);
     if (body?.type === 'ack') {
       for (const id of body.ids) unacked.delete(id);
       // Every long envelope got through: whatever was closing sockets for size is over.
@@ -327,12 +338,15 @@ function onFrame(data: string): void {
     }
     if (body?.type === 'freshness') {
       resumeTrace.freshness(body.cid, body.rev, body.pending);
+      freshness.receipt(body);
       return;
     }
     // Notices and host views are this shim's; prompts, toasts and navigation
     // are the app shell's, delivered as pane traffic is.
     if (onShell(body)) return;
   }
+  // Before anything else sees it: a table older than the one applied is not shown.
+  if (!noteData(message)) return;
   clickTrace.received(message);
   resumeTrace.received(message);
   attentionTrace.incoming(message);
@@ -406,11 +420,7 @@ const resumeTrace = new ResumeTrace({
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
   },
-  probe: (cid) => {
-    if (!live || socket?.readyState !== WebSocket.OPEN) return false;
-    sendRaw({ pane: SHELL_PANE, body: { type: 'freshnessProbe', cid } satisfies ShellToHost });
-    return true;
-  },
+  probe: (cid) => sendProbe(cid, false),
   // A trace that ended fresh has just proved the link, so it and anything queued go now. One
   // that did not may be on a link that looks open and is dead, where a send is lost without a
   // word: it waits for the next handshake or the next fresh one, so slow samples are not dropped.
@@ -453,6 +463,67 @@ window.addEventListener('pageshow', () => resumeTrace.back('pageshow', live), tr
 window.addEventListener('focus', () => resumeTrace.back('focus', live), true);
 window.addEventListener('offline', () => resumeTrace.away(), true);
 window.addEventListener('online', () => resumeTrace.back('online', live), true);
+
+// ---- freshness (#241) ----
+
+/** How long a quiet, visible page trusts its last confirmation. The relay bills every message. */
+const FRESH_TTL_MS = relaySocket ? 90_000 : 30_000;
+
+/** One probe message for both the timing trace and freshness. */
+function sendProbe(cid: string, quiet: boolean): boolean {
+  if (!live || socket?.readyState !== WebSocket.OPEN) return false;
+  sendRaw({ pane: SHELL_PANE, body: { type: 'freshnessProbe', cid, ...(quiet ? { quiet } : {}) } satisfies ShellToHost });
+  freshness.probeSent(cid);
+  return true;
+}
+
+const freshness = new FreshnessTracker({
+  wall: () => Date.now(),
+  later: (run, ms) => void setTimeout(run, ms),
+  newCid: () => newTraceId(),
+  probe: (cid) => void sendProbe(cid, true),
+  changed: () => showFreshness(),
+  ttlMs: FRESH_TTL_MS,
+});
+
+function showFreshness(): void {
+  renderFreshness(freshness.view(), { sessions: !freshness.current('sessions'), conversation: !freshness.current('conversation') }, Date.now());
+}
+
+/** Which panes are on screen, from the shell's `aw-surface-*` class. */
+function noteSurface(): void {
+  if (typeof document === 'undefined' || !document.body?.classList) return;
+  const classes = document.body.classList;
+  freshness.surface(tableShownForClasses(classes), !classes.contains('aw-surface-table') && !classes.contains('aw-surface-page'));
+}
+
+/** Tell the tracker what arrived. False for a table older than the one shown. */
+function noteData(message: unknown): boolean {
+  const m = message as { pane?: unknown; rev?: unknown; body?: { type?: unknown } } | null;
+  const rev = typeof m?.rev === 'number' ? m.rev : undefined;
+  if (m?.pane === 'dashboard' && m.body?.type === 'snapshot') return freshness.snapshot(rev);
+  if (m?.pane === 'conversation') freshness.conversation(rev, m.body?.type === 'init');
+  return true;
+}
+
+// Registered after the trace's listeners, so its probe goes first and serves both.
+document.addEventListener('visibilitychange', () => (document.hidden ? freshness.away() : freshness.back()), true);
+document.addEventListener('freeze', () => freshness.away(), true);
+document.addEventListener('resume', () => freshness.back(), true);
+window.addEventListener('pagehide', () => freshness.away(), true);
+window.addEventListener('pageshow', () => freshness.back(), true);
+window.addEventListener('focus', () => freshness.back(), true);
+window.addEventListener('offline', () => freshness.setOnline(false), true);
+window.addEventListener('online', () => freshness.setOnline(true), true);
+if (document.hidden) freshness.away();
+installStaleClickGuard(() => toast(STALE_REFUSAL));
+// Timeouts and ages. A page with no window left (a torn-down test) does nothing.
+const freshTick = setInterval(() => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return clearInterval(freshTick);
+  freshness.tick();
+}, 1_000);
+if (document.body) showFreshness();
+else window.addEventListener('DOMContentLoaded', showFreshness, { once: true });
 
 /** How sessions get noticed and handled in this tab (#201); ids, enums and durations go to the daemon. */
 const attentionTrace = new AttentionTrace({
@@ -692,6 +763,18 @@ else window.addEventListener('DOMContentLoaded', renderBanner, { once: true });
 const host: Bridge = {
   remote: true,
   postMessage(original) {
+    // Approvals and destructive actions from an unconfirmed view are refused, never queued for
+    // later: what they were aimed at may be gone. The daemon revalidates what is sent anyway.
+    const out = original as { pane?: unknown; body?: { type?: unknown; action?: unknown; key?: unknown } } | null;
+    const scope = guardedScope(out?.pane, out?.body);
+    if (scope && !freshness.current(scope)) {
+      toast(STALE_REFUSAL);
+      // The table took the row away as it asked; give it back.
+      if (out?.body?.action === 'dismiss') {
+        window.postMessage({ pane: 'dashboard', body: { type: 'dismissResult', key: out.body.key, ok: false } }, location.origin);
+      }
+      return;
+    }
     const message = clickTrace.stamp(original);
     if ((original as { body?: { type?: unknown } } | null)?.body?.type === 'ready') resumeTrace.shellReady();
     attentionTrace.outgoing(message);

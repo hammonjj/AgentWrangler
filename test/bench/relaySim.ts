@@ -23,6 +23,7 @@ import { vi } from 'vitest';
 import { ownerContext } from '../../src/core/access';
 import { ClientRegistry } from '../../src/core/clients';
 import { createBrowserConnections, type ClientSocket } from '../../src/core/web/browserConnections';
+import { SyncBook } from '../../src/core/web/syncBook';
 import { InteractionTracer, type TraceEntry } from '../../src/core/web/interactionTrace';
 import { RELAY_CONNECTION_LIMITS } from '../../src/app/webWorkbench';
 import { RelaySocket } from '../../src/remote/relay/virtualSocket';
@@ -231,6 +232,8 @@ async function run(s: Scenario, cpuStart: NodeJS.CpuUsage): Promise<ScenarioResu
     clients: new ClientRegistry({ log: () => undefined }),
     log: () => undefined,
     build: () => 'b1',
+    // Fixed, and its own: a random epoch or revisions carried between runs would change the bytes.
+    sync: new SyncBook('00000000-0000-0000-0000-000000000000'),
     isMutating: () => false,
     tracer,
     limits: lan ? { pingIntervalMs: 0 } : { ...RELAY_CONNECTION_LIMITS, pingIntervalMs: 0 },

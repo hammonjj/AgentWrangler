@@ -232,13 +232,34 @@ never resent automatically.
 
 Events are never lost by holding: the items and their decisions stay visible to the user.
 
-## 8. Freshness (types only; #241 owns behaviour)
+## 8. Freshness (#241)
 
-`SyncStamp {epoch, revision}`: a random epoch per daemon start, and a revision that rises with each
-change to a projection. A client sends `SyncHave` (the stamp it applied, per scope) and gets
-`unchanged` or a `snapshot`, each with `observedAt` on the daemon's clock. Within an epoch a lower
-revision is discarded; a different epoch replaces everything. `version` on a work item is a
-separate, persisted thing: it guards commands, not rendering.
+`SyncStamp {epoch, revision}`: a random epoch per daemon process, and a revision that rises with each
+change to a projection (`src/core/web/syncBook.ts`, shared by LAN and relay; the same state keeps its
+revision, so a reconnect is comparable). `version` on a work item is a separate, persisted thing: it
+guards commands, not rendering.
+
+| Wire | Carries |
+|---|---|
+| `hello` | the `epoch` |
+| table envelope | `rev`, the `sessions` revision (rows, projects and pending approvals) |
+| conversation envelope | `rev`, a number per connection (not a revision) |
+| `freshnessProbe {cid, quiet?}` → `freshness` | `epoch`, `rev` last sent, `pending`, `convRev`, `observedAt` |
+
+The receipt with nothing pending, when the client holds `rev`, is the `unchanged` reply of
+`src/shared/sync.ts`; the `snapshot` reply is the ordinary table envelope. The client sends no
+`SyncHave` yet: it compares for itself. `observedAt` is the daemon's clock and is never subtracted
+from the client's; ages are on the client's.
+
+The client (`src/webview/common/freshness.ts`) shows `loading`, `validating`, `live` or `offline`
+with the last confirmed age. A scope is `live` only after a snapshot or `init` on a new socket, or,
+on a surviving one, a receipt for a probe sent after the doubt (return, hidden pane, offline,
+stopped timers) and data at least that new. A table older than the applied revision is dropped.
+While not confirmed, approvals and destructive actions are refused in the page
+(`src/shared/freshness.ts`); the daemon revalidates all of them regardless.
+
+Left to #244: flushing a held table when probed, immediate sync on foreground, and replacing a
+socket that stopped answering. New projections (#242, #246) add a scope and stamp it the same way.
 
 ## 9. Storage and migration
 

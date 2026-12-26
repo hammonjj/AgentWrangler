@@ -634,3 +634,65 @@ body.aw-shell #wbConv {
 .aw-sbs .aw-sbs-hunk { color: var(--vscode-textLink-foreground, inherit); background: rgba(128, 128, 128, 0.12); }
 .aw-sbs .aw-sbs-meta { opacity: 0.7; font-weight: 600; }
 .aw-hv-views { display: flex; gap: 6px; margin: 0 0 6px; }
+
+/* ---- freshness (#241): common/freshnessUi.ts ---- */
+
+/* One small indicator in the page's top padding, which is made room for so it covers
+   nothing. The extra classes outrank `workbench.css`, which loads after this. */
+body.aw-shell.aw-web.aw-has-fresh {
+  padding-top: calc(max(10px, env(safe-area-inset-top)) + 8px);
+}
+#awFresh {
+  position: fixed;
+  top: calc(var(--aw-vv-top, 0px) + max(10px, env(safe-area-inset-top)) - 9px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - 16px);
+  padding: 0 8px;
+  border: 1px solid var(--vscode-widget-border);
+  border-radius: 8px;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-foreground);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+.aw-fresh-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--vscode-charts-yellow, #cca700);
+}
+#awFresh[data-state='live'] {
+  border-color: transparent;
+  background: transparent;
+  opacity: 0.7;
+}
+#awFresh[data-state='live'] .aw-fresh-dot {
+  background: var(--vscode-charts-green, #388a34);
+}
+#awFresh[data-state='offline'] {
+  border-color: var(--vscode-charts-red, #f14c4c);
+}
+#awFresh[data-state='offline'] .aw-fresh-dot {
+  background: var(--vscode-charts-red, #f14c4c);
+}
+
+/* Approval and destructive controls of a pane not confirmed current. Same list as
+   `GUARDED_CONTROLS`. */
+body.aw-stale-sessions #app :is(.pbtn[data-action], .pbtn[data-qnav='answer'], button.dismiss),
+body.aw-stale-sessions #app button:is([data-inbox-ask='allow'], [data-inbox-ask='deny'], [data-inbox-ask='always']),
+body.aw-stale-sessions #app button:is([data-row-action='close'], [data-row-action='dismiss'], [data-row-action='pause'], [data-row-action='unpause'], [data-row-action='resume'], [data-row-action='resumeHere']),
+body.aw-stale-sessions #pauseall,
+body.aw-stale-conversation #convApp button.askbtn:not(#send),
+body.aw-stale-conversation #convApp #send.stop {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
