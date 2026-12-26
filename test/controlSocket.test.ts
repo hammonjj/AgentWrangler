@@ -195,6 +195,10 @@ function fakeBackend() {
       calls.push(`workLink ${p.ref} ${p.child}`);
       return { outcome: 'linked', message: 'Linked.' };
     },
+    workReport: (p) => {
+      calls.push(`workReport ${p.origin.sessionId} ${p.summary}`);
+      return { outcome: 'applied', message: 'Reported.', workId: 'w-1', workerId: 'wk-1' };
+    },
     jobCreate: (p) => {
       calls.push(`jobCreate ${String(p.job.name)} ${String(p.job.prompt)}`);
       if (p.job.name === 'bad') throw new ControlError(RPC_INVALID_PARAMS, 'Pick at least one day.');
@@ -557,8 +561,12 @@ describe('control socket', () => {
     await client.request('work.read', { ref: 'w-1' });
     await client.request('work.update', { ref: 'w-1', state: 'completed' });
     await client.request('work.link', { ref: 'w-1', child: 'kid' });
-    expect(fake.calls).toEqual(['workCreate owner Secret synthetic objective', 'workList true', 'workRead w-1', 'workUpdate w-1 completed', 'workLink w-1 kid']);
+    // A report comes from a conversation: with none it never runs.
+    expect(await codeOf(client.request('work.report', { summary: 'x' }))).toBe(RPC_INVALID_PARAMS);
+    await client.request('work.report', { origin: { provider: 'codex', sessionId: 'synthetic-9' }, summary: 'Secret synthetic report' });
+    expect(fake.calls).toEqual(['workCreate owner Secret synthetic objective', 'workList true', 'workRead w-1', 'workUpdate w-1 completed', 'workLink w-1 kid', 'workReport synthetic-9 Secret synthetic report']);
     expect(logs.join('\n')).not.toContain('Secret synthetic objective');
+    expect(logs.join('\n')).not.toContain('Secret synthetic report');
     client.close();
   });
 

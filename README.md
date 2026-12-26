@@ -1012,6 +1012,10 @@ cleans up itself. No proposal, Accept or Finish step. The design and its rules a
   agent only its own). `aw child list` also shows finished children. A spawn retried with the same
   `--key` starts nothing new, and one interrupted by a restart is shown as failed with its worktree
   kept. Design: `docs/plans/project-workspaces.md`.
+- **What happened to each worker** (#243). Turns, waiting prompts, failures and rate limits are
+  recorded as the child's session reports them, and read back from its transcript or rollout after
+  a restart. A child says it has finished with `aw work report "<text>"`; a finished turn alone is
+  only *idle*, and a report is a claim, not verification.
 - **Guidance.** Durable agents are told how to use `aw child` instead of `aw delegate`. Other
   conversations keep the delegation guidance for now (missions go in #199).
 

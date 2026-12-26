@@ -117,6 +117,8 @@ export interface ChildConversations {
   done(entry: ChildEntry, discard: boolean): Promise<{ outcome: 'done' | 'refused'; message: string }>;
   /** Put a child that has no work record (started before #242) on a work item of its agent's. */
   link(entry: ChildEntry, workId: string): Promise<{ outcome: 'linked' | 'refused'; message: string }>;
+  /** The work record a child's own conversation is (#243), for its report; undefined for any other session. */
+  workerOf(origin: { provider: string; sessionId: string }): { workId: string; ownerAgentId: string; workerId: string } | undefined;
   /** Settle what an earlier daemon left half-started. Removes nothing. */
   reconcile(): void;
   /**
@@ -523,6 +525,13 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       }
       await work.refresh(workId);
       return { outcome: 'linked', message: `Linked ${o.childId} to work ${workId}.` };
+    },
+
+    workerOf(origin) {
+      const o = parseChildOrigin(originOfSession(origin.sessionId));
+      const found = o && recordOf(o);
+      if (!found || found.worker.provider !== origin.provider) return undefined;
+      return { workId: found.item.id, ownerAgentId: found.item.ownerAgentId, workerId: found.worker.workerId };
     },
 
     reconcile: () => work.reconcile((w) => inFlight.has(w.workerId)),

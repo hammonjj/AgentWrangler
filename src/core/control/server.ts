@@ -84,6 +84,8 @@ import {
   type ControlWorkUpdateResult,
   type ControlWorkLinkParams,
   type ControlWorkLinkResult,
+  type ControlWorkReportParams,
+  type ControlWorkReportResult,
   type ControlJobCreateParams,
   type ControlJobCreateResult,
   MAX_TASK_OBJECTIVE_CHARS,
@@ -158,7 +160,8 @@ export interface ControlBackend {
   childSpawn(params: ControlChildSpawnParams): Promise<ControlChildSpawnResult>;
   childList(params: ControlChildOriginParams): ControlChildListResult;
   childSend(params: ControlChildSendParams): Promise<ControlSendResult>;
-  childRead(params: ControlChildReadParams): ControlChildReadResult;
+  /** A promise for a child with no live session: its blocks are read from disk. */
+  childRead(params: ControlChildReadParams): ControlChildReadResult | Promise<ControlChildReadResult>;
   childStop(params: ControlChildStopParams): Promise<StopOutcome>;
   childDone(params: ControlChildDoneParams): Promise<ControlChildDoneResult>;
   /** Work items (#242): the owner, or a durable agent on its own work. */
@@ -167,6 +170,8 @@ export interface ControlBackend {
   workRead(params: ControlWorkRefParams): Promise<ControlWorkDetail>;
   workUpdate(params: ControlWorkUpdateParams): Promise<ControlWorkUpdateResult>;
   workLink(params: ControlWorkLinkParams): Promise<ControlWorkLinkResult>;
+  /** A child conversation's own completion report (#243). */
+  workReport(params: ControlWorkReportParams): ControlWorkReportResult;
   /** Create a scheduled job, OFF. Throws `ControlError` when the job is not valid. */
   jobCreate(params: ControlJobCreateParams): ControlJobCreateResult;
 }
@@ -317,7 +322,7 @@ export class ControlServer implements Disposable {
                 ? `${method.slice('mission.'.length)} ${String(p.ref)}`
               : method === 'child.spawn'
                 ? `${p.provider === 'codex' ? 'codex' : 'claude'} ${typeof p.name === 'string' ? p.name : ''}`
-                : method === 'work.create'
+                : method === 'work.create' || method === 'work.report'
                   ? 'work'
                   : String(p.ref);
       this.opts.log(`control socket: ${method} ${target.slice(0, 80)} by ${conn.client ?? '?'}`);
@@ -405,7 +410,7 @@ export class ControlServer implements Disposable {
         return (await backend.childSend({ origin: childOrigin(p), ref: ref(p), text: childText(p.text, 'text') })) satisfies ControlSendResult;
       case 'child.read': {
         const last = typeof p.last === 'number' && Number.isFinite(p.last) ? Math.max(1, Math.min(MAX_SUBSCRIBE_BLOCKS, Math.floor(p.last))) : undefined;
-        return backend.childRead({ origin: childOrigin(p), ref: ref(p), ...(last !== undefined ? { last } : {}) }) satisfies ControlChildReadResult;
+        return (await backend.childRead({ origin: childOrigin(p), ref: ref(p), ...(last !== undefined ? { last } : {}) })) satisfies ControlChildReadResult;
       }
       case 'child.stop':
         return { outcome: await backend.childStop({ origin: childOrigin(p), ref: ref(p), force: p.force === true }) };
@@ -421,6 +426,10 @@ export class ControlServer implements Disposable {
         return (await backend.workUpdate(workUpdateParams(p))) satisfies ControlWorkUpdateResult;
       case 'work.link':
         return (await backend.workLink({ ...workParams(p), ref: ref(p), child: childText(p.child, 'child') })) satisfies ControlWorkLinkResult;
+      case 'work.report': {
+        const requestId = optionalId(p.requestId, 'requestId');
+        return backend.workReport({ origin: childOrigin(p), summary: childText(p.summary, 'summary'), ...(requestId ? { requestId } : {}) }) satisfies ControlWorkReportResult;
+      }
       case 'job.create': {
         if (!p.job || typeof p.job !== 'object' || Array.isArray(p.job)) throw new ControlError(RPC_INVALID_PARAMS, 'job is required');
         return backend.jobCreate({ job: p.job as Record<string, unknown> }) satisfies ControlJobCreateResult;

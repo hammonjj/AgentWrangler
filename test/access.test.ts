@@ -492,6 +492,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
       storedMissions: () => [{ id: '01SYNTHETICMISSION0001', title: 'Synthetic', state: 'running' }],
       children: {
         callerOf: () => ({ agent: { id: 'agent-a', name: 'Synthetic PO' } }),
+        workerOf: () => ({ workId: 'w-synthetic', ownerAgentId: 'agent-a', workerId: 'wk-synthetic' }),
         resolve: () => ({ key: KEY, entry: kid }),
         view: () => ({ childId: 'kid', key: KEY }),
         list: () => {
@@ -580,6 +581,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
     workRead: (b) => b.workRead({ ref: 'w-synthetic' }),
     workUpdate: (b) => b.workUpdate({ ref: 'w-synthetic', state: 'completed' }),
     workLink: (b) => b.workLink({ ref: 'w-synthetic', child: 'kid' }),
+    workReport: (b) => b.workReport({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, summary: 'synthetic' }),
   };
 
   it.each(Object.entries(METHODS))('%s: refused → RPC_UNAUTHORIZED via cli, and nothing ran', async (name, call) => {
@@ -595,7 +597,11 @@ describe('control backend (aw): every method is authorised before it acts', () =
     expect(r.auth.asked).toHaveLength(1);
     // The grant's one mutation is asked as the agent's own principal, never as the owner.
     expect(r.auth.asked[0].ctx).toMatchObject(
-      name === 'missionAct' || name.startsWith('child') ? { principal: { id: 'agent:agent-a', kind: 'agent', agentId: 'agent-a' }, via: 'cli' } : { principal: LOCAL_OWNER, via: 'cli' },
+      name === 'workReport'
+        ? { principal: { id: 'worker:wk-synthetic', kind: 'worker' }, via: 'cli' }
+        : name === 'missionAct' || name.startsWith('child')
+          ? { principal: { id: 'agent:agent-a', kind: 'agent', agentId: 'agent-a' }, via: 'cli' }
+          : { principal: LOCAL_OWNER, via: 'cli' },
     );
     expect(r.calls).toEqual([]);
   });

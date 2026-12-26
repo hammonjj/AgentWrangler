@@ -157,7 +157,7 @@ export function withChildGuidance(existing: string): string {
 export function childInstructions(o: Pick<ChildOrigin, 'worktree' | 'branch'>, agentName: string | undefined): string {
   return [
     `You are a child conversation started by ${agentName ? `the durable agent "${agentName}"` : 'a durable agent'} in Agent Wrangler, working in your own git worktree (${o.worktree}) on the branch ${o.branch}.`,
-    'Commit your work on this branch. Do not merge it into main and do not push: the agent that started you reviews and merges it. When you are done, say so plainly in your last reply, with what you changed and how you checked it.',
+    'Commit your work on this branch. Do not merge it into main and do not push: the agent that started you reviews and merges it. When you are done, run `aw work report "<what you changed and how you checked it>"` once, then say the same plainly in your last reply.',
     'You cannot start child conversations of your own, and aw delegate is not for you: ask the agent that started you instead. Project and repository instructions (CLAUDE.md, AGENTS.md) still apply.',
   ].join('\n');
 }

@@ -17,8 +17,8 @@ here depends on `src/orchestration`, which #199 removes.
 | `stableId.ts` | deterministic ids | all |
 
 The records, their store (`core/workStore.ts`), the spawn path and `aw work` are built (#242).
-Lifecycle capture (#243) is not: until it is, a worker's execution is brought up to date only when
-its item is read or changed, so a turn that starts and ends between two looks is not seen.
+So is lifecycle capture (#243, section 5a). A worker's turns are read off its row only where it has
+no live session here (one taken over in a terminal).
 
 ## 1. Invariants
 
@@ -160,6 +160,32 @@ verification it had, and there is no mandatory ceremony.
 transcript or rollout from there, emitting events with the same source keys, so overlap is
 harmless. A worker nothing can see gets `certainty unknown`.
 
+### 5a. Capture and the journal (#243)
+
+`app/workCapture.ts` listens to each worker's live `SessionHandle`; `app/workLogs.ts` reads its
+transcript or rollout on attach and at start. Codex turn ids are the source key both live and
+from the rollout. Claude's live `result` names no transcript line, so there the event's source
+time is what keeps a replay from applying twice.
+
+| A session says | Recorded |
+|---|---|
+| running | `turn-started` |
+| turn end, or idle | `turn-ended`, `failed` or `rate-limited`; an interrupt is `turn-ended` |
+| idle with background tasks | nothing until they stop |
+| permission, question, plan | `ask-raised`, then `ask-resolved` |
+| link unreachable, or gone mid-turn | `certainty unknown`, never `failed` |
+| error mid-turn, not while being ended | `failed` |
+
+The worker's completion report is `aw work report "<text>"` from its own conversation
+(`work.report`, asked as `worker:<workerId>`).
+
+**Journal** (`core/workJournal.ts`, `work-events.json` in the data folder; on the app as
+`workJournal`). Written from applied events, before the record is saved. `pending()` is what
+needs the owning agent: `report`, `failed`, `ask`, `rate-limit`, until `ack(ids)` or a later event
+supersedes it. `turn-ended`, `stopped`, `lost` and `recovered` are context (`list()`), one per
+worker: a worker that finishes without reporting wakes nobody by itself, so #247 decides whether a
+`turn-ended` is worth a look. Cap 500 entries; waiting ones go last and are counted in `dropped`.
+
 **Spawn** (#242). `spawnKey` is minted by the caller (`aw`) per request and reused on retry;
 `workerId = workerId(workId, spawnKey)`.
 
@@ -267,7 +293,8 @@ socket that stopped answering. New projections (#242, #246) add a scope and stam
 |---|---|---|
 | Work items | `state.json`, `agentWrangler.workItems`, read fresh before each write, as `DurableAgentStore` does | open items never dropped; 200 closed (`pruneWorkItems`) |
 | Default agents | `agentWrangler.projectAgents` | one per project |
-| Event journal and dispatches | #243 and #247 choose a file beside `state.json` | must keep anything not `consumed` or `dropped` |
+| Event journal | `work-events.json` (#243, section 5a) | 500 entries, waiting ones dropped last and counted |
+| Dispatches | #247 chooses a file beside `state.json` | must keep anything not `consumed` or `dropped` |
 
 - No migration step. Missing keys are empty. Durable agent and registry records are unchanged.
 - Older children have no `workItemId`: they work as in #198, counted as unfiled.

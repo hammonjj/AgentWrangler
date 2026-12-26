@@ -12,6 +12,21 @@ import { createWorkItem, parseStoredWorkItems, pruneWorkItems, type NewWorkItem,
 
 export const WORK_STORAGE_KEY = 'agentWrangler.workItems';
 
+/**
+ * Where an applied event came from: `live` a session's own events, `log` its
+ * transcript or rollout read afterwards, `observed` inferred from its row,
+ * `report` the worker's own `aw work report`, `daemon` anything else.
+ */
+export type WorkEventVia = 'live' | 'log' | 'observed' | 'report' | 'daemon';
+
+/** One event that changed an item, with the item before and after it. */
+export interface AppliedWorkEvent {
+  event: WorkEvent;
+  before: WorkItem;
+  after: WorkItem;
+  via: WorkEventVia;
+}
+
 export class WorkStore {
   private items: WorkItem[];
   private emitter = new Emitter<void>();
@@ -19,6 +34,11 @@ export class WorkStore {
   constructor(
     private storage: KeyValueStorage,
     private now: () => number = Date.now,
+    /**
+     * Told of applied events **before** they are saved: a crash in between
+     * leaves an event to be applied again, never a change nobody heard of.
+     */
+    private onApply?: (applied: readonly AppliedWorkEvent[]) => void,
   ) {
     this.items = this.read();
   }
@@ -61,7 +81,8 @@ export class WorkStore {
    * Apply events in order, all or nothing: one refusal, or a version that does
    * not match, stores none of them. A duplicate or out-of-date event is a no-op.
    */
-  apply(id: string, events: readonly WorkEvent[]): ApplyResult | { outcome: 'missing' } {
+  apply(id: string, events: readonly WorkEvent[], via: WorkEventVia = 'daemon'): ApplyResult | { outcome: 'missing' } {
+    const applied: AppliedWorkEvent[] = [];
     const all = this.read();
     const held = all.find((i) => i.id === id);
     if (!held) return { outcome: 'missing' };
@@ -71,10 +92,14 @@ export class WorkStore {
       const result = applyWorkEvent(item, event);
       if (result.outcome === 'refused') return { ...result, item: held };
       if (result.outcome === 'stale' && event.expectedVersion !== undefined && event.expectedVersion !== item.version) return { outcome: 'stale', item: held };
+      if (result.outcome === 'applied') applied.push({ event, before: item, after: result.item, via });
       item = result.item;
       if (result.outcome === 'applied' || last.outcome !== 'applied') last = result;
     }
-    if (item !== held) this.save(all.map((i) => (i === held ? item : i)));
+    if (item !== held) {
+      this.onApply?.(applied);
+      this.save(all.map((i) => (i === held ? item : i)));
+    }
     return { ...last, item };
   }
 

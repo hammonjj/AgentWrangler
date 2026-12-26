@@ -52,10 +52,14 @@ export interface Principal {
    * second kind exists. An agent principal may read, ask for
    * `mission.agent`, and take the child actions on its own children (#198);
    * nothing else.
+   * `worker`: a child conversation speaking for itself (#243). It may only
+   * report on its own work (`work.report`).
    */
-  readonly kind: 'owner' | 'agent';
+  readonly kind: 'owner' | 'agent' | 'worker';
   /** For `agent`: the durable agent's id. */
   readonly agentId?: string;
+  /** For `worker`: the worker record it is. */
+  readonly workerId?: string;
 }
 
 /** The one principal there is: whoever owns this Mac's Agent Wrangler. */
@@ -69,6 +73,16 @@ export function agentPrincipal(agentId: string): Principal {
 /** A request a durable agent makes under its grant, through `via` (`aw` today). */
 export function agentContext(agentId: string, via: Via = 'cli'): RequestContext {
   return Object.freeze({ principal: agentPrincipal(agentId), via });
+}
+
+/** A child conversation, as the principal of its own report (#243). Its id is `worker:<workerId>`. */
+export function workerPrincipal(workerId: string): Principal {
+  return Object.freeze({ id: `worker:${workerId}` as PrincipalId, kind: 'worker' as const, workerId });
+}
+
+/** A request a child conversation makes about itself, through `via`. */
+export function workerContext(workerId: string, via: Via = 'cli'): RequestContext {
+  return Object.freeze({ principal: workerPrincipal(workerId), via });
 }
 
 /**
@@ -252,6 +266,8 @@ export const ACTIONS = {
    */
   'work.read': 'read',
   'work.write': 'mutate',
+  /** A child conversation reports on its own work (#243). The resource's id is its worker id. */
+  'work.report': 'mutate',
   /** Mint a single-use browser login link (`aw web open`, #127). */
   'web.link': 'mutate',
   /** Exchange a login link, or a device cookie at `/login`, for a signed-in browser (#127). */
@@ -313,6 +329,10 @@ export const authorize: Authorizer = (ctx, action, resource) => {
     if (CHILD_ACTIONS.has(action)) return childTargetAllowed(p.agentId, action, resource) ? 'allow' : 'deny';
     if (WORK_ACTIONS.has(action)) return workTargetAllowed(p.agentId, resource) ? 'allow' : 'deny';
     return 'allow';
+  }
+  if (p.kind === 'worker') {
+    const own = typeof p.workerId === 'string' && p.workerId !== '' && p.id === `worker:${p.workerId}`;
+    return own && action === 'work.report' && resource?.kind === 'work' && resource.id === p.workerId ? 'allow' : 'deny';
   }
   return 'deny';
 };

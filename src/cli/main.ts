@@ -56,6 +56,8 @@ import {
   type ControlWorkDetail,
   type ControlWorkLinkParams,
   type ControlWorkLinkResult,
+  type ControlWorkReportParams,
+  type ControlWorkReportResult,
   type ControlWorkListParams,
   type ControlWorkListResult,
   type ControlWorkRefParams,
@@ -481,6 +483,7 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
     case 'workShow':
     case 'workUpdate':
     case 'workLink':
+    case 'workReport':
       return work(cmd, client, now);
     case 'webRevoke': {
       const r = await client.request<ControlWebRevokeResult>('web.devices.revoke', { id: cmd.id });
@@ -589,7 +592,7 @@ async function child(
  * user. An agent shell that cannot say which conversation it is may not borrow
  * the user's standing.
  */
-async function work(cmd: Extract<Command, { kind: 'workCreate' | 'workList' | 'workShow' | 'workUpdate' | 'workLink' }>, client: ControlClient, now: number): Promise<number> {
+async function work(cmd: Extract<Command, { kind: 'workCreate' | 'workList' | 'workShow' | 'workUpdate' | 'workLink' | 'workReport' }>, client: ControlClient, now: number): Promise<number> {
   const origin = originOf(process.env);
   const inside = agentEnvironment(process.env);
   if (!origin && inside) {
@@ -625,6 +628,15 @@ async function work(cmd: Extract<Command, { kind: 'workCreate' | 'workList' | 'w
       const r = await client.request<ControlWorkLinkResult>('work.link', { ...who, ref: cmd.ref, child: cmd.child } satisfies ControlWorkLinkParams, { timeoutMs: 120_000 });
       print(r, () => r.message, cmd.json);
       return r.outcome === 'linked' ? 0 : 1;
+    }
+    case 'workReport': {
+      if (!origin) {
+        process.stderr.write('aw work report: run this inside the child conversation that did the work.\n');
+        return 2;
+      }
+      const r = await client.request<ControlWorkReportResult>('work.report', { origin, summary: cmd.summary, requestId: randomUUID() } satisfies ControlWorkReportParams);
+      print(r, () => r.message, cmd.json);
+      return r.outcome === 'refused' ? 1 : 0;
     }
   }
 }
