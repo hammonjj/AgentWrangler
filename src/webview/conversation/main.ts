@@ -3342,7 +3342,8 @@ vscodeApi.onMessage((body) => {
       if (pendingSend?.id !== m.requestId) break;
       const sentSession = pendingSend.session;
       const quick = pendingSend.quick === true;
-      if (!m.error && pendingSend.whileBusy && busy && turnState && sentSession === activeSession) sentWhileBusy++;
+      // Claude only: a Codex runner's count already includes it (#258).
+      if (!m.error && pendingSend.whileBusy && busy && turnState && sentSession === activeSession && activeProvider === 'claude') sentWhileBusy++;
       pendingSend = undefined;
       syncTurn();
       msgEl.readOnly = false;

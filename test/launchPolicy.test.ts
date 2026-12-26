@@ -464,6 +464,7 @@ describe('CodexRunnerService', () => {
     const service = new CodexRunnerService(server as any);
     const runner = await service.launch({ provider: 'codex', cwd: '/Users/test/proj' });
     await runner.send('one', [], { clientMessageId: MINE });
+    server.notifications.fire({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn-1', status: 'completed' } } });
     await runner.send('two');
     const turns = server.of('turn/start');
     expect(turns[0].clientUserMessageId).toBe(MINE);
