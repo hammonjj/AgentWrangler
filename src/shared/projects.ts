@@ -84,6 +84,28 @@ export function projectLabel(ref: ProjectRef): string {
   return name ?? 'Unknown';
 }
 
+/**
+ * Labels for a list, so two folders with one name can be told apart (#245): `proj (clients)`, taking
+ * as many parent folders as it needs. `id → label`; a name used once is left alone.
+ */
+export function distinctLabels(refs: readonly ProjectRef[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const byName = new Map<string, ProjectRef[]>();
+  for (const ref of refs) byName.set(projectLabel(ref), [...(byName.get(projectLabel(ref)) ?? []), ref]);
+  for (const [name, same] of byName) {
+    const parents = same.map((ref) => (projectDir(ref)?.split('/').filter(Boolean) ?? []).slice(0, -1));
+    same.forEach((ref, i) => {
+      if (same.length === 1) return out.set(projectId(ref), name);
+      const tail = (p: string[], depth: number) => p.slice(-depth).join('/');
+      let depth = 1;
+      while (depth < parents[i].length && parents.some((p, j) => j !== i && tail(p, depth) === tail(parents[i], depth))) depth++;
+      const above = tail(parents[i], depth);
+      return out.set(projectId(ref), above ? `${name} (${above})` : name);
+    });
+  }
+  return out;
+}
+
 /** A stored ref, read tolerantly. */
 export function parseProjectRef(raw: unknown): ProjectRef | undefined {
   if (!raw || typeof raw !== 'object') return undefined;

@@ -20,6 +20,7 @@ import type { MissionOp, MissionsSnapshot } from './orchestration/missionView';
 import type { UsageState } from './usage';
 import type { AgentMemoryPaneView, DurableAgentInput, DurableAgentView } from './durableAgents';
 import type { MemoryOp } from './agentMemory';
+import type { AgentHeaderView } from './agentHeader';
 import type { ProjectView } from './projectViews';
 import type { JobInput, JobView } from './scheduledJobs';
 import type { SweepItem } from './prSweep';
@@ -301,7 +302,11 @@ export type HostToConversation =
       wait?: WaitInfo;
       /** The durable agent this conversation belongs to: its memory and pending proposals (#180). */
       agentMemory?: AgentMemoryPaneView;
+      /** The durable agent's header: availability, background work and earlier conversations (#245). */
+      agentHeader?: AgentHeaderView;
     }
+  /** The header changed, or the conversation stopped being an agent's (`header` absent). */
+  | { type: 'agentHeader'; header?: AgentHeaderView }
   /** The agent's memory or proposals changed, or the conversation stopped belonging to one (`memory` absent). */
   | { type: 'agentMemory'; memory?: AgentMemoryPaneView }
   /** A memory change from this pane was carried out, or refused (`error`). */

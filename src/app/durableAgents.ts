@@ -25,7 +25,9 @@ import type { SessionExecutors } from '../core/session/sessionExecutors';
 import type { SessionHandle } from '../core/session/sessionHandle';
 import type { SessionStore } from '../core/sessionStore';
 import type { HostDialogs, WorkbenchSurface } from '../host/hostServices';
+import { HEADER_HISTORY } from '../shared/agentHeader';
 import { CONVERSATION_DELEGATION_INSTRUCTIONS } from '../shared/conversationDelegation';
+import { conversationAvailability } from '../shared/projectViews';
 import { withChildGuidance } from '../shared/childConversations';
 import type { ChildConversations } from './childConversations';
 import {
@@ -162,16 +164,17 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       })
     : undefined;
 
+  /** A conversation's facts as the agent views show them. */
+  const factsOf = (key: string) => {
+    const s = store.get(key) ?? liveFor(key)?.liveSession;
+    return s ? { status: s.status, title: displayTitle(s), ...(s.subtitle ? { subtitle: s.subtitle } : {}), lastActivityAt: s.lastActivityAt } : undefined;
+  };
+
   const directory: AgentDirectory = {
     ...(workspaces ? { projects: () => workspaces.views(), setDefaultAgent: (project: string, id: string) => workspaces.setDefault(project, id) } : {}),
     views() {
       return orderAgents(
-        agents.list.map((a) =>
-          agentView(a, (key) => {
-            const s = store.get(key) ?? liveFor(key)?.liveSession;
-            return s ? { status: s.status, title: displayTitle(s), ...(s.subtitle ? { subtitle: s.subtitle } : {}), lastActivityAt: s.lastActivityAt } : undefined;
-          }, deps.children?.list(a.id) ?? []),
-        ),
+        agents.list.map((a) => agentView(a, factsOf, deps.children?.list(a.id) ?? [])),
       );
     },
     ownerOf(provider, sessionId) {
@@ -371,6 +374,26 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
     memory: (id, op) => applyMemory(id, op),
     resumesOnType(provider, sessionId) {
       return provider === 'codex' && (agents.ownerOf(provider, sessionId) !== undefined || deps.children?.isChild(provider, sessionId) === true);
+    },
+    headerFor(key) {
+      const agent = agentOfKey(key);
+      if (!agent) return undefined;
+      const view = agentView(agent, factsOf);
+      const project = workspaces?.views().find((p) => p.agents.some((a) => a.id === agent.id));
+      const ref = refOfKey(key);
+      // The draft, the current conversation, or one still waiting for its id (`claude:pending`).
+      const current = agentIdOfDraftKey(key) !== undefined || ref?.sessionId === 'pending' || (ref !== undefined && sessionKeyOf(ref) === view.currentKey);
+      return {
+        agentId: agent.id,
+        agentName: agent.name,
+        role: agent.role,
+        provider: agent.provider,
+        availability: conversationAvailability(agent.current, (k) => factsOf(k)?.status),
+        shown: current ? 'current' : 'earlier',
+        ...(view.currentKey ? { currentKey: view.currentKey } : {}),
+        ...(project ? { project: { label: project.label, agents: project.agents.length, counts: project.counts } } : {}),
+        history: view.history.slice(0, HEADER_HISTORY),
+      };
     },
     onDidChange: (listener) => agents.onDidChange(listener),
   };

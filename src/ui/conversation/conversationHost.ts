@@ -41,6 +41,7 @@ import type { ConversationSource } from './source';
 import { AgentDraftSource } from './agentDraftSource';
 import type { AgentConversations } from '../agentDirectory';
 import type { AgentMemoryPaneView } from '../../shared/durableAgents';
+import type { AgentHeaderView } from '../../shared/agentHeader';
 import { agentIdOfDraftKey, refOfKey } from '../../shared/durableAgents';
 import { TranscriptSource } from './transcriptSource';
 import type { OfferRunResult, OfferStore } from '../../core/offers';
@@ -225,9 +226,27 @@ export class ConversationHost {
     return key ? this.agents?.memoryFor(key) : undefined;
   }
 
+  /** The agent header of what the pane shows (#245), if it is an agent's conversation. */
+  private agentHeader(): AgentHeaderView | undefined {
+    const key = this.session?.key;
+    return key ? this.agents?.headerFor?.(key) : undefined;
+  }
+
+  private lastHeader?: string;
+  /** Sent only when it changed; the store ticks every couple of seconds. */
+  private pushHeader(): void {
+    if (!this.ready) return;
+    const header = this.agentHeader();
+    const sig = JSON.stringify(header ?? null);
+    if (sig === this.lastHeader) return;
+    this.lastHeader = sig;
+    this.post({ type: 'agentHeader', ...(header ? { header } : {}) });
+  }
+
   private lastMemory?: string;
   private pushMemory(): void {
     if (!this.ready) return;
+    this.pushHeader();
     const memory = this.agentMemory();
     const sig = JSON.stringify(memory ?? null);
     if (sig !== this.lastMemory) {
@@ -550,6 +569,7 @@ export class ConversationHost {
     const init = await source.init();
     if (this.source !== source) return; // swapped while we read
     const memory = this.agentMemory();
+    const header = this.agentHeader();
     // A remote tab opens on a small recent window, the rest paged in on demand (#192). Only
     // Claude sessions can page (`archive`); a Codex thread is sent whole.
     const window =
@@ -569,7 +589,9 @@ export class ConversationHost {
       ...(session.linked ? { linked: session.linked } : {}),
       ...(session.wait ? { wait: session.wait } : {}),
       ...(memory ? { agentMemory: memory } : {}),
+      ...(header ? { agentHeader: header } : {}),
     });
+    this.lastHeader = JSON.stringify(header ?? null);
     this.lastLinked = JSON.stringify([session.linked ?? [], session.wait ?? null]);
     this.lastMemory = JSON.stringify(memory ?? null);
     this.lastResumes = session.provider === 'codex' ? this.agents?.resumesOnType('codex', session.sessionId) === true : undefined;
@@ -596,6 +618,8 @@ export class ConversationHost {
     }
     const binding = this.binding;
     // An agent's empty conversation has no session to follow; its first message rebinds the pane.
+    // Its header still follows what its workers are doing.
+    if (binding?.kind === 'agent') this.pushHeader();
     if (!binding || binding.kind === 'agent') return;
 
     let next: AgentSession | undefined;
@@ -754,8 +778,10 @@ export class ConversationHost {
         const sendSource = this.source;
         try {
           const session = this.session;
-          // Not for an agent's first message: there is no session yet to tie an offer to.
-          const delegated = session && sendSource?.kind !== 'draft' && !m.images?.length && await this.suggestion.intercept(m.text, session, this.tasks?.conversationDelegation, controller.signal);
+          // Not for an agent's first message: there is no session yet to tie an offer to. And never
+          // in a durable agent's conversation (#245): the message is for the agent, which manages
+          // its own work, and must not become a mission.
+          const delegated = session && sendSource?.kind !== 'draft' && !m.images?.length && !this.agentMemory() && await this.suggestion.intercept(m.text, session, this.tasks?.conversationDelegation, controller.signal);
           if (!delegated && controller.signal.aborted) throw new Error('Send cancelled; your draft was kept.');
           if (!delegated) {
             if (sendSource?.send) await sendSource.send(m.text, m.images);
