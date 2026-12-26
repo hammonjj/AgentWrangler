@@ -7,6 +7,7 @@
  * worker finishing cannot move the caret. Built with the DOM API and classes: no inline styles.
  */
 import { availabilityText, workSummary, type AgentHeaderView, type LiveTurn } from '../../shared/agentHeader';
+import { wakeText, type WakeOp, type WakeView } from '../../shared/agentWake';
 import { formatAge } from '../../shared/model';
 import { requestComposerFocus } from '../common/composerFocus';
 
@@ -32,6 +33,7 @@ export interface AgentHeaderActions {
   open(sessionKey: string): void;
   newConversation(agentId: string): void;
   makeCurrent(agentId: string, sessionKey: string): void;
+  wake(agentId: string, op: WakeOp): void;
 }
 
 export function createAgentHeader(root: HTMLElement, actions: AgentHeaderActions): AgentHeaderStrip {
@@ -87,6 +89,32 @@ export function createAgentHeader(root: HTMLElement, actions: AgentHeaderActions
     return panel;
   }
 
+  /** Worker updates (#247): why they wait, and the controls for that; always the on/off switch. */
+  function wakeRow(h: AgentHeaderView, view: WakeView): HTMLElement {
+    const row = el('div', 'agh-wake');
+    const text = wakeText(view);
+    if (text) {
+      const note = el('span', 'agh-wake-text', text);
+      note.setAttribute('role', 'status');
+      row.append(note);
+    }
+    const act = (op: WakeOp, label: string, title: string) => row.append(button(`wake:${op}`, label, title, () => actions.wake(h.agentId, op)));
+    if (view.hold === 'chain-cap') act('resume', 'Resume', 'Allow automatic follow-ups again');
+    if (view.unconfirmed > 0 || view.hold === 'send-failed' || view.hold === 'resume-failed') {
+      act('retry', 'Send again', 'Send the update again. If the first copy arrived, the agent is told twice.');
+      if (view.unconfirmed > 0 || view.hold === 'send-failed') act('dismiss', 'Dismiss', 'Do not send it. The work records keep the results.');
+    }
+    const toggle = button(
+      'wake:toggle',
+      `Follow-up: ${view.enabled ? 'on' : 'off'}`,
+      view.enabled ? 'When workers report back, the agent is told and replies by itself. Press to turn that off.' : 'Press to have the agent follow up when workers report back.',
+      () => actions.wake(h.agentId, view.enabled ? 'off' : 'on'),
+    );
+    toggle.setAttribute('aria-pressed', String(view.enabled));
+    row.append(toggle);
+    return row;
+  }
+
   function render(): void {
     const h = header;
     root.hidden = !h;
@@ -128,6 +156,7 @@ export function createAgentHeader(root: HTMLElement, actions: AgentHeaderActions
     if (work) sub.append(el('span', `agh-work${work.needsYou ? ' asks' : ''}`, work.text));
 
     root.replaceChildren(top, sub);
+    if (h.wake) root.append(wakeRow(h, h.wake));
     if (h.shown === 'earlier') {
       const earlier = el('div', 'agh-earlier');
       earlier.append(el('span', undefined, 'Sending here continues this one, not the current conversation.'));

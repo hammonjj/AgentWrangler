@@ -7,6 +7,7 @@
  */
 import type { Disposable } from '../core/events';
 import type { AgentHeaderView } from '../shared/agentHeader';
+import type { WakeOp } from '../shared/agentWake';
 import type { ImageAttachment } from '../shared/conversation';
 import type { AgentMemoryPaneView, DurableAgentView } from '../shared/durableAgents';
 import type { AgentSession } from '../shared/model';
@@ -57,5 +58,7 @@ export interface AgentConversations {
   resumesOnType(provider: string, sessionId: string): boolean;
   /** The header of an agent's conversation, by its session key or draft key (#245). */
   headerFor?(key: string): AgentHeaderView | undefined;
+  /** The user's controls over worker updates (#247). */
+  wake?(agentId: string, op: WakeOp): void;
   onDidChange(listener: () => void): Disposable;
 }

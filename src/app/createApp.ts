@@ -181,6 +181,10 @@ import { WorkStore } from '../core/workStore';
 import { keepCorruptJournal, WorkJournal } from '../core/workJournal';
 import { JsonStore } from '../core/jsonStore';
 import { createWorkCapture } from './workCapture';
+import { createAgentWake } from './agentWake';
+import { resumeHeadless, type ResumeResult } from './headlessResume';
+import { readReceipt } from './wakeReceipts';
+import { DispatchStore, keepCorruptDispatches } from '../core/dispatchStore';
 import { createWorkLogs } from './workLogs';
 import type { ChildEntry } from './childConversations';
 import { DurableAgentStore } from '../core/durableAgentStore';
@@ -192,7 +196,7 @@ import type { JobDirectory } from '../ui/jobDirectory';
 import type { SkillDirectory } from '../ui/skillDirectory';
 import { readSkillText, scanSkills, writeSkillText } from '../node/skillScanner';
 import type { AgentConversations, AgentDirectory } from '../ui/agentDirectory';
-import { agentIdOfDraftKey } from '../shared/durableAgents';
+import { agentIdOfDraftKey, sessionKeyOf } from '../shared/durableAgents';
 
 /** How long to let a session emit its first hook event before calling hooks broken. */
 const HOOK_HEALTH_GRACE_MS = 90_000;
@@ -2152,10 +2156,41 @@ export function createApp(host: HostServices): AgentWranglerApp {
   // Once hosts and threads are back: read what each worker did while nobody listened,
   // then settle spawns an earlier daemon left half-started. After that, keep each
   // worker's session id current (a resume or compaction changes Claude's).
+  // Telling each agent what its workers did (#247); decides nothing until the records are caught up.
+  const dispatchFile = path.join(host.dataDir, 'agent-dispatches.json');
+  const dispatchesLost = keepCorruptDispatches(dispatchFile, log);
+  const wake = createAgentWake({
+    store: new DispatchStore(new JsonStore(dispatchFile)),
+    storeLost: dispatchesLost,
+    journal: workJournal,
+    agents: {
+      get: (id) => durableAgentStore.get(id),
+      get list() { return durableAgentStore.list; },
+      onDidChange: (listener) => durableAgentStore.onDidChange(() => listener()),
+    },
+    work: workStore,
+    sessions,
+    row: (key) => store.get(key),
+    onRows: (listener) => store.onDidUpdate(() => listener()),
+    adopting: (key) => adopting.has(key) || resuming.has(key),
+    resume: (ref) => resumeForWake(ref),
+    receipt: async (ref, messageId) => {
+      const file = await workLogs.file(ref.provider, ref.sessionId, sessionRegistry.get(ref.sessionId)?.cwd);
+      return file ? readReceipt(file, ref.provider, messageId) : undefined;
+    },
+    claudeMayHold: async (id) =>
+      !!hostSupervisor.heldBy(id) || (await readProcessEntries(sessionsDir())).some((e) => e.sessionId === id && isPidAlive(e.pid)),
+    admit: (key) => access.admit(daemonContext, 'session.send', { kind: 'session', id: key }),
+    log,
+  });
+  wake.attach();
+  host.subscribe(wake);
   void startupSettled
     .then(() => workCapture.reconcile())
     .finally(() => children.reconcile())
-    .catch((err) => log(`work reconcile failed: ${String(err)}`));
+    .catch((err) => log(`work reconcile failed: ${String(err)}`))
+    .then(() => wake.start())
+    .catch((err) => log(`agent wake failed to start: ${String(err)}`));
   // Listen to a worker's session as soon as there is one (nothing is polled).
   host.subscribe(sessions.onDidChange(() => workCapture.sync()));
   host.subscribe(workStore.onDidChange(() => workCapture.sync()));
@@ -2185,6 +2220,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     log,
     storage: host.globalState,
     workStore,
+    wake,
     assigned:(key, assigned) => attention.lifecycle(key, assigned ? 'assigned' : 'unassigned', { client: clientOf(currentRequest()) }),
   });
   host.subscribe({ dispose: () => durableAgents.dispose() });
@@ -2701,6 +2737,54 @@ export function createApp(host: HostServices): AgentWranglerApp {
   };
 
   const adopting = new Set<string>();
+  /** Headless resumes under way (#247): a person's send waits for one rather than starting a second process. */
+  const resuming = new Map<string, Promise<ResumeResult>>();
+  /** How a Codex thread is resumed: as it was started, speaking as whoever holds it now (#71, #181). */
+  const codexResumeLaunch = (sessionId: string) => {
+    const previous = sessionRegistry.get(sessionId);
+    // The agent that holds the thread now speaks in it (#181), with or without a record of its own.
+    const fresh = previous && isOrchestrationOrigin(previous.origin) ? undefined : agentResumeInstructions({ provider: 'codex', sessionId }, previous?.origin, false);
+    const policy = (!previous && fresh === undefined) || (previous && isOrchestrationOrigin(previous.origin))
+      ? previous?.launch.policy
+      : { ...previous?.launch.policy, codex: { ...previous?.launch.policy?.codex, developerInstructions: fresh ?? withConversationDelegation(previous?.launch.policy?.codex?.developerInstructions) } };
+    return { origin: previous?.origin, permissionMode: previous?.launch.permissionMode as PermissionModeName | undefined, policy };
+  };
+  const codexHistory = async (file: string | undefined) =>
+    (file ? await readRolloutBlocks(file).catch(() => undefined) : undefined) ?? { blocks: [], truncated: false };
+  /** Resume an agent's stopped conversation to tell it about its workers: no dialog, nothing shown, no takeover. */
+  const resumeForWake = async (ref: { provider: 'claude' | 'codex'; sessionId: string }): Promise<ResumeResult> => {
+    const key = sessionKeyOf(ref);
+    if (adopting.has(key) || resuming.has(key)) return { hold: 'busy' };
+    const admit = () => {
+      if (!access.admit(daemonContext, 'session.send', { kind: 'session', id: key })) throw new Error('Not permitted.');
+    };
+    const attempt = resumeHeadless(
+      {
+        record: (id) => sessionRegistry.get(id),
+        row: (k) => store.get(k),
+        exists: (dir) => fs.existsSync(dir),
+        claudeSessionsInUse: async () => (await readProcessEntries(sessionsDir())).filter((e) => isPidAlive(e.pid)).map((e) => e.sessionId),
+        hostHolds: (id) => !!hostSupervisor.heldBy(id) && !runners.owns(id),
+        resumeClaude: async (record) => {
+          admit();
+          return runners.resume({ cwd: record.cwd, resume: record.sessionId, ...claudeLaunch(record, record.sessionId), origin: record.origin });
+        },
+        resumeCodex: async (record, row) => {
+          admit();
+          const history = await codexHistory(row?.transcriptPath);
+          return codexRunners.resume(record.sessionId, record.cwd, history.blocks, record.launch.model, codexResumeLaunch(record.sessionId));
+        },
+      },
+      ref,
+      key,
+    );
+    resuming.set(key, attempt);
+    try {
+      return await attempt;
+    } finally {
+      resuming.delete(key);
+    }
+  };
   /** Take a Codex thread over here. The runner it is now driven by, or undefined when the user backed out. */
   const adoptCodexSession = async (session: AgentSession): Promise<Awaited<ReturnType<CodexRunnerService['resume']>> | undefined> => {
     if (!session.cwd) throw new Error('Agent Wrangler: this Codex conversation has no working folder to resume.');
@@ -2714,24 +2798,13 @@ export function createApp(host: HostServices): AgentWranglerApp {
       surface?.showSession(existing);
       return existing;
     }
-    const history = session.transcriptPath
-      ? await readRolloutBlocks(session.transcriptPath).catch(() => ({ blocks: [], truncated: false }))
-      : { blocks: [], truncated: false };
-    // A thread AW started before comes back under the rules it was started with (#71).
-    const previous = sessionRegistry.get(session.sessionId);
-    // The agent that holds the thread now speaks in it (#181), with or without a record of its own.
-    const fresh = previous && isOrchestrationOrigin(previous.origin) ? undefined : agentResumeInstructions({ provider: 'codex', sessionId: session.sessionId }, previous?.origin, false);
-    const policy = (!previous && fresh === undefined) || (previous && isOrchestrationOrigin(previous.origin))
-      ? previous?.launch.policy
-      : { ...previous?.launch.policy, codex: { ...previous?.launch.policy?.codex, developerInstructions: fresh ?? withConversationDelegation(previous?.launch.policy?.codex?.developerInstructions) } };
+    const history = await codexHistory(session.transcriptPath);
+    const launch = codexResumeLaunch(session.sessionId);
+    const { policy } = launch;
     let runner: Awaited<ReturnType<CodexRunnerService['resume']>>;
     for (;;) {
       try {
-        runner = await codexRunners.resume(session.sessionId, session.cwd, history.blocks, session.model, {
-          origin: previous?.origin,
-          permissionMode: previous?.launch.permissionMode as PermissionModeName | undefined,
-          policy,
-        });
+        runner = await codexRunners.resume(session.sessionId, session.cwd, history.blocks, session.model, launch);
         break;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -2763,10 +2836,18 @@ export function createApp(host: HostServices): AgentWranglerApp {
   };
   const actions: SessionActions = {
     async adoptAndSend(key, text, images, signal) {
+      // A person comes before a follow-up (#247): let its resume finish, then send to that session.
+      const headless = resuming.get(key);
+      if (headless) await headless.catch(() => undefined);
       if (adopting.has(key)) throw new Error('A takeover is already pending for this session.');
       adopting.add(key);
       try {
         const codex = store.get(key);
+        const resumed = headless && codex ? sessions.get(codex.sessionId) : undefined;
+        if (resumed?.canSend) {
+          if ((await resumed.send(text, images)) !== 'applied') throw new Error('The conversation did not take the message; your draft is preserved.');
+          return;
+        }
         if (codex?.provider === 'codex') {
           // A durable agent's current Codex thread, or a child conversation (#198), resumes when typed to (#181); any other takes *Take over here*.
           if (!durableAgents.directory.ownerOf('codex', codex.sessionId)?.current && !children.isChild('codex', codex.sessionId)) throw new Error('Take this Codex conversation over here first; your draft is preserved.');
@@ -2824,7 +2905,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     adopt(key) {
       const s = store.get(key);
       if (!s) return;
-      if (adopting.has(key)) return;
+      if (adopting.has(key) || resuming.has(key)) return;
       adopting.add(key);
       const adoption = s.provider === 'codex' ? adoptCodexSession(s).then(() => undefined) : adoptSession(s).then(() => undefined);
       void adoption.catch((e) => dialogs.error(String(e))).finally(() => adopting.delete(key));

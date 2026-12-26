@@ -1442,6 +1442,7 @@ const agentHeader = createAgentHeader(document.getElementById('agentHdr')!, {
     table.post({ type: 'agentMakeCurrent', id, key, requestId: makingCurrent } satisfies DashboardToHost);
     table.post({ type: 'openAgent', id } satisfies DashboardToHost);
   },
+  wake: (agentId, op) => post({ type: 'agentWake', agentId, op }),
 });
 let header: AgentHeaderView | undefined;
 /** The driven session's composer, when the pane has one: its turn is newer than any snapshot. */

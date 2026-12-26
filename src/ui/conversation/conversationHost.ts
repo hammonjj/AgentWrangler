@@ -42,6 +42,7 @@ import { AgentDraftSource } from './agentDraftSource';
 import type { AgentConversations } from '../agentDirectory';
 import type { AgentMemoryPaneView } from '../../shared/durableAgents';
 import type { AgentHeaderView } from '../../shared/agentHeader';
+import { WAKE_OPS } from '../../shared/agentWake';
 import { agentIdOfDraftKey, refOfKey } from '../../shared/durableAgents';
 import { TranscriptSource } from './transcriptSource';
 import type { OfferRunResult, OfferStore } from '../../core/offers';
@@ -960,6 +961,10 @@ export class ConversationHost {
         this.post({ type: 'agentMemoryResult', requestId: m.requestId, ...(result.error ? { error: result.error } : {}) });
         return;
       }
+      case 'agentWake':
+        // The header is re-sent when what it says changes.
+        if (typeof m.agentId === 'string' && (WAKE_OPS as readonly string[]).includes(m.op)) this.agents?.wake?.(m.agentId, m.op);
+        return;
       case 'openAttempt':
         // The same path a row click takes, so an attempt opens here rather
         // than anywhere else — a task's history must never cost a window.
@@ -1294,6 +1299,7 @@ export function conversationRequest(m: ConversationToHost, key: string | undefin
       return { action: 'task.delegate', resource: mission(m.missionId) };
     // Approving the agent's proposal is the user's write to the agent's record, like any other.
     case 'agentMemory':
+    case 'agentWake':
       return { action: 'agent.write', resource: typeof m.agentId === 'string' && m.agentId ? { kind: 'agent', id: m.agentId } : undefined };
     default: {
       // See `dashboardRequest`: unreachable when typed, a mutation when made up.

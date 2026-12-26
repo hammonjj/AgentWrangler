@@ -15,6 +15,7 @@ import type {
 } from './conversation';
 import type { HookHealth, ProjectDTO, SessionDTO } from './model';
 import type { DelegationAction, DelegationView, ProposalDecision, TaskProposalView, TaskView, TaskViewAction } from './orchestration/taskView';
+import type { WakeOp } from './agentWake';
 import type { LinkedWork, WaitInfo } from './orchestration/delegatedState';
 import type { MissionOp, MissionsSnapshot } from './orchestration/missionView';
 import type { UsageState } from './usage';
@@ -447,6 +448,8 @@ export type ConversationToHost =
   | { type: 'delegationAction'; missionId: string; action: DelegationAction }
   /** The memory strip or a memory proposal card (#180): remember, edit, forget, approve, reject. Only ever sent by a click. */
   | { type: 'agentMemory'; agentId: string; op: MemoryOp; requestId: string }
+  /** The header's controls over worker updates (#247): follow-up on or off, send again, dismiss, resume. */
+  | { type: 'agentWake'; agentId: string; op: WakeOp }
   /**
    * A line in the strip's attempts list: show that attempt's conversation in
    * this pane. It is a session key, so it goes through the same path a row

@@ -30,6 +30,8 @@ export function createWorkLogs(deps: WorkLogDeps) {
   };
 
   return {
+    file,
+
     async turns(worker: { provider: AgentSessionRef['provider']; worktree?: string }, sessionId: string): Promise<LoggedTurn[]> {
       const at = await file(worker.provider, sessionId, worker.worktree);
       return at ? readTurnLog(at, worker.provider === 'claude' ? claudeTurns : codexTurns) : [];

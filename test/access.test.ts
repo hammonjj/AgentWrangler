@@ -185,6 +185,7 @@ const CONVERSATION: Samples<ConversationToHost> = {
   proposalDecision: [{ type: 'proposalDecision', missionId: 'm1', decision: 'cancel' as never }],
   delegationAction: [{ type: 'delegationAction', missionId: 'm1', action: 'cancel' as never }],
   agentMemory: [{ type: 'agentMemory', agentId: 'a1', op: { op: 'approve', proposalId: 'p-00000000' }, requestId: 'r1' }],
+  agentWake: [{ type: 'agentWake', agentId: 'a1', op: 'off' }],
   openAttempt: [{ type: 'openAttempt', sessionKey: KEY }],
   dictate: [{ type: 'dictate', action: 'start' }],
   dictateAudio: [{ type: 'dictateAudio', mime: 'audio/webm', durationMs: 1000, data: 'AAAA' }],
