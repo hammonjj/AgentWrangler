@@ -69,6 +69,8 @@ export function createPreferencesBackend(opts: PreferencesBackendOptions): Prefe
       set: (agentId, enabled) => app.missionGrants.setGrant(agentId, enabled),
       onDidChange: (listener) => app.missionGrants.onDidChange(listener),
     },
+    // What each durable agent may do on its own (#249). The host authorises `agent.policy` before `set` runs.
+    agentPolicies: app.agentPolicySettings,
     // Orchestration → tier map (#29): the catalog, and each source's health
     // from the same usage reads the dashboard cards use.
     orchestration: {

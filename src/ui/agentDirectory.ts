@@ -12,6 +12,7 @@ import type { ImageAttachment } from '../shared/conversation';
 import type { AgentMemoryPaneView, DurableAgentView } from '../shared/durableAgents';
 import type { AgentSession } from '../shared/model';
 import type { ProjectView } from '../shared/projectViews';
+import type { WorkerDetail, WorkerDetailPart, WorkPanelData } from '../shared/workPanel';
 import type { ChildRowInfo } from '../shared/childConversations';
 
 export interface AgentDirectory {
@@ -42,6 +43,10 @@ export interface AgentDirectory {
   onDidChange(listener: () => void): Disposable;
   /** The projects the agents belong to, with the daemon's counts (#240). */
   projects?(): ProjectView[];
+  /** The work panel's projection (#248). */
+  workPanel?(): WorkPanelData;
+  /** One worker's conversation and log, or changes, on request (#248). */
+  workerDetail?(workId: string, workerId: string, part: WorkerDetailPart): Promise<WorkerDetail>;
   /** Store which agent a project opens (#240). */
   setDefaultAgent?(projectId: string, agentId: string): { error?: string };
 }

@@ -307,7 +307,7 @@ guards commands, not rendering.
 | Wire | Carries |
 |---|---|
 | `hello` | the `epoch` |
-| table envelope | `rev`, the `sessions` revision (rows, projects and pending approvals) |
+| table envelope | `rev`, the `sessions` revision (rows, projects and pending approvals); `seq`, this connection's table message number |
 | conversation envelope | `rev`, a number per connection (not a revision) |
 | `freshnessProbe {cid, quiet?}` → `freshness` | `epoch`, `rev` last sent, `pending`, `convRev`, `observedAt` |
 
@@ -334,7 +334,21 @@ Sync on foreground (#244):
 | Conversation that is gone | After 10 s (and the scan) the daemon sends `missing`; the badge says "Conversation gone" and its actions stay refused |
 
 The relay loader's own 5 s probe (#189) is unchanged; the page's usually fires first. New
-projections (#242, #246) add a scope and stamp it the same way.
+projections add a scope and stamp it the same way.
+
+Priority and incremental table updates (#246, `src/shared/snapshotDelta.ts`):
+
+| Rule | Detail |
+|---|---|
+| First table | A whole `snapshot`: on a new connection, a pane's `ready`, or a `{type: 'resync'}` |
+| Later tables | `snapshotDelta`: changed sections, and field changes of rows, agents, jobs, workspaces and projects by id. It is against what *that connection* was last sent. The daemon keeps no history and replays nothing |
+| Gap | `seq` jumps: the page marks the table not current, asks `resync`, and gets a whole table. A repeated `seq` is ignored. A new socket or a daemon restart starts from a whole table |
+| Priority first | When the rest is 8 KB of JSON or more: a `partial: true` message first (rows not ended, approvals, projects, hooks, Inbox; lane `interactive`), then the rest (lane `bulk`) |
+| Scope `priority` | Carries the table's revision. It is current after the first message. `sessions` is current only after the rest |
+| What needs it | The project view, and allow, deny, always, close, dismiss, pause, unpause, answer and pause-all. Resume, mission and agent deletion need `sessions` |
+| Who sees a partial table | The project, sessions and Inbox views. Other views on a first load wait for the whole table |
+
+The webshim rebuilds whole tables, so the panes still read ordinary `snapshot` messages.
 
 ## 9. Storage and migration
 
@@ -393,6 +407,15 @@ and `spawnKey`. `work.link` puts a child started before records on an item; its 
 where its branch's reflog starts. Raising and answering `review` and `merge` decisions has no
 control method yet. #243 adds `work.report`.
 
+**Work panel** (#248, `shared/workPanel.ts`, `app/workPanel.ts`, `webview/workbench/workPanel*.ts`).
+
+| Part | Detail |
+|---|---|
+| Projection | `work` on the table snapshot: open items, the newest 10 finished per project, unfiled children, each worker's newest journal entry. It is part of the `sessions` revision and goes stale with it; no scope of its own. #246 may split it out, with its own stamp |
+| One worker | `workerDetail {workId, workerId, part: transcript\|changes}` (`work.read`) → conversation tail and journal, or a patch against the recorded base. Paths and branches come from the record only |
+| Actions | Allow and Deny on a worker's plain permission, as the table's `action` message. Questions and plans are answered in the conversation |
+| Page | Docked from 900px of workbench width (resizable, collapsible), else over the panes from a bar button. It never moves the conversation pane; *Open conversation* is a new tab. The inspector has no route of its own |
+
 ## 11. Who owns which files
 
 | Ticket | Owns | Must not touch |
@@ -405,12 +428,34 @@ control method yet. #243 adds `work.report`.
 change. A change to any contract file in this document's first table is its own small commit, so
 the others can take it early. #240 can start against `projectViews` with no work items.
 
+## 12. Agent policy (#249)
+
+`shared/agentPolicy.ts` (rules), `core/agentPolicyStore.ts` (`agentWrangler.agentPolicies`, by agent
+id, with a revision), changed only from Preferences as `agent.policy` (owner only). Admitted in
+`childConversations.ts`: a spawn before anything is created, and a message that would start an idle
+child. Over a limit is refused with the reason and not queued; running work is never stopped.
+
+| Setting | Default | How far it holds |
+|---|---|---|
+| May start child conversations | yes | `aw child spawn` and `send` |
+| Workers busy at once | 2 | same; counts launching, running, blocked and rate-limited workers |
+| Retries per work item | 2 | spawns filed on that item (`--work`), by `retryOf` chain or failed workers. A respawn without `--work` is a new item and is not counted |
+| Start nothing new at plan usage | 90% | the provider's reported usage; not checked when there is no reading. A pause of all agents refuses too |
+| Finished branches | ask the user | **instruction only** |
+| May discard unmerged work | no | `aw child done --discard`, `aw work update --discard` |
+| Model and effort for children | app default | applied at spawn |
+
+Not enforceable: a conversation's shell can merge, push, delete worktrees, start another CLI, use the
+owner's `aw` commands (`aw send`, `aw delegate`) or edit Agent Wrangler's files. A provider's own
+subagents are not workers and are not counted. A conversation hears a changed merge rule at its next
+launch or resume, or from `aw child list`.
+
 ## Deliberately left out
 
 - Persistence, control methods, CLI, UI and any change to how children run.
-- Autonomy, budget, concurrency and merge policy (#249).
+- Token or money budgets: only the provider's plan usage is read.
 - Which events wake an agent, batching, cooldowns, follow-through (#247).
-- Client freshness states and stamp comparison (#241), deltas (#246).
+- Client freshness states and stamp comparison (#241), deltas (#246). Both are built (§8).
 - Worker steering and cancel commands (#252): they are actions; their results are the events here.
 - Plans, task graphs, routing, reviewers, several owners per item, ownership transfer.
 - Re-linking a moved repository; more than one repository per project.

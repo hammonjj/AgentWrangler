@@ -11,21 +11,23 @@ import { freshnessLabel, type FreshScope, type FreshView } from '../../shared/fr
 
 /** The controls each pane's guard covers; the greyed look is in `theme/vscodeTokens.css`. */
 export const GUARDED_CONTROLS: Record<FreshScope, string> = {
-  sessions:
+  priority:
     '#app .pbtn[data-action], #app .pbtn[data-qnav="answer"], #app button[data-inbox-ask="allow"], ' +
     '#app button[data-inbox-ask="deny"], #app button[data-inbox-ask="always"], #app button.dismiss, ' +
     '#app button[data-row-action="close"], #app button[data-row-action="dismiss"], #app button[data-row-action="pause"], ' +
-    '#app button[data-row-action="unpause"], #app button[data-row-action="resume"], #app button[data-row-action="resumeHere"], #pauseall',
+    '#app button[data-row-action="unpause"], #pauseall, #wbWork button[data-wp-decide]',
+  sessions: '#app button[data-row-action="resume"], #app button[data-row-action="resumeHere"]',
   conversation: '#convApp button.askbtn:not(#send):not(#adopt), #convApp #send.stop, #convApp #adopt',
 };
 
 export const STALE_REFUSAL = 'Not sent: this view is not confirmed current yet. Try again when it says Live.';
 
 const staleClass = (scope: FreshScope) => `aw-stale-${scope}`;
+const SCOPES: readonly FreshScope[] = ['priority', 'sessions', 'conversation'];
 
 export function renderFreshness(view: FreshView, stale: Record<FreshScope, boolean>, now: number): void {
   if (typeof document === 'undefined' || !document.body?.classList) return;
-  for (const scope of ['sessions', 'conversation'] as const) document.body.classList.toggle(staleClass(scope), stale[scope]);
+  for (const scope of SCOPES) document.body.classList.toggle(staleClass(scope), stale[scope]);
   let badge = document.getElementById('awFresh');
   if (!badge) {
     badge = document.createElement('div');
@@ -59,7 +61,7 @@ export function installStaleClickGuard(refused: () => void): void {
     (e) => {
       const target = e.target as Element | null;
       if (!target?.closest || !document.body) return;
-      for (const scope of ['sessions', 'conversation'] as const) {
+      for (const scope of SCOPES) {
         if (!document.body.classList.contains(staleClass(scope)) || !target.closest(GUARDED_CONTROLS[scope])) continue;
         e.preventDefault();
         e.stopImmediatePropagation();

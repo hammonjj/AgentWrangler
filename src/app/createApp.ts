@@ -175,6 +175,7 @@ import type { TaskPaneSource } from '../ui/conversation/conversationHost';
 import { adoptActionFor } from '../ui/openTarget';
 import { resumeInTerminal } from '../ui/terminal';
 import { createDurableAgents } from './durableAgents';
+import { createWorkPanelSource } from './workPanel';
 import { createChildConversations, type ChildConversations } from './childConversations';
 import { createWorkService, projectRefFor, type WorkService } from './workService';
 import { WorkStore } from '../core/workStore';
@@ -189,7 +190,10 @@ import { createWorkLogs } from './workLogs';
 import type { ChildEntry } from './childConversations';
 import { DurableAgentStore } from '../core/durableAgentStore';
 import { createJobDirectory, createScheduledJobs } from './scheduledJobs';
-import { runSessionKey } from '../shared/scheduledJobs';
+import { runSessionKey, type AdmissionState } from '../shared/scheduledJobs';
+import { AgentPolicyStore } from '../core/agentPolicyStore';
+import { policyInstructions, type AgentPolicyValues, type AgentPolicyView } from '../shared/agentPolicy';
+import { createAgentPolicySettings } from './agentPolicies';
 import { createPrSweep } from './prSweep';
 import { ScheduledJobStore } from '../core/scheduledJobStore';
 import type { JobDirectory } from '../ui/jobDirectory';
@@ -389,6 +393,14 @@ export interface AgentWranglerApp {
   childHistory(entry: ChildEntry): Promise<{ blocks: ConvBlock[]; truncated: boolean }>;
   /** Durable agents' own records, by id. */
   agentRecords: Pick<DurableAgentStore, 'get'>;
+  /** What each durable agent may do on its own (#249). */
+  agentPolicies: Pick<AgentPolicyStore, 'get'>;
+  /** The same, as Preferences lists and changes it. `set`: the caller has authorised `agent.policy`. */
+  agentPolicySettings: {
+    list(): AgentPolicyView[];
+    set(agentId: string, values: AgentPolicyValues, revision: number): { ok: true } | { ok: false; error: string };
+    onDidChange(listener: () => void): { dispose(): void };
+  };
   /**
    * The app is quitting. Hosted Claude sessions are left running and adopted
    * on the next start, unless `includeHosted` (Quit and Stop All Agents),
@@ -1881,6 +1893,18 @@ export function createApp(host: HostServices): AgentWranglerApp {
 
   // Durable agents' own record (#179), made here so mission control can ask whose a conversation is.
   const durableAgentStore = new DurableAgentStore(host.globalState);
+  // What each may do on its own (#249), under its own key.
+  const agentPolicies = new AgentPolicyStore(host.globalState);
+  /** The harness's pause and plan usage, as scheduled jobs and child starts are admitted. */
+  const admissionState = (provider: 'claude' | 'codex'): AdmissionState => {
+    // The fullest window covers a provider at its limit too (100%), so no separate backoff.
+    const percent = maxUsagePercent((provider === 'codex' ? codexUsage : usage).usage.last);
+    return {
+      fleetPaused: fleetPaused(),
+      ...(percent !== undefined ? { windowPercent: percent } : {}),
+      autoPausePercent: getConfig().autoPausePercent,
+    };
+  };
 
   /**
    * Scoped agent mission control (`docs/plans/agent-mission-control.md`):
@@ -2125,6 +2149,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     pathExists: (p) => fs.existsSync(p),
     projectRef: (dir) => projectRefFor(dir, { globalDir: globalConversationDir() }),
     defers: (live) => workCapture.defers(live),
+    mayDiscard: (agentId) => agentPolicies.get(agentId).mayDiscard,
     log,
   });
   // Turns, prompts and endings as each worker's session says them (#243).
@@ -2140,6 +2165,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     registry: sessionRegistry,
     launchDefaults,
     work,
+    policy: { get: (id) => agentPolicies.get(id), admission: admissionState },
     pathExists: (p) => fs.existsSync(p),
     stopSession: stopSessionByKey,
     // Typing to an idle child resumes it, as the pane does; `actions` is defined below and only called later.
@@ -2217,10 +2243,18 @@ export function createApp(host: HostServices): AgentWranglerApp {
     surface: () => surface,
     globalDir: globalConversationDir,
     children,
+    policyInstructions: (id) => policyInstructions(agentPolicies.get(id)),
     log,
     storage: host.globalState,
     workStore,
     wake,
+    workPanel: createWorkPanelSource({
+      store: workStore,
+      journal: workJournal,
+      sessionFor: work.sessionFor,
+      history: workLogs.history,
+      pathExists: (p) => fs.existsSync(p),
+    }),
     assigned:(key, assigned) => attention.lifecycle(key, assigned ? 'assigned' : 'unassigned', { client: clientOf(currentRequest()) }),
   });
   host.subscribe({ dispose: () => durableAgents.dispose() });
@@ -2242,15 +2276,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     jobs: jobStore,
     sessions,
     launchDefaults,
-    admission: (provider) => {
-      // The fullest window covers a provider at its limit too (100%), so no separate backoff.
-      const percent = maxUsagePercent((provider === 'codex' ? codexUsage : usage).usage.last);
-      return {
-        fleetPaused: fleetPaused(),
-        ...(percent !== undefined ? { windowPercent: percent } : {}),
-        autoPausePercent: getConfig().autoPausePercent,
-      };
-    },
+    admission: admissionState,
     mayStart: (jobId) => access.admit(daemonContext, 'session.start', { kind: 'job', id: jobId }),
     runActive: (run) => {
       const key = runSessionKey(run);
@@ -3451,6 +3477,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
     workJournal,
     childHistory: (entry) => workLogs.history(entry.provider, entry.sessionId, entry.origin.worktree),
     agentRecords: durableAgentStore,
+    agentPolicies,
+    agentPolicySettings: createAgentPolicySettings({ policies: agentPolicies, agents: durableAgentStore, log }),
     proposeTask,
     delegate,
     proposeAgentMemory: (origin, input) => durableAgents.propose(origin, input),

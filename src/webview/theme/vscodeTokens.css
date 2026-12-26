@@ -689,10 +689,11 @@ body.aw-shell.aw-web.aw-has-fresh {
 
 /* Approval and destructive controls of a pane not confirmed current. Same list as
    `GUARDED_CONTROLS`. */
-body.aw-stale-sessions #app :is(.pbtn[data-action], .pbtn[data-qnav='answer'], button.dismiss),
-body.aw-stale-sessions #app button:is([data-inbox-ask='allow'], [data-inbox-ask='deny'], [data-inbox-ask='always']),
-body.aw-stale-sessions #app button:is([data-row-action='close'], [data-row-action='dismiss'], [data-row-action='pause'], [data-row-action='unpause'], [data-row-action='resume'], [data-row-action='resumeHere']),
-body.aw-stale-sessions #pauseall,
+body.aw-stale-priority #app :is(.pbtn[data-action], .pbtn[data-qnav='answer'], button.dismiss),
+body.aw-stale-priority #app button:is([data-inbox-ask='allow'], [data-inbox-ask='deny'], [data-inbox-ask='always']),
+body.aw-stale-priority #app button:is([data-row-action='close'], [data-row-action='dismiss'], [data-row-action='pause'], [data-row-action='unpause']),
+body.aw-stale-priority #pauseall,
+body.aw-stale-sessions #app button:is([data-row-action='resume'], [data-row-action='resumeHere']),
 body.aw-stale-conversation #convApp button.askbtn:not(#send),
 body.aw-stale-conversation #convApp #send.stop {
   opacity: 0.45;

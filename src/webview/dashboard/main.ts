@@ -1905,12 +1905,12 @@ function render(): void {
   // Clean up expanded subagents for sessions that are gone
   const liveKeys = new Set(sessions.map((s) => s.key));
   for (const key of expandedSubagents) {
-    if (!liveKeys.has(key)) expandedSubagents.delete(key);
+    if (snapshotSeen && !liveKeys.has(key)) expandedSubagents.delete(key);
   }
 
   renderUsage();
   // Orchestration was turned off (or never on): there is no Missions view to be on.
-  if (tableView === 'missions' && !missionsSnap) tableView = sessionGrouping;
+  if (tableView === 'missions' && !missionsSnap && snapshotSeen) tableView = sessionGrouping;
   announce(false);
   inboxKeys.publish();
   if (tableView === 'projects') {
@@ -2122,12 +2122,15 @@ vscodeApi.onMessage((body) => {
     countAnnouncer.update(attention);
     if (m.inbox) inboxSettings = m.inbox;
     announceInboxState();
-    // A route that asked for Missions before anything said whether there are any.
-    if (!snapshotSeen && pendingView && missionsSnap) {
-      tableView = pendingView;
+    // Half a first load (#246) says nothing about Missions or ended rows: not yet "seen".
+    if (!m.partial) {
+      // A route that asked for Missions before anything said whether there are any.
+      if (!snapshotSeen && pendingView && missionsSnap) {
+        tableView = pendingView;
+      }
+      snapshotSeen = true;
+      pendingView = undefined;
     }
-    snapshotSeen = true;
-    pendingView = undefined;
     if (m.projects) {
       projects = m.projects;
       renderLauncher();

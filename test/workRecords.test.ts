@@ -21,6 +21,7 @@ import { JsonStore } from '../src/core/jsonStore';
 import { WorkStore } from '../src/core/workStore';
 import { childOrigin } from '../src/shared/childConversations';
 import { createAgent } from '../src/shared/durableAgents';
+import { DEFAULT_AGENT_POLICY } from '../src/shared/agentPolicy';
 
 type Provider = 'claude' | 'codex';
 interface Record_ {
@@ -63,6 +64,8 @@ function world() {
   const sent: string[] = [];
   const audit: AccessAuditRecord[] = [];
   const behaviour = { launch: 'ok' as 'ok' | 'fail' | 'crash' };
+  /** These tests are about records, so the policy (#249, `agentPolicy.test.ts`) stands out of their way. */
+  const policy = { ...DEFAULT_AGENT_POLICY, maxWorkers: 10, mayDiscard: true };
 
   function daemon() {
     const handles: { provider: Provider; sessionId: string; origin: unknown; lifecycle: string; canSend: boolean; send(text: string): Promise<'applied'>; snapshot(): unknown }[] = [];
@@ -99,9 +102,11 @@ function world() {
       pathExists: (p) => fs.existsSync(p),
       projectRef: (dir) => projectRefFor(dir, { home: path.join(root, 'home'), globalDir: path.join(root, 'global') }),
       now: () => ++clock,
+      mayDiscard: () => policy.mayDiscard,
       log: () => undefined,
     });
     const children = createChildConversations({
+      policy: { get: () => policy, admission: () => ({ fleetPaused: false, autoPausePercent: 98 }) },
       agents: { get: (id) => AGENTS.find((a) => a.id === id), holderOf: (_p, s) => (s === 'parent-a' ? { agent: AGENTS[0], current: true } : s === 'parent-b' ? { agent: AGENTS[1], current: true } : undefined) },
       store: rowStore,
       sessions,

@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createChildConversations } from '../src/app/childConversations';
 import { createWorkService } from '../src/app/workService';
+import { DEFAULT_AGENT_POLICY } from '../src/shared/agentPolicy';
 import { WorkStore } from '../src/core/workStore';
 import { createChildWorktree } from '../src/core/childWorktree';
 import { childOrigin } from '../src/shared/childConversations';
@@ -44,6 +45,7 @@ describe('child conversations that never started (#235)', () => {
       registry: { all: () => records, get: () => undefined } as never,
       launchDefaults: { request: () => ({}) } as never,
       pathExists: (p) => fs.existsSync(p),
+      policy: { get: () => DEFAULT_AGENT_POLICY, admission: () => ({ fleetPaused: false, autoPausePercent: 98 }) },
       work: createWorkService({
         store: new WorkStore({ get: <T>(_k: string, d: T) => d, update: () => undefined }),
         sessions: { list: () => [] },

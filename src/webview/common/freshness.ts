@@ -81,11 +81,13 @@ interface Scope {
 }
 
 const newScope = (): Scope => ({ onSocket: false, everData: false, confirmed: false, byData: false, since: 0 });
-const SCOPES: readonly FreshScope[] = ['sessions', 'conversation'];
+const SCOPES: readonly FreshScope[] = ['priority', 'sessions', 'conversation'];
 
 export class FreshnessTracker {
-  private readonly scopes: Record<FreshScope, Scope> = { sessions: newScope(), conversation: newScope() };
-  private visible: Record<FreshScope, boolean> = { sessions: true, conversation: true };
+  private readonly scopes: Record<FreshScope, Scope> = { priority: newScope(), sessions: newScope(), conversation: newScope() };
+  private visible = { table: true, conversation: true };
+  /** The table pane shows only what the priority part holds (the project rail). */
+  private priorityOnly = false;
   private epoch: string | undefined;
   private link = false;
   /** A socket has closed or the network gone: "offline" rather than "loading". */
@@ -111,7 +113,7 @@ export class FreshnessTracker {
 
   /** The daemon's `hello` matched on a new socket. */
   connected(epoch: string | undefined): void {
-    if (epoch !== this.epoch) this.scopes.sessions.applied = undefined;
+    if (epoch !== this.epoch) this.scopes.priority.applied = this.scopes.sessions.applied = undefined;
     this.epoch = epoch;
     this.link = true;
     this.unresponsive = false;
@@ -177,24 +179,40 @@ export class FreshnessTracker {
   /** Which panes are on screen. The daemon holds back tables for one that is not. */
   surface(table: boolean, conversation: boolean): void {
     const was = this.visible;
-    if (was.sessions === table && was.conversation === conversation) return;
-    this.visible = { sessions: table, conversation };
-    if (was.sessions !== table) {
-      const s = this.scopes.sessions;
-      this.unconfirm(s);
+    if (was.table === table && was.conversation === conversation) return;
+    this.visible = { table, conversation };
+    if (was.table !== table) {
+      this.unconfirm(this.scopes.priority);
+      this.unconfirm(this.scopes.sessions);
       if (table) this.soon(true);
     }
     if (conversation && !was.conversation) this.nudge();
     this.env.changed();
   }
 
+  /** Which view the table pane shows: one served by the priority part alone does not wait for the rest. */
+  tableView(priorityOnly: boolean): void {
+    if (priorityOnly === this.priorityOnly) return;
+    this.priorityOnly = priorityOnly;
+    this.env.changed();
+  }
+
   /**
-   * A table snapshot. False: older than what is applied, so it must not be shown.
+   * A whole table snapshot. False: older than what is applied, so it must not be shown.
    * `partial`: built before the daemon's first scan finished, so it is shown and
    * not taken as current.
    */
   snapshot(revision: number | undefined, partial = false): boolean {
-    const s = this.scopes.sessions;
+    this.table(this.scopes.priority, revision, partial);
+    return this.table(this.scopes.sessions, revision, partial);
+  }
+
+  /** The priority part of revision `revision` (#246). The rest is still on its way. */
+  priority(revision: number | undefined, partial = false): boolean {
+    return this.table(this.scopes.priority, revision, partial);
+  }
+
+  private table(s: Scope, revision: number | undefined, partial: boolean): boolean {
     if (revision !== undefined) {
       const epoch = this.epoch ?? '';
       if (s.applied !== undefined && !supersedes({ epoch, revision: s.applied }, { epoch, revision })) return false;
@@ -204,6 +222,15 @@ export class FreshnessTracker {
     if (partial) s.confirmed = false;
     this.data(s, true);
     return true;
+  }
+
+  /** A table delta was missed (#246): what is shown is behind until the whole table arrives. */
+  tableMissed(): void {
+    for (const s of [this.scopes.priority, this.scopes.sessions]) {
+      this.unconfirm(s);
+      s.byData = true;
+    }
+    this.env.changed();
   }
 
   /** Something, anything, arrived on the socket. It is alive; nothing is confirmed. */
@@ -253,6 +280,7 @@ export class FreshnessTracker {
     this.forced = 0;
     this.heardAt = this.env.wall();
     const targets: Record<FreshScope, { rev: number; pending: boolean }> = {
+      priority: { rev: r.rev, pending: r.pending },
       sessions: { rev: r.rev, pending: r.pending },
       conversation: { rev: r.convRev ?? 0, pending: false },
     };
@@ -314,7 +342,9 @@ export class FreshnessTracker {
 
   view(): FreshView {
     const gone = this.visible.conversation && this.scopes.conversation.gone === true;
-    const required = SCOPES.filter((name) => this.visible[name] && (name === 'sessions' || (this.scopes[name].everData && !gone))).map((name) => this.scopes[name]);
+    const required: Scope[] = [];
+    if (this.visible.table) required.push(this.priorityOnly ? this.scopes.priority : this.scopes.sessions);
+    if (this.visible.conversation && this.scopes.conversation.everData && !gone) required.push(this.scopes.conversation);
     const stamps = required.map((s) => s.confirmedAt).filter((at): at is number => at !== undefined);
     const confirmedAt = stamps.length > 0 ? Math.min(...stamps) : undefined;
     const at = confirmedAt !== undefined ? { confirmedAt } : {};

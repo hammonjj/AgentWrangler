@@ -457,6 +457,7 @@ const SAMPLES: Samples<PreferencesToHost> = {
   routingPolicy: [{ type: 'routingPolicy', mode: 'manual', policy: {} }],
   revokeWebDevice: [{ type: 'revokeWebDevice', id: 'dev-a' }],
   missionGrant: [{ type: 'missionGrant', agentId: 'agent-a', enabled: true }],
+  agentPolicy: [{ type: 'agentPolicy', agentId: 'agent-a', policy: { delegate: true, maxWorkers: 2, maxRetries: 2, usageLimitPercent: 90, merge: 'user', mayDiscard: false }, revision: 0 }],
   quickReplies: [{ type: 'quickReplies', replies: [{ label: 'Yes', text: 'yes' }] }, { type: 'quickReplies', replies: 'default' }],
   close: [{ type: 'close' }],
 };

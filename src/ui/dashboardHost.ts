@@ -317,12 +317,20 @@ export class DashboardHost {
       missions: this.missions?.snapshot(),
       agents: this.agents?.views(),
       workspaces: this.agents?.projects?.(),
+      work: this.agents?.workPanel?.(),
       jobs: this.jobs?.views(),
       inbox: readInboxSettings(this.settings),
       ...(this.store.scanned === false ? { scanning: true as const } : {}),
     };
     noteSnapshotBuild(msg, Date.now() - startedAt);
     void this.webview.postMessage(msg);
+  }
+
+  /** The work panel's inspector (#248): answered to this pane only. */
+  private async sendWorkerDetail(requestId: string, workId: string, workerId: string, part: 'transcript' | 'changes'): Promise<void> {
+    const wanted = part === 'changes' ? 'changes' : 'transcript';
+    const detail = (await this.agents?.workerDetail?.(workId, workerId, wanted)) ?? { part: wanted, error: 'Work records are not available.' };
+    void this.webview.postMessage({ type: 'workerDetail', requestId, ...detail } satisfies HostToDashboard);
   }
 
   /** A Missions view click. A refusal comes back beside the mission it was about. */
@@ -388,6 +396,9 @@ export class DashboardHost {
         break;
       case 'rowClick':
         this.actions.smartOpen(m.key);
+        break;
+      case 'workerDetail':
+        void this.sendWorkerDetail(m.requestId, m.workId, m.workerId, m.part);
         break;
       case 'subagentProgress':
         void this.sendSubagentProgress(m.key, m.agentId);
@@ -708,6 +719,8 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
       return { action: 'skill.write', resource: skillRef(m.id) };
     case 'rowClick':
       return { action: 'session.open', resource: sessionRef(m.key) };
+    case 'workerDetail':
+      return { action: 'work.read', resource: typeof m.workId === 'string' ? { kind: 'work', id: m.workId } : undefined };
     case 'subagentProgress':
       return { action: 'view.read', resource: sessionRef(m.key) };
     case 'action':

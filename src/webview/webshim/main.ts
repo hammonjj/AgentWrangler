@@ -61,6 +61,7 @@ import { ResumeTrace } from '../common/resumeTrace';
 import { FreshnessTracker } from '../common/freshness';
 import { STALE_REFUSAL, installStaleClickGuard, renderFreshness } from '../common/freshnessUi';
 import { guardedScope } from '../../shared/freshness';
+import { TableReceiver } from '../../shared/snapshotDelta';
 import { newTraceId } from '../../shared/trace';
 import { takeBootMarks } from '../common/bootMark';
 import type { ResumeReport, ResumeSurface } from '../../shared/resumeTrace';
@@ -323,6 +324,8 @@ function onHello(protocol: number, build: string, epoch: string | undefined): vo
     return;
   }
   live = true;
+  // No delta builds on what an earlier socket sent (#246).
+  tableReceiver.connected();
   // First: the probe the trace sends next must count as asked after this socket opened.
   freshness.connected(epoch);
   // Before anything else is said, so the daemon puts the table it sends next down to this trace.
@@ -389,15 +392,50 @@ function onFrame(data: string): void {
     // are the app shell's, delivered as pane traffic is.
     if (onShell(body)) return;
   }
+  const table = tableMessage(message);
+  if (table === 'hold') return;
+  if (table) message = table.message;
   // Before anything else sees it: a table older than the one applied is not shown.
-  if (!noteData(message)) return;
+  if (!noteData(message, table?.partial === true)) return;
   clickTrace.received(message);
-  resumeTrace.received(message);
+  // Half a table is not what the trace waits for, unless the view on screen needs only that half.
+  if (!table?.partial || priorityView()) resumeTrace.received(message);
   attentionTrace.incoming(message);
   // Same delivery as the preload: a `message` event on the window, which is
   // what `paneApi.onMessage` listens for. Same-origin target, not `*`.
   // A frame can still arrive after the page has gone (a torn-down tab, a test).
   if (typeof window !== 'undefined') window.postMessage(message, location.origin);
+}
+
+/** The table, put back together from what the daemon sends of it (#246, `shared/snapshotDelta.ts`). */
+const tableReceiver = new TableReceiver();
+
+function routeKind(): string {
+  // A tick can outlive the page (a torn-down tab, a test).
+  return parseRoute(typeof location === 'undefined' ? '' : (location.hash ?? ''), rememberedHome()).kind;
+}
+
+/** The project rail is drawn from the priority part alone. */
+const priorityView = () => routeKind() === 'projects';
+
+/** Views that read well while the rest of a first load is on its way; the others would look empty. */
+const PARTIAL_VIEWS: readonly string[] = ['projects', 'sessions', 'inbox'];
+
+/**
+ * A table message as the whole snapshot it now makes. Undefined: not a table message. `hold`: nothing
+ * to show yet (a repeat, a gap being repaired, or half a first load on a view that needs all of it).
+ */
+function tableMessage(message: unknown): { message: unknown; partial: boolean } | 'hold' | undefined {
+  const m = message as { pane?: unknown; seq?: unknown; body?: { type?: unknown; partial?: unknown } } | null;
+  if (m?.pane !== 'dashboard' || (m.body?.type !== 'snapshot' && m.body?.type !== 'snapshotDelta')) return undefined;
+  const receipt = tableReceiver.receive(m.body, typeof m.seq === 'number' ? m.seq : undefined);
+  if (receipt.kind === 'resync') {
+    freshness.tableMissed();
+    sendShell({ type: 'resync' });
+  }
+  if (receipt.kind !== 'table' || (receipt.incomplete && !PARTIAL_VIEWS.includes(routeKind()))) return 'hold';
+  const body = receipt.partial ? { ...receipt.body, partial: true } : receipt.body;
+  return { message: { ...m, body }, partial: receipt.partial };
 }
 
 /** How many times this tab has reconnected: part of the reconnect rate #190 reports. */
@@ -540,8 +578,16 @@ const freshness = new FreshnessTracker({
 });
 
 function showFreshness(): void {
-  renderFreshness(freshness.view(), { sessions: !freshness.current('sessions'), conversation: !freshness.current('conversation') }, Date.now());
+  // The route says which table view is up, and so what the indicator waits for. The shell moves
+  // with `pushState`, which fires no event, so it is read here (every change, and once a second).
+  freshness.tableView(priorityView());
+  renderFreshness(
+    freshness.view(),
+    { priority: !freshness.current('priority'), sessions: !freshness.current('sessions'), conversation: !freshness.current('conversation') },
+    Date.now(),
+  );
 }
+window.addEventListener('hashchange', showFreshness);
 
 /** Which panes are on screen, from the shell's `aw-surface-*` class. */
 function noteSurface(): void {
@@ -551,10 +597,13 @@ function noteSurface(): void {
 }
 
 /** Tell the tracker what arrived. False for a table older than the one shown. */
-function noteData(message: unknown): boolean {
+function noteData(message: unknown, partial: boolean): boolean {
   const m = message as { pane?: unknown; rev?: unknown; body?: { type?: unknown; scanning?: unknown } } | null;
   const rev = typeof m?.rev === 'number' ? m.rev : undefined;
-  if (m?.pane === 'dashboard' && m.body?.type === 'snapshot') return freshness.snapshot(rev, m.body.scanning === true);
+  if (m?.pane === 'dashboard' && m.body?.type === 'snapshot') {
+    const scanning = m.body.scanning === true;
+    return partial ? freshness.priority(rev, scanning) : freshness.snapshot(rev, scanning);
+  }
   if (m?.pane === 'conversation') {
     if (m.body?.type === 'missing') freshness.conversationMissing();
     else freshness.conversation(rev, m.body?.type === 'init');

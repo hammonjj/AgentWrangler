@@ -243,6 +243,11 @@ export const ACTIONS = {
   /** Turn a durable agent's mission grant on or off (Preferences, owner only). */
   'mission.grant': 'mutate',
   /**
+   * Change what a durable agent may do on its own (#249). The owner only: it is
+   * in no agent's or worker's list, so neither a prompt nor a child can widen it.
+   */
+  'agent.policy': 'mutate',
+  /**
    * A durable agent accepts, finishes or cancels a mission it delegated, under
    * its grant (`aw mission accept|finish|cancel`). The only mutating action an
    * agent principal is allowed; the grant decision then scopes it to the

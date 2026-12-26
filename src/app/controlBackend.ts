@@ -40,6 +40,7 @@ import type { WorkItem } from '../shared/workItems';
 import type { WorkActor } from '../shared/workEvents';
 import { agentContext, ownerContext, workerContext, sessionRef, type AccessGate, type ActionName, type RequestContext, type ResourceRef } from '../core/access';
 import type { ChildEntry } from './childConversations';
+import { describePolicy } from '../shared/agentPolicy';
 import { matchStray } from '../core/session/strayHosts';
 import type { AgentMissionAct } from '../shared/orchestration/missionGrant';
 import { scopedMethods } from '../core/requestScope';
@@ -530,7 +531,8 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     childList(params) {
       const agent = childCaller(params.origin);
       admitChild(agent.id, 'child.read', { kind: 'agent', id: agent.id });
-      return { agent: agent.name, children: [...app.children.list(agent.id), ...app.children.history(agent.id)] };
+      const policy = app.agentPolicies && describePolicy(app.agentPolicies.get(agent.id)).map((l) => (l.kind === 'guidance' ? `${l.text} (not enforced)` : l.text));
+      return { agent: agent.name, children: [...app.children.list(agent.id), ...app.children.history(agent.id)], ...(policy ? { policy } : {}) };
     },
 
     async childSend(params) {

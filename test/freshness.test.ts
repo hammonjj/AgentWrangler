@@ -507,9 +507,11 @@ describe('what the indicator says', () => {
 
 describe('what needs current state', () => {
   it('covers approvals and destructive actions, not reading or drafting', () => {
+    // What acts on a live row needs only the priority part (#246); an ended row needs the whole table.
     for (const action of ['allow', 'deny', 'always', 'close', 'dismiss', 'pause']) {
-      expect(guardedScope('dashboard', { type: 'action', action })).toBe('sessions');
+      expect(guardedScope('dashboard', { type: 'action', action })).toBe('priority');
     }
+    for (const action of ['resume', 'resumeHere']) expect(guardedScope('dashboard', { type: 'action', action })).toBe('sessions');
     for (const type of ['decide', 'answer', 'plan', 'interrupt', 'release']) {
       expect(guardedScope('conversation', { type })).toBe('conversation');
     }
