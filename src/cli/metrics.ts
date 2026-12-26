@@ -10,6 +10,8 @@ import type { Command } from './args';
 import { ATTENTION_DIR, readAttentionRecords } from '../core/telemetry/attentionLog';
 import { asBaseline, compareSummaries, formatComparison } from '../core/telemetry/attentionCompare';
 import { formatAttentionSummary, localDay, summarizeAttention } from '../core/telemetry/attentionReport';
+import { RESUME_DIR, readResumeRecords } from '../core/telemetry/resumeLog';
+import { formatResumeSummary, summarizeResume } from '../core/telemetry/resumeReport';
 
 export const SNAPSHOTS_DIR = 'snapshots';
 export const BASELINE_FILE = 'baseline.json';
@@ -19,6 +21,14 @@ export interface MetricsIo {
   err(text: string): void;
   now(): number;
   fs?: Pick<typeof nodeFs, 'readdirSync' | 'readFileSync' | 'writeFileSync' | 'mkdirSync'>;
+}
+
+/** `aw metrics resume` (#239). */
+export function runMetricsResume(cmd: Extract<Command, { kind: 'metrics' }>, userDataDir: string, io: MetricsIo): number {
+  const since = io.now() - cmd.sinceMs;
+  const summary = summarizeResume(readResumeRecords(path.join(userDataDir, RESUME_DIR), since), since);
+  io.out(`${cmd.json ? JSON.stringify(summary, null, 2) : formatResumeSummary(summary)}\n`);
+  return 0;
 }
 
 export function runMetricsAttention(cmd: Extract<Command, { kind: 'metrics' }>, userDataDir: string, io: MetricsIo): number {

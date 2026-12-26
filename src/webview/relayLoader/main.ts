@@ -16,6 +16,7 @@ import { importRelayKey, parsePairingFragment, type RelayProject } from '../../s
 import { RelayConnection, RelayWebSocket, type RelayDevice } from './connection';
 import { signInWithPassword } from './enroll';
 import { pushOnConnect, watchPush } from './push';
+import { bootMark } from '../common/bootMark';
 import { forgetDevice, loadAssets, loadDevice, saveAssets, saveDevice, type StoredAssets, type StoredDevice } from './store';
 
 const root = document.getElementById('loader') as HTMLElement;
@@ -62,7 +63,10 @@ async function signIn(client: SupabaseClient): Promise<void> {
 /** The daemon's files for `build`: from the cache, or over `conn`. */
 async function assetsFor(conn: RelayConnection, build: string): Promise<StoredAssets> {
   const cached = await loadAssets().catch(() => undefined);
-  if (cached?.build === build) return cached;
+  if (cached?.build === build) {
+    bootMark('assets.cached');
+    return cached;
+  }
   show('Loading Agent Wrangler…', ['Fetching the workbench from your Mac. This happens once per update.']);
   const files = await new Promise<StoredAssets['files']>((resolve, reject) => {
     const got: StoredAssets['files'] = [];
@@ -76,6 +80,7 @@ async function assetsFor(conn: RelayConnection, build: string): Promise<StoredAs
   });
   const assets = { build, files };
   await saveAssets(assets).catch(() => undefined);
+  bootMark('assets.fetched');
   return assets;
 }
 
@@ -263,6 +268,7 @@ async function main(): Promise<void> {
     passwordForm(client, project, device);
     return;
   }
+  bootMark('relay.session');
   await client.realtime.setAuth(data.session.access_token);
   const uid = data.session.user.id;
   const relayDevice: RelayDevice = { deviceId: device.deviceId, key: device.key };

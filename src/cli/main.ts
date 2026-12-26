@@ -86,7 +86,7 @@ import { readOfflineView } from './offline';
 import { runDaemonCommand } from './daemon';
 import { coreDaemonAgentFor } from '../node/coreDaemonAgent';
 import { recordCliUse } from './featureUse';
-import { runMetricsAttention } from './metrics';
+import { runMetricsAttention, runMetricsResume } from './metrics';
 import { formatDoctor, gatherDoctor } from './doctor';
 import * as os from 'node:os';
 
@@ -158,9 +158,9 @@ function daemonCommand(cmd: Extract<Command, { kind: 'daemon' }>, dirs: ReturnTy
   });
 }
 
-/** `aw metrics attention` (#201): the local attention records, summarised. */
+/** `aw metrics attention` (#201) and `aw metrics resume` (#239): the local records, summarised. */
 function metricsCommand(cmd: Extract<Command, { kind: 'metrics' }>, userDataDir: string): number {
-  return runMetricsAttention(cmd, userDataDir, {
+  return (cmd.what === 'resume' ? runMetricsResume : runMetricsAttention)(cmd, userDataDir, {
     out: (t) => process.stdout.write(t),
     err: (t) => process.stderr.write(t),
     now: Date.now,

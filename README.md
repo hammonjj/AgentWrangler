@@ -463,6 +463,10 @@ view can be redesigned from numbers rather than guesses (#201, `docs/plans/atten
   under 10 s against reads), notification effectiveness, a check on the Waiting/Done heuristic,
   and sessions left sitting over an hour, by project. `--json` has no session keys, only
   aggregates and per-project counts, so it is safe to paste into a conversation.
+- **Load and return timing (#239).** Under the same switch, each page load, return and dropped
+  link records how long it took to show current state, stage by stage (`resume/YYYY-MM.jsonl`,
+  enums and numbers only, 90 days). `aw metrics resume [--since 7d] [--json]` prints p50/p95 by
+  scenario. Definitions: `docs/mobile-latency-baseline.md`.
 - **Added before the triage inbox (#202, `docs/plans/triage-inbox.md` §8).** Three more
   records: `prompt.submitted` (a prompt reached a session: `outside` for a `UserPromptSubmit`
   hook from a terminal or editor, `aw` when Agent Wrangler runs the process or a Codex thread

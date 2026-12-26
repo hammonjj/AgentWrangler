@@ -45,6 +45,9 @@ import { renderBrowserWorkbenchHtml } from '../ui/html';
 import { isMutatingPaneMessage } from '../ui/paneMutations';
 import { RELAY_PING_MS } from '../shared/relay';
 import { InteractionTracer } from '../core/web/interactionTrace';
+import { ResumeRecorder } from '../core/web/resumeRecorder';
+import { RESUME_DIR, ResumeLog } from '../core/telemetry/resumeLog';
+import { ATTENTION_SETTING_KEY } from '../core/telemetry/attentionLog';
 import { clientOf } from '../core/telemetry/attentionRecorder';
 
 export interface BrowserClientsOptions {
@@ -66,6 +69,8 @@ export interface BrowserClientsOptions {
   limits?: Partial<ConnectionLimits>;
   /** Times a row click end to end, for LAN and relay tabs alike (#190). */
   tracer?: InteractionTracer;
+  /** Times a tab's load or return to current state (#239). */
+  resume?: ResumeRecorder;
 }
 
 /**
@@ -99,6 +104,7 @@ export function createBrowserClients(opts: BrowserClientsOptions): BrowserClient
     isMutating: isMutatingPaneMessage,
     ...(opts.limits ? { limits: opts.limits } : {}),
     ...(opts.tracer ? { tracer: opts.tracer } : {}),
+    ...(opts.resume ? { resume: opts.resume } : {}),
     appAction: (action, context) => {
       // The same gate every mutating action passes (#123); a refusal is audited and does nothing.
       const name = action === 'restartCodex' ? 'codex.restart' : 'hooks.remove';
@@ -211,10 +217,26 @@ export function startWebWorkbench(opts: WebWorkbenchOptions): WebWorkbench {
   // One for every tab, LAN or relay, so their numbers sit side by side in the log (#190).
   const tracer = new InteractionTracer({ log });
 
+  // Cold-start and resume timing (#239): local records, under the same switch as the attention ones.
+  const resumeLog = new ResumeLog(path.join(host.dataDir, RESUME_DIR), {
+    enabled: () => host.settings.get<boolean>(ATTENTION_SETTING_KEY, true) !== false,
+    log,
+  });
+  resumeLog.prune(Date.now());
+  const resume = new ResumeRecorder({ write: (r) => void resumeLog.append(r), log });
+  // The relay says how each traced batch went to whichever of the two is waiting for it.
+  const relayTracer = {
+    relayBatch: (...args: Parameters<InteractionTracer['relayBatch']>) => {
+      tracer.relayBatch(...args);
+      resume.relayBatch(...args);
+    },
+  };
+
   // Remote tabs (#173): their own connections, with the relay's limits. Nothing host-local:
   // no "Open on this Mac", no host paths, no folder browsing.
   const relayClients = createBrowserClients({
     tracer,
+    resume,
     app,
     host,
     ui: { ...ui, allowRemotePath: () => false },
@@ -228,7 +250,7 @@ export function startWebWorkbench(opts: WebWorkbenchOptions): WebWorkbench {
   relay = startRelayService({
     host,
     devices,
-    tracer,
+    tracer: relayTracer,
     webviewDir: opts.webviewDir,
     attach: (socket, context) => relayClients.attach(socket, context),
     closeDevice: (id) => void relayClients.closeDevice(id),
@@ -269,6 +291,7 @@ export function startWebWorkbench(opts: WebWorkbenchOptions): WebWorkbench {
     const extra = opts.extend?.({ files });
     const browsers = createBrowserClients({
       tracer,
+      resume,
       app,
       host,
       ui: { ...ui, allowRemotePath: (p) => files.isStaged(p), stageUploadChunk: (device, key, chunk) => files.stageChunk(device, key, chunk) },
