@@ -425,9 +425,11 @@ const resumeTrace = new ResumeTrace({
     if (report.outcome === 'fresh') flushResumeReports();
   },
   surface: surfaceNow,
-  form: () => (window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600 ? 'phone' : 'desktop'),
+  // A trace can end on a timer after the page has gone (a torn-down tab, a test).
+  form: () => (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600 ? 'phone' : 'desktop'),
   standalone: () =>
-    window.matchMedia?.('(display-mode: standalone)').matches === true || (navigator as { standalone?: boolean }).standalone === true,
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches === true || (navigator as { standalone?: boolean }).standalone === true),
 });
 
 if (!document.hidden) {
