@@ -258,8 +258,18 @@ stopped timers) and data at least that new. A table older than the applied revis
 While not confirmed, approvals and destructive actions are refused in the page
 (`src/shared/freshness.ts`); the daemon revalidates all of them regardless.
 
-Left to #244: flushing a held table when probed, immediate sync on foreground, and replacing a
-socket that stopped answering. New projections (#242, #246) add a scope and stamp it the same way.
+Sync on foreground (#244):
+
+| Rule | Detail |
+|---|---|
+| When the page asks | Return (`visibilitychange`, `pageshow`, `focus`, `resume`, `online`), cold connect, a pane coming on screen; a focus or `online` on a page that never left, only after 5 s of silence. One probe out at a time |
+| Held table | A probe sends it ahead of the receipt, unless the tab or pane is out of sight |
+| Unanswered | Return probe: 1.5 s LAN, 2 s relay; others 8 s. The page drops the socket and opens another, unless frames are still arriving or it is still uploading. Each drop without an answer doubles the deadline (max 30 s) |
+| Before the first scan | The table says `scanning` and never counts as current |
+| Conversation that is gone | After 10 s (and the scan) the daemon sends `missing`; the badge says "Conversation gone" and its actions stay refused |
+
+The relay loader's own 5 s probe (#189) is unchanged; the page's usually fires first. New
+projections (#242, #246) add a scope and stamp it the same way.
 
 ## 9. Storage and migration
 

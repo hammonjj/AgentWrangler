@@ -319,6 +319,7 @@ export class DashboardHost {
       workspaces: this.agents?.projects?.(),
       jobs: this.jobs?.views(),
       inbox: readInboxSettings(this.settings),
+      ...(this.store.scanned === false ? { scanning: true as const } : {}),
     };
     noteSnapshotBuild(msg, Date.now() - startedAt);
     void this.webview.postMessage(msg);

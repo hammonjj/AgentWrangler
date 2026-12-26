@@ -3,7 +3,7 @@
  *
  * Real code: `createBrowserConnections` (probe reply, table revision, snapshot coalescing),
  * `RelaySocket`, `ResumeRecorder`, the page's `ResumeTrace`, the summariser, and the relay's
- * connection limits and probe rule. Modelled: the network, the page load, the loader's connect
+ * connection limits and probe rule, and the page's `FreshnessTracker` (#244). Modelled: the network, the page load, the loader's connect
  * steps, the phone freezing and waking, decode, render and the daemon's table build (constants
  * below). The webshim's and loader's event handling is restated here, not executed.
  */
@@ -16,6 +16,7 @@ import { noteSnapshotBuild } from '../../src/core/web/snapshotTiming';
 import { RELAY_CONNECTION_LIMITS } from '../../src/app/webWorkbench';
 import { RelaySocket } from '../../src/remote/relay/virtualSocket';
 import { RELAY_BATCH_MS, RELAY_RESUME_PROBE_MS, shouldProbeOnResume } from '../../src/shared/relay';
+import { FreshnessTracker, type Receipt } from '../../src/webview/common/freshness';
 import { ResumeTrace } from '../../src/webview/common/resumeTrace';
 import { PROFILES, sealedBytes, type NetProfile } from './relaySim';
 
@@ -55,6 +56,8 @@ export function resumeMatrix(): ResumeScenarioSpec[] {
   out.push({ ...lan, shape: 'healthy', awayMs: 10_000 });
   out.push({ ...lan, shape: 'healthy-changed', awayMs: 60_000 });
   out.push({ ...lan, shape: 'socket-closed', awayMs: 300_000 });
+  out.push({ ...lan, shape: 'dead-link', awayMs: 10_000 });
+  out.push({ ...lan, shape: 'dead-link', awayMs: 300_000 });
   for (const profile of [PROFILES.relayGood, PROFILES.relayPoor]) {
     const relay = { transport: 'relay' as const, profile };
     out.push({ ...relay, shape: 'cold', awayMs: 0 });
@@ -132,7 +135,7 @@ async function run(spec: ResumeScenarioSpec, seed: number): Promise<ResumeRecord
       return () => clearTimeout(timer);
     },
     probe: (cid) => {
-      socket?.toDaemon(JSON.stringify({ pane: 'shell', body: { type: 'freshnessProbe', cid } }));
+      sendProbe(cid, false);
       return live;
     },
     report: (report) => {
@@ -145,14 +148,42 @@ async function run(spec: ResumeScenarioSpec, seed: number): Promise<ResumeRecord
     standalone: () => true,
     random,
   });
+
+  const sendProbe = (cid: string, quiet: boolean) => {
+    if (!live) return;
+    socket?.toDaemon(JSON.stringify({ pane: 'shell', body: { type: 'freshnessProbe', cid, ...(quiet ? { quiet } : {}) } }));
+    freshness.probeSent(cid);
+  };
+  let probes = 0;
+  /** The page's freshness tracker, as the webshim wires it (#244). */
+  const freshness: FreshnessTracker = new FreshnessTracker({
+    wall: () => Date.now(),
+    later: (run, ms) => after(ms, run),
+    newCid: () => `freshness-${seed}-${probes++}`,
+    probe: (cid) => sendProbe(cid, true),
+    changed: () => undefined,
+    ttlMs: lan ? 30_000 : 90_000,
+    returnProbeMs: lan ? 1_500 : 2_000,
+    reconnect: () => {
+      socket?.die();
+      socket = undefined;
+      drop(0);
+    },
+  });
+  /** Set once `connect` exists: the socket is gone, try again after `delay`. */
+  let drop: (delay: number) => void = () => undefined;
+
   const mark = (name: 'relay.session' | 'relay.joined' | 'relay.connectSent' | 'relay.open' | 'assets.cached' | 'probe.sent' | 'probe.dead') =>
     trace.external({ name, at: Date.now() - pageStart });
 
   const pageReceives = (line: string) => {
     lastHeard = Date.now();
-    const envelope = JSON.parse(line) as { pane?: string; body?: { type?: string; cid?: string; rev?: number; pending?: boolean } };
+    freshness.frame();
+    const envelope = JSON.parse(line) as { pane?: string; rev?: number; body?: { type?: string; cid?: string; rev?: number; pending?: boolean; epoch?: string } };
+    if (envelope.pane === 'dashboard' && envelope.body?.type === 'snapshot') freshness.snapshot(envelope.rev);
     if (envelope.pane === 'shell' && envelope.body?.type === 'hello') {
       live = true;
+      freshness.connected(envelope.body.epoch);
       trace.live();
       socket?.toDaemon(JSON.stringify({ pane: 'dashboard', commandId: `r${Date.now()}`, body: { type: 'ready' } }));
       // Over the relay the workbench's scripts only run once the loader is connected.
@@ -162,7 +193,10 @@ async function run(spec: ResumeScenarioSpec, seed: number): Promise<ResumeRecord
       }
       return;
     }
-    if (envelope.pane === 'shell' && envelope.body?.type === 'freshness') return trace.freshness(envelope.body.cid!, envelope.body.rev!, envelope.body.pending!);
+    if (envelope.pane === 'shell' && envelope.body?.type === 'freshness') {
+      trace.freshness(envelope.body.cid!, envelope.body.rev!, envelope.body.pending!);
+      return freshness.receipt(envelope.body as unknown as Receipt);
+    }
     trace.received(envelope);
   };
 
@@ -240,6 +274,13 @@ async function run(spec: ResumeScenarioSpec, seed: number): Promise<ResumeRecord
   };
 
   // ---- the scenario ----
+  setInterval(() => freshness.tick(), 1_000);
+  drop = (delay) => {
+    live = false;
+    freshness.disconnected();
+    trace.socketClosed(true);
+    after(delay, connect);
+  };
   if (spec.shape === 'cold') {
     trace.cold('same', lan ? 'http' : undefined);
     after(PAGE_LOAD_MS, () => {
@@ -258,6 +299,7 @@ async function run(spec: ResumeScenarioSpec, seed: number): Promise<ResumeRecord
     await vi.advanceTimersByTimeAsync(20_000);
     // The load's own trace is not in progress: no `cold` was started.
     trace.away();
+    freshness.away();
     socket?.toDaemon(JSON.stringify({ pane: 'shell', body: { type: 'visibility', hidden: true, table: true } }));
     await vi.advanceTimersByTimeAsync(1_000);
     if (spec.shape === 'dead-link' || spec.shape === 'socket-closed') socket?.die();
@@ -269,21 +311,20 @@ async function run(spec: ResumeScenarioSpec, seed: number): Promise<ResumeRecord
     pageStart = Date.now() - 30_000;
     if (spec.shape !== 'healthy' && spec.shape !== 'healthy-changed') lastHeard = Date.now() - spec.awayMs;
     trace.back('visibilitychange', live);
+    freshness.back();
     socket?.toDaemon(JSON.stringify({ pane: 'shell', body: { type: 'visibility', hidden: false, table: true } }));
-    const reconnect = (delay: number) => {
-      live = false;
-      trace.socketClosed(true);
-      after(delay, connect);
-    };
-    if (spec.shape === 'dead-link' && shouldProbeOnResume(Date.now(), lastHeard, undefined)) {
+    if (!lan && spec.shape === 'dead-link' && shouldProbeOnResume(Date.now(), lastHeard, undefined)) {
+      // The loader's own check, which the page's shorter one now usually beats.
+      const probed = socket;
       mark('probe.sent');
       after(RELAY_RESUME_PROBE_MS + 50, () => {
+        if (socket !== probed) return;
         mark('probe.dead');
         // First retry: 250 to 500 ms (`scheduleReconnect`).
-        reconnect(250 + random() * 250);
+        drop(250 + random() * 250);
       });
     }
-    if (spec.shape === 'socket-closed') after(CLOSE_EVENT_MS, () => reconnect(250 + random() * 250));
+    if (spec.shape === 'socket-closed') after(CLOSE_EVENT_MS, () => drop(250 + random() * 250));
   }
 
   await vi.advanceTimersByTimeAsync(90_000);

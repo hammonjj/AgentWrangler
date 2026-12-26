@@ -678,10 +678,12 @@ body.aw-shell.aw-web.aw-has-fresh {
 #awFresh[data-state='live'] .aw-fresh-dot {
   background: var(--vscode-charts-green, #388a34);
 }
-#awFresh[data-state='offline'] {
+#awFresh[data-state='offline'],
+#awFresh[data-state='unavailable'] {
   border-color: var(--vscode-charts-red, #f14c4c);
 }
-#awFresh[data-state='offline'] .aw-fresh-dot {
+#awFresh[data-state='offline'] .aw-fresh-dot,
+#awFresh[data-state='unavailable'] .aw-fresh-dot {
   background: var(--vscode-charts-red, #f14c4c);
 }
 

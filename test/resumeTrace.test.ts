@@ -211,17 +211,16 @@ describe('simulated scenarios (the real daemon and page code, a modelled network
     expect(r.stages['data.recv']).toBeDefined();
   });
 
-  it('a dead relay link costs the probe window and a new connection', async () => {
-    const r = await runResume(spec('dead-link', 300_000), 1);
+  it.each([
+    ['relay', 10_000, false, 2_000],
+    ['relay', 300_000, false, 2_000],
+    ['LAN', 10_000, true, 1_500],
+    ['LAN', 300_000, true, 1_500],
+  ] as const)('a dead %s link after %i ms away costs the return deadline and a new connection (#244)', async (_name, away, lan, deadline) => {
+    const r = await runResume(spec('dead-link', away, lan), 1);
     expect(r).toMatchObject({ path: 'reconnect', outcome: 'fresh' });
-    expect(r.stages['probe.dead']).toBeGreaterThanOrEqual(5_000);
-    expect(r.stages.fresh).toBeGreaterThan(r.stages['probe.dead']!);
-  });
-
-  it('a link that died in a short absence is not probed and times out', async () => {
-    const r = await runResume(spec('dead-link', 10_000), 1);
-    expect(r).toMatchObject({ outcome: 'timeout' });
-    expect(r.stages['probe.sent']).toBeUndefined();
+    expect(r.stages['socket.closed']).toBe(deadline);
+    expect(r.stages.fresh).toBeGreaterThan(deadline);
   });
 
   it('a cold load has every connection stage and no text in its record', async () => {

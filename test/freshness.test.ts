@@ -5,16 +5,24 @@
 import { describe, expect, it } from 'vitest';
 import { SnapshotCoalescer } from '../src/core/web/browserConnections';
 import { SyncBook } from '../src/core/web/syncBook';
+import { SessionStore } from '../src/core/sessionStore';
 import { ageLabel, freshnessLabel, guardedScope, supersedes } from '../src/shared/freshness';
 import { parseShellToHost } from '../src/shared/shellProtocol';
-import { FreshnessTracker, PROBE_TIMEOUT_MS, TICK_GAP_MS, type Receipt } from '../src/webview/common/freshness';
+import { FreshnessTracker, NUDGE_QUIET_MS, PROBE_TIMEOUT_MS,TICK_GAP_MS, type Receipt } from '../src/webview/common/freshness';
+
+const RETURN_MS = 1_500;
 
 /** A tracker on a clock the test moves. Probes are recorded, not sent. */
 function page(ttlMs = 30_000) {
   let now = 1_000_000;
   let queued: Array<() => void> = [];
   const probes: string[] = [];
+  const reconnects: string[] = [];
+  const link = { busy: false };
   const tracker: FreshnessTracker = new FreshnessTracker({
+    returnProbeMs: RETURN_MS,
+    reconnect: (why) => void reconnects.push(why),
+    busy: () => link.busy,
     wall: () => now,
     later: (run) => void queued.push(run),
     newCid: () => `c${probes.length}`,
@@ -31,7 +39,16 @@ function page(ttlMs = 30_000) {
   return {
     tracker,
     probes,
+    reconnects,
+    link,
     run,
+    /** Away, then back, with the return probe sent. */
+    returns(awayMs = 10_000) {
+      tracker.away();
+      now += awayMs;
+      tracker.back();
+      run();
+    },
     now: () => now,
     /** Time passes with timers running: a tick a second. */
     pass(ms: number) {
@@ -291,6 +308,187 @@ describe('when a page says Live', () => {
     expect(p.state()).toBe('offline');
     p.tracker.setOnline(true);
     expect(p.state()).toBe('validating');
+  });
+});
+
+describe('sync on foreground (#244)', () => {
+  it('replaces a socket that answers nothing soon after a return, and not before the deadline', () => {
+    const p = page();
+    p.loaded();
+    p.returns();
+    p.pass(1_000);
+    expect(p.reconnects).toHaveLength(0);
+    p.pass(1_000);
+    expect(p.reconnects).toEqual(['no answer']);
+    expect(p.state()).toBe('offline');
+    // The new socket, and its table.
+    p.tracker.disconnected();
+    p.tracker.connected('e1');
+    p.run();
+    p.tracker.snapshot(1);
+    expect(p.state()).toBe('live');
+  });
+
+  it('leaves a socket that answers in time', () => {
+    const p = page();
+    p.loaded();
+    p.returns();
+    p.pass(1_000);
+    p.reply({ rev: 1 });
+    p.pass(20_000);
+    expect(p.reconnects).toHaveLength(0);
+    expect(p.state()).toBe('live');
+  });
+
+  it('gives each replacement that still hears nothing twice as long', () => {
+    const p = page();
+    p.loaded();
+    p.returns();
+    p.pass(2_000);
+    p.returns();
+    p.pass(2_000);
+    expect(p.reconnects).toHaveLength(1);
+    p.pass(2_000);
+    expect(p.reconnects).toHaveLength(2);
+    // An answer puts it back.
+    p.returns();
+    p.reply({ rev: 1 });
+    p.returns();
+    p.pass(2_000);
+    expect(p.reconnects).toHaveLength(3);
+  });
+
+  it('is not fooled by a pong: frames buy time but never say Live, and a socket still delivering is kept', () => {
+    const p = page();
+    p.loaded();
+    p.returns();
+    for (let i = 0; i < 12; i++) {
+      p.pass(1_000);
+      p.tracker.frame();
+    }
+    expect(p.reconnects).toHaveLength(0);
+    expect(p.state()).toBe('offline');
+    expect(p.tracker.current('sessions')).toBe(false);
+  });
+
+  it('replaces a socket whose frames stopped after the return', () => {
+    const p = page();
+    p.loaded();
+    p.returns();
+    p.tracker.frame();
+    p.pass(1_000);
+    p.tracker.frame();
+    p.pass(8_000);
+    expect(p.reconnects).toHaveLength(1);
+  });
+
+  it('waits while this tab is still uploading', () => {
+    const p = page();
+    p.loaded();
+    p.link.busy = true;
+    p.returns();
+    p.pass(30_000);
+    expect(p.reconnects).toHaveLength(0);
+    p.link.busy = false;
+    p.pass(10_000);
+    expect(p.reconnects).toHaveLength(1);
+  });
+
+  it('sends one probe however many signals arrive, and checks a quiet page on focus', () => {
+    const p = page();
+    p.loaded();
+    // Just heard: a focus asks nothing.
+    p.tracker.nudge();
+    p.run();
+    expect(p.probes).toHaveLength(1);
+    p.pass(NUDGE_QUIET_MS + 1_000);
+    for (let i = 0; i < 10; i++) {
+      p.tracker.back();
+      p.tracker.nudge();
+      p.tracker.setOnline(true);
+    }
+    p.run();
+    expect(p.probes).toHaveLength(2);
+    // Unchanged: Live stayed, and the answer keeps it.
+    p.reply({ rev: 1 });
+    expect(p.state()).toBe('live');
+  });
+
+  it('holds a probe already out to the short deadline once the user is waiting on it', () => {
+    const p = page();
+    p.loaded();
+    p.pass(31_000);
+    expect(p.probes).toHaveLength(2);
+    p.pass(NUDGE_QUIET_MS);
+    p.tracker.nudge();
+    p.run();
+    expect(p.probes).toHaveLength(2);
+    p.pass(2_000);
+    expect(p.reconnects).toHaveLength(1);
+  });
+
+  it('asks when a pane comes on screen', () => {
+    const p = page();
+    p.loaded();
+    p.tracker.surface(false, true);
+    p.run();
+    const sent = p.probes.length;
+    p.tracker.surface(true, false);
+    p.run();
+    expect(p.probes).toHaveLength(sent + 1);
+    p.pass(2_000);
+    expect(p.reconnects).toHaveLength(1);
+  });
+
+  it('does not take a table built before the first scan as current', () => {
+    const p = page();
+    p.tracker.connected('e1');
+    p.run();
+    p.tracker.snapshot(1, true);
+    p.reply({ rev: 1 });
+    expect(p.tracker.current('sessions')).toBe(false);
+    expect(p.state()).toBe('validating');
+    p.tracker.snapshot(2);
+    expect(p.state()).toBe('live');
+  });
+
+  it('says the conversation is gone rather than Checking for good, and keeps refusing actions on it', () => {
+    const p = page();
+    p.loaded();
+    p.tracker.conversation(1, true);
+    p.tracker.disconnected();
+    p.tracker.connected('e2');
+    p.run();
+    p.tracker.snapshot(1);
+    p.reply({ epoch: 'e2', rev: 1 });
+    expect(p.state()).toBe('validating');
+    p.tracker.conversationMissing();
+    expect(p.state()).toBe('unavailable');
+    expect(p.tracker.current('sessions')).toBe(true);
+    expect(p.tracker.current('conversation')).toBe(false);
+    p.tracker.conversation(2, true);
+    expect(p.state()).toBe('live');
+  });
+});
+
+describe('a store’s first scan', () => {
+  it('is not over until every registered provider has been scanned', async () => {
+    const store = new SessionStore();
+    let finish!: () => void;
+    const slow = new Promise<void>((r) => (finish = r));
+    const provider = (start: Promise<void>) => ({ start: () => start, scan: async () => [], refresh: async () => undefined, onDidChange: () => ({ dispose() {} }), dispose() {} }) as never;
+    const seen: boolean[] = [];
+    store.onDidUpdate(() => seen.push(store.scanned));
+    expect(store.scanned).toBe(false);
+    const first = store.register(provider(Promise.resolve()));
+    const second = store.register(provider(slow));
+    await first;
+    expect(store.scanned).toBe(false);
+    finish();
+    await second;
+    expect(store.scanned).toBe(true);
+    expect(seen.at(-1)).toBe(true);
+    store.dispose();
   });
 });
 
