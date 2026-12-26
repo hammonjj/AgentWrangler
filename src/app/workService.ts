@@ -259,6 +259,11 @@ export function createWorkService(deps: WorkServiceDeps) {
     const item = store.get(workId);
     if (!item?.implicit || item.closeout.status === 'closed') return;
     const actor: WorkActor = { kind: 'agent', agentId: item.ownerAgentId };
+    // Cancelled stays cancelled (#252), whatever its workers came to.
+    if (item.state === 'cancelled') {
+      record(workId, { type: 'close', disposition: 'abandoned' }, actor);
+      return;
+    }
     if (item.state !== ending) record(workId, { type: 'work-state', state: ending }, actor);
     record(workId, { type: 'close', disposition: ending === 'completed' ? 'accepted' : 'abandoned' }, actor);
   };

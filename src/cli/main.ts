@@ -58,6 +58,9 @@ import {
   type ControlWorkLinkResult,
   type ControlWorkReportParams,
   type ControlWorkReportResult,
+  type ControlWorkReviewResult,
+  type ControlWorkActParams,
+  type ControlWorkActResult,
   type ControlWorkListParams,
   type ControlWorkListResult,
   type ControlWorkRefParams,
@@ -81,6 +84,8 @@ import {
   formatChildSpawn,
   formatWork,
   formatWorkList,
+  formatWorkReview,
+  formatWorkAct,
   formatDelegation,
   formatMission,
   formatMissionAct,
@@ -484,6 +489,8 @@ async function online(cmd: Command, client: ControlClient): Promise<number> {
     case 'workUpdate':
     case 'workLink':
     case 'workReport':
+    case 'workReview':
+    case 'workAct':
       return work(cmd, client, now);
     case 'webRevoke': {
       const r = await client.request<ControlWebRevokeResult>('web.devices.revoke', { id: cmd.id });
@@ -592,7 +599,7 @@ async function child(
  * user. An agent shell that cannot say which conversation it is may not borrow
  * the user's standing.
  */
-async function work(cmd: Extract<Command, { kind: 'workCreate' | 'workList' | 'workShow' | 'workUpdate' | 'workLink' | 'workReport' }>, client: ControlClient, now: number): Promise<number> {
+async function work(cmd: Extract<Command, { kind: 'workCreate' | 'workList' | 'workShow' | 'workUpdate' | 'workLink' | 'workReport' | 'workReview' | 'workAct' }>, client: ControlClient, now: number): Promise<number> {
   const origin = originOf(process.env);
   const inside = agentEnvironment(process.env);
   if (!origin && inside) {
@@ -637,6 +644,37 @@ async function work(cmd: Extract<Command, { kind: 'workCreate' | 'workList' | 'w
       const r = await client.request<ControlWorkReportResult>('work.report', { origin, summary: cmd.summary, requestId: randomUUID() } satisfies ControlWorkReportParams);
       print(r, () => r.message, cmd.json);
       return r.outcome === 'refused' ? 1 : 0;
+    }
+    case 'workReview': {
+      const r = await client.request<ControlWorkReviewResult>('work.review', { ...who, ref: cmd.ref } satisfies ControlWorkRefParams, { timeoutMs: 120_000 });
+      print(r, () => formatWorkReview(r), cmd.json);
+      return 0;
+    }
+    case 'workAct': {
+      let spec = cmd.spec;
+      if (cmd.stdin) {
+        const text = await readStdin();
+        if (text.trim().length === 0) {
+          process.stderr.write('aw work: nothing was read from stdin.\n');
+          return 2;
+        }
+        spec = spec.action === 'send' ? { ...spec, text } : spec.action === 'retry' ? { ...spec, prompt: text } : spec;
+      }
+      // One per request: sent again with the same key, nothing runs twice.
+      const requestId = cmd.requestId ?? randomUUID();
+      let r: ControlWorkActResult;
+      try {
+        r = await client.request<ControlWorkActResult>(
+          'work.act',
+          { ...who, ref: cmd.ref, spec, requestId, ...(cmd.expectedVersion !== undefined ? { expectedVersion: cmd.expectedVersion } : {}) } satisfies ControlWorkActParams,
+          { timeoutMs: 180_000 },
+        );
+      } catch (error) {
+        process.stderr.write(`aw work ${spec.action}: if it may have happened, ask again with --key ${requestId} to find out without doing it twice.\n`);
+        throw error;
+      }
+      print(r, () => formatWorkAct(r), cmd.json);
+      return r.outcome === 'done' ? 0 : 1;
     }
   }
 }

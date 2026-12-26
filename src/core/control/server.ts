@@ -86,12 +86,16 @@ import {
   type ControlWorkLinkResult,
   type ControlWorkReportParams,
   type ControlWorkReportResult,
+  type ControlWorkReviewResult,
+  type ControlWorkActParams,
+  type ControlWorkActResult,
   type ControlJobCreateParams,
   type ControlJobCreateResult,
   MAX_TASK_OBJECTIVE_CHARS,
   MAX_CHILD_TEXT_CHARS,
 } from './protocol';
 import { MAX_WORK_CRITERIA, MAX_WORK_CRITERION, MAX_WORK_TITLE, VERIFICATIONS } from '../../shared/workItems';
+import { parseWorkerAction } from '../../shared/workSteering';
 
 /** A method failed in a way the client should be told about by code. */
 export class ControlError extends Error {
@@ -172,6 +176,9 @@ export interface ControlBackend {
   workLink(params: ControlWorkLinkParams): Promise<ControlWorkLinkResult>;
   /** A child conversation's own completion report (#243). */
   workReport(params: ControlWorkReportParams): ControlWorkReportResult;
+  /** Review evidence, and the scoped actions (#252): the owner, or a durable agent on its own work. */
+  workReview(params: ControlWorkRefParams): Promise<ControlWorkReviewResult>;
+  workAct(params: ControlWorkActParams): Promise<ControlWorkActResult>;
   /** Create a scheduled job, OFF. Throws `ControlError` when the job is not valid. */
   jobCreate(params: ControlJobCreateParams): ControlJobCreateResult;
 }
@@ -430,6 +437,10 @@ export class ControlServer implements Disposable {
         const requestId = optionalId(p.requestId, 'requestId');
         return backend.workReport({ origin: childOrigin(p), summary: childText(p.summary, 'summary'), ...(requestId ? { requestId } : {}) }) satisfies ControlWorkReportResult;
       }
+      case 'work.review':
+        return (await backend.workReview({ ...workParams(p), ref: ref(p) })) satisfies ControlWorkReviewResult;
+      case 'work.act':
+        return (await backend.workAct(workActParams(p))) satisfies ControlWorkActResult;
       case 'job.create': {
         if (!p.job || typeof p.job !== 'object' || Array.isArray(p.job)) throw new ControlError(RPC_INVALID_PARAMS, 'job is required');
         return backend.jobCreate({ job: p.job as Record<string, unknown> }) satisfies ControlJobCreateResult;
@@ -679,6 +690,14 @@ export function workCreateParams(p: Record<string, unknown>): ControlWorkCreateP
     ...(agent ? { agent } : {}),
     ...(createKey ? { createKey } : {}),
   };
+}
+
+export function workActParams(p: Record<string, unknown>): ControlWorkActParams {
+  const spec = parseWorkerAction(p.spec);
+  if ('error' in spec) throw new ControlError(RPC_INVALID_PARAMS, spec.error);
+  const requestId = optionalId(p.requestId, 'requestId');
+  if (p.expectedVersion !== undefined && !Number.isInteger(p.expectedVersion)) throw new ControlError(RPC_INVALID_PARAMS, 'expectedVersion must be a whole number');
+  return { ...workParams(p), ref: ref(p), spec, ...(requestId ? { requestId } : {}), ...(p.expectedVersion !== undefined ? { expectedVersion: p.expectedVersion as number } : {}) };
 }
 
 export function workUpdateParams(p: Record<string, unknown>): ControlWorkUpdateParams {

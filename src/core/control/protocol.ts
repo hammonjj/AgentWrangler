@@ -38,6 +38,7 @@ import type { ParkOutcome } from '../../shared/parking';
 import type { OfferSpec } from '../../shared/replyShortcuts';
 import type { WorkItemView } from '../../shared/projectViews';
 import type { Evidence } from '../../shared/workItems';
+import type { WorkerActionResult, WorkerActionSpec, WorkReview } from '../../shared/workSteering';
 
 export const CONTROL_PROTOCOL_VERSION = 1;
 /** Beside the host sockets, or in the fallback run directory when that path is too long. */
@@ -58,10 +59,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'work.create', 'work.list', 'work.read', 'work.update', 'work.link', 'work.report', 'job.create', 'read', 'park', 'offer'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'work.create', 'work.list', 'work.read', 'work.update', 'work.link', 'work.report', 'work.review', 'work.act', 'job.create', 'read', 'park', 'offer'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'work.create', 'work.update', 'work.link', 'work.report', 'job.create', 'read', 'park', 'offer'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'work.create', 'work.update', 'work.link', 'work.report', 'work.act', 'job.create', 'read', 'park', 'offer'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -675,6 +676,20 @@ export interface ControlWorkReportResult {
   workId: string;
   workerId: string;
 }
+
+/** `work.review` (#252): what the records and git show, and what has not been shown. */
+export type ControlWorkReviewResult = WorkReview;
+
+/** `work.act` (#252): steer, stop, cancel, retry or finish. Run as `work.update` is: the owner or the owning agent. */
+export interface ControlWorkActParams extends ControlWorkRefParams {
+  spec: WorkerActionSpec;
+  /** The request's id: the same one again runs nothing and answers as before. */
+  requestId?: string;
+  /** Refused as `stale` unless the item is still at this version. */
+  expectedVersion?: number;
+}
+
+export type ControlWorkActResult = WorkerActionResult;
 
 export interface ControlWorkDetail {
   work: WorkItemView;

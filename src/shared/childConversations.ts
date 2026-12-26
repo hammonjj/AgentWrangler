@@ -145,6 +145,7 @@ export const CHILD_CONVERSATION_GUIDANCE = [
   '- `aw child spawn [--claude|--codex] [--name <short-name>] "<self-contained prompt>"` starts a Claude or Codex conversation in a new git worktree on a new branch (child/<name>), cut from the HEAD of this conversation\'s repository (`--folder <dir>` for another one). It prints the child\'s id, worktree and branch.',
   '- `aw child list` shows your children and their status; `aw child read <id> [--last N]` shows a child\'s recent messages; `aw child send <id> "<text>"` messages it; `aw child stop <id>` stops it.',
   '- When a child has finished, review its branch, merge it to main yourself as the repository\'s instructions say, then run `aw child done <id>`: it removes the worktree and archives the child, and refuses while the branch is unmerged or the tree is dirty (`--discard` throws that work away).',
+  '- `aw work review <workId>` shows what was checked and what was not; `aw work cancel <workId>` stops that objective\'s workers only; `aw work retry <workId> <workerId>` starts another attempt within your retry limit.',
   'You can act only on your own children, and a child cannot start children of its own. The user sees each child nested under this conversation and can talk to it directly.',
 ].join('\n');
 

@@ -22,6 +22,7 @@ import type { AgentMemoryPaneView, DurableAgentInput, DurableAgentView } from '.
 import type { MemoryOp } from './agentMemory';
 import type { AgentHeaderView } from './agentHeader';
 import type { ProjectView } from './projectViews';
+import type { WorkerActionResult, WorkerActionSpec, WorkReview } from './workSteering';
 import type { WorkerDetail, WorkerDetailPart, WorkPanelData } from './workPanel';
 import type { JobInput, JobView } from './scheduledJobs';
 import type { SweepItem } from './prSweep';
@@ -98,6 +99,10 @@ export type HostToDashboard =
        */
       partial?: true;
     }
+  /** `workAction` (#252) was carried out, refused, or found stale. */
+  | ({ type: 'workActionResult'; requestId: string } & WorkerActionResult)
+  /** Answers `workReview` (#252). */
+  | { type: 'workReviewResult'; requestId: string; review?: WorkReview; error?: string }
   /** One worker's conversation and log, or changes, answering `workerDetail` (#248). */
   | ({ type: 'workerDetail'; requestId: string } & WorkerDetail)
   /** A Jobs view request was carried out, or refused (`error`, shown in the view). `id` is the saved job. */
@@ -252,6 +257,13 @@ export type DashboardToHost =
   | { type: 'pauseAll'; pause: boolean }
   /** An agent row (#179): show its continuing conversation. Starts nothing; the first message does. */
   | { type: 'openAgent'; id: string }
+  /**
+   * Steer, stop, cancel, retry, finish or close out (#252, `shared/workSteering.ts`), as the user.
+   * `requestId` makes a resend one request; answered with `workActionResult`.
+   */
+  | { type: 'workAction'; requestId: string; workId: string; spec: WorkerActionSpec; expectedVersion?: number }
+  /** What was checked, what was not, and what git shows (#252). Answered with `workReviewResult`. */
+  | { type: 'workReview'; requestId: string; workId: string }
   /** The project rail (#240): which agent this project opens from now on. */
   | { type: 'projectDefaultAgent'; projectId: string; id: string }
   /** The agent form: create (`id` absent) or edit. Answered with `agentSaved`. */

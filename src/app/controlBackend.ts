@@ -538,7 +538,8 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     async childSend(params) {
       const agent = childCaller(params.origin);
       const entry = childTarget(agent.id, 'child.send', params.ref);
-      return app.children.send(entry, params.text);
+      // Recorded before it is done (#252).
+      return app.steering ? app.steering.childSend(entry, params.text) : app.children.send(entry, params.text);
     },
 
     childRead(params) {
@@ -564,7 +565,8 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     async childStop(params) {
       const agent = childCaller(params.origin);
       const entry = childTarget(agent.id, 'child.stop', params.ref);
-      const outcome = await app.children.stop(entry, params.force === true);
+      const force = params.force === true;
+      const outcome = await (app.steering ? app.steering.childStop(entry, force) : app.children.stop(entry, force));
       if (outcome === 'gone') throw new ControlError(RPC_NOT_FOUND, `no session matches "${params.ref}"`);
       return outcome;
     },
@@ -573,7 +575,8 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       const agent = childCaller(params.origin);
       const entry = childTarget(agent.id, 'child.done', params.ref);
       try {
-        const r = await app.children.done(entry, params.discard === true);
+        const discard = params.discard === true;
+        const r = await (app.steering ? app.steering.childDone(entry, discard) : app.children.done(entry, discard));
         if (r.outcome === 'done') deps.flash?.(`${agent.name} finished the child conversation ${entry.origin.childId}`);
         return { ...r, child: app.children.view(entry) };
       } catch (err) {
@@ -640,6 +643,36 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       if (caller.agentId) admitChild(caller.agentId, 'child.read', { kind: 'session', id: found.key, ...(found.entry ? { agentId: found.entry.origin.agentId } : {}) });
       if (!found.entry) throw new ControlError(RPC_UNSUPPORTED, `"${params.child}" is not a child conversation`);
       return app.children.link(found.entry, item.id);
+    },
+
+    // ---- review and steering (#252) ----
+
+    async workReview(params) {
+      const caller = workCaller(params);
+      const item = workTarget(caller.context, 'work.read', params.ref);
+      const review = await app.steering.review(item.id);
+      if (!review) throw new ControlError(RPC_NOT_FOUND, `no work item matches "${params.ref}"`);
+      return review;
+    },
+
+    async workAct(params) {
+      const caller = workCaller(params);
+      const item = workTarget(caller.context, 'work.write', params.ref);
+      const spec = params.spec;
+      // What touches a child passes the child rule too, as `aw child` does.
+      if (caller.agentId && (spec.action === 'send' || spec.action === 'stop' || spec.action === 'done')) {
+        const entry = app.children.entryFor(item.id, spec.workerId);
+        if (entry) admitChild(caller.agentId, `child.${spec.action}`, { kind: 'session', id: entry.key, agentId: entry.origin.agentId });
+      }
+      if (caller.agentId && spec.action === 'retry') admitChild(caller.agentId, 'child.spawn', { kind: 'agent', id: caller.agentId });
+      const result = await app.steering.act(item.id, spec, {
+        actor: caller.actor as Extract<WorkActor, { kind: 'user' | 'agent' }>,
+        ...(params.origin ? { origin: params.origin } : {}),
+        ...(params.requestId !== undefined ? { requestId: params.requestId } : {}),
+        ...(params.expectedVersion !== undefined ? { expectedVersion: params.expectedVersion } : {}),
+      });
+      if (result.outcome === 'done') deps.flash?.(`aw: ${spec.action} on work “${(item.title ?? item.objective).slice(0, 60)}”`);
+      return result;
     },
 
     // The child speaking for itself (#243): its own principal, on its own worker only.
