@@ -294,11 +294,30 @@ export class SessionStore implements Disposable {
     return n;
   }
 
+  /** Providers registered and not yet through their first scan. */
+  private starting = 0;
+  /** Waiting for the refresh under way to finish. */
+  private idle: Array<() => void> = [];
+
+  /** Whether every provider registered so far has been scanned: before that the table is short of rows (#244). */
+  get scanned(): boolean {
+    return this.firstSnapshotDone && this.starting === 0;
+  }
+
   async register(provider: AgentProvider): Promise<void> {
     this.providers.push(provider);
     this.subscriptions.push(provider.onDidChange(() => void this.refresh()));
-    await provider.start();
-    await this.refresh();
+    this.starting++;
+    try {
+      await provider.start();
+      await this.refresh();
+      // A refresh already under way only queued this one: wait for the scan that includes it.
+      if (this.refreshing) await new Promise<void>((resolve) => this.idle.push(resolve));
+    } finally {
+      this.starting--;
+      // Told even when the last scan changed nothing: `scanned` did.
+      if (this.scanned && !this.disposed) this.emitter.fire({ sessions: this.sessions, upserted: [], removedKeys: [], becameWaiting: [] });
+    }
   }
 
   async forceRefresh(): Promise<void> {
@@ -322,6 +341,7 @@ export class SessionStore implements Disposable {
       } while (this.refreshQueued && !this.disposed);
     } finally {
       this.refreshing = false;
+      for (const done of this.idle.splice(0)) done();
     }
   }
 

@@ -87,6 +87,8 @@ export type HostToDashboard =
       jobs?: JobView[];
       /** The `inbox.*` settings (#205): whether the Inbox is the default route, and when sessions park. */
       inbox?: InboxSettings;
+      /** Built before the daemon's first scan finished: rows may be missing, so it is not current (#244). */
+      scanning?: true;
     }
   /** A Jobs view request was carried out, or refused (`error`, shown in the view). `id` is the saved job. */
   | { type: 'jobResult'; requestId: string; id?: string; error?: string }
@@ -273,6 +275,8 @@ export type DashboardToHost =
  * second case; its absence is what makes the pane read-only.
  */
 export type HostToConversation =
+  /** The conversation this pane was showing no longer exists, as far as a finished scan can tell (#244). */
+  | { type: 'missing'; key: string }
   | {
       type: 'init';
       session: SessionDTO;

@@ -329,7 +329,9 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
           resumeCid = m.cid;
           opts.resume?.probe(m.cid, lastTable ?? {});
         }
-        // #244 flushes a held table here; today it goes when its interval is up.
+        // A held table goes ahead of the answer, not when its interval is up (#244). One for a
+        // tab or pane out of sight stays held, and the receipt says it is pending.
+        snapshots.release();
         const receipt: HostToShell = { type: 'freshness', cid: m.cid, epoch: sync.epoch, rev, pending: snapshots.owes(), convRev, observedAt: Date.now() };
         sendNow({ pane: SHELL_PANE, body: receipt }, m.cid);
         return;
@@ -520,6 +522,11 @@ export class SnapshotCoalescer implements Disposable {
   /** Send a held snapshot now: another table message is about to follow it. */
   flush(): void {
     if (this.pending !== undefined) this.emit(false);
+  }
+
+  /** The page asked what it is owed: send what is held now, if its table is on screen. */
+  release(): void {
+    if (!this.hidden && this.pending !== undefined) this.emit(true);
   }
 
   /** The page has lost whatever it was showing (it re-initialised): the next snapshot is sent whatever it says. */

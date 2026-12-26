@@ -100,6 +100,8 @@ export interface ConversationShortcuts {
 
 /** How long a key asked for may wait on the store before the wait is logged (#196). */
 const PENDING_KEY_LOG_MS = 30_000;
+/** A pane bound to nothing, waiting this long after the first scan, is told its conversation is gone (#244). */
+export const MISSING_KEY_MS = 10_000;
 
 /**
  * The task strip above the conversation (#34), behind an interface so the pane
@@ -153,6 +155,7 @@ export class ConversationHost {
   /** When `pendingKey` was asked for, and the timer that logs a long wait for it. */
   private pendingSince = 0;
   private pendingTimer?: ReturnType<typeof setTimeout>;
+  private missingTimer?: ReturnType<typeof setTimeout>;
   private session?: AgentSession;
   /**
    * Every key the current binding has been known by. One conversation can have
@@ -460,9 +463,26 @@ export class ConversationHost {
       if (this.pendingKey === key) this.log(`still waiting for ${key} after ${Math.round(PENDING_KEY_LOG_MS / 1000)} s; it has not appeared`);
     }, PENDING_KEY_LOG_MS);
     this.pendingTimer.unref?.();
+    this.reportMissing(key);
+  }
+
+  /**
+   * A pane with nothing bound (a tab back after a daemon restart) is told when the key it
+   * named is not there, or it would wait at Checking for good. It is still waited for.
+   */
+  private reportMissing(key: string): void {
+    this.missingTimer = setTimeout(() => {
+      this.missingTimer = undefined;
+      if (this.pendingKey !== key || this.binding) return;
+      if (this.store.scanned === false) return this.reportMissing(key);
+      this.post({ type: 'missing', key });
+    }, MISSING_KEY_MS);
+    this.missingTimer.unref?.();
   }
 
   private clearPending(): void {
+    if (this.missingTimer) clearTimeout(this.missingTimer);
+    this.missingTimer = undefined;
     if (this.pendingTimer) clearTimeout(this.pendingTimer);
     this.pendingTimer = undefined;
     this.pendingKey = undefined;

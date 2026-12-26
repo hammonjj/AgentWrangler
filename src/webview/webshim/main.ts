@@ -139,26 +139,36 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let lastDrop: { reason: string; at: number } | undefined;
 /** Sockets in a row the server closed with 1009 (message too big). */
 let tooBigCloses = 0;
+/** When the current socket was asked for, and when a long envelope last went out on one. */
+let socketAt = 0;
+let longSentAt = 0;
+/** A LAN socket still opening this long after it was asked for, when the user returns, is stuck. */
+const STUCK_OPEN_MS = 3_000;
+/** An envelope long enough that a probe queued behind it may be slow, and how long that excuses. */
+const LONG_ENVELOPE_CHARS = 64 * 1024;
+const LONG_ENVELOPE_GRACE_MS = 120_000;
 
 function connect(): void {
   retryTimer = undefined;
   resumeTrace.socketStart();
   const ws = openSocket();
   socket = ws;
+  socketAt = Date.now();
   let opened = false;
   ws.addEventListener('open', () => {
+    if (socket !== ws) return;
     opened = true;
     failedOpens = 0;
     resumeTrace.socketOpen();
     sendRaw({ pane: SHELL_PANE, body: { type: 'hello', protocol: WIRE_PROTOCOL, build: BUILD } });
   });
   ws.addEventListener('message', (event) => {
-    if (socket === ws) onFrame(String(event.data));
+    if (socket !== ws) return;
+    freshness.frame();
+    onFrame(String(event.data));
   });
   ws.addEventListener('close', (event: CloseEvent) => {
     if (socket !== ws) return;
-    // Told to the daemon once this tab is back, so its log says why tabs drop.
-    if (live) lastDrop = { reason: (event.reason || `code ${event.code ?? 'none'}`).slice(0, 120), at: Date.now() };
     // 1009: something this tab sent was too big. Resent as it is, it would close the next
     // socket too, so back off, and after a few give the long envelopes up. Counted until the
     // long envelopes are acknowledged (a 1006 in between is the same loop seen less cleanly).
@@ -169,14 +179,46 @@ function connect(): void {
       if (dropped.length > 0) toast('A message was too large for the connection and was not sent. Try fewer or smaller images.');
       tooBigCloses = 0;
     }
-    socket = undefined;
-    live = false;
-    clickTrace.reset();
-    freshness.disconnected();
-    resumeTrace.socketClosed(typeof document !== 'undefined' && !document.hidden);
     if (!opened) failedOpens++;
+    lost(event.reason || `code ${event.code ?? 'none'}`);
     scheduleReconnect();
   });
+}
+
+/** The current socket is finished with, whether it said so or not. */
+function lost(reason: string): void {
+  // Told to the daemon once this tab is back, so its log says why tabs drop.
+  if (live) lastDrop = { reason: reason.slice(0, 120), at: Date.now() };
+  socket = undefined;
+  live = false;
+  clickTrace.reset();
+  freshness.disconnected();
+  resumeTrace.socketClosed(typeof document !== 'undefined' && !document.hidden);
+}
+
+/**
+ * Give up a socket that answers nothing and open another at once. A half-open one may not fire
+ * `close` for minutes, so it is let go of here first; what was not acknowledged is resent.
+ */
+function replaceSocket(reason: string): void {
+  const old = socket;
+  if (!old || typeof window === 'undefined') return;
+  lost(reason);
+  try {
+    old.close();
+  } catch {
+    // Already closing.
+  }
+  attempt = 0;
+  scheduleReconnect();
+  reconnectNow();
+}
+
+/** The user may be back: do not sit on a backoff timer, or on a handshake that went nowhere. */
+function onReturn(): void {
+  // The relay's connect has its own timeouts, and dropping one half made would leave it behind.
+  if (socket && !live && !relaySocket && Date.now() - socketAt > STUCK_OPEN_MS) replaceSocket('stuck opening');
+  else reconnectNow();
 }
 
 function scheduleReconnect(): void {
@@ -213,9 +255,10 @@ function reconnectNow(): void {
   attempt = 0;
   void reconnect();
 }
-window.addEventListener('online', reconnectNow);
+for (const type of ['online', 'focus', 'pageshow'] as const) window.addEventListener(type, onReturn);
+document.addEventListener('resume', onReturn);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) reconnectNow();
+  if (!document.hidden) onReturn();
   if (live) {
     sendVisibility();
     // The permission may have been changed in the browser's settings meanwhile.
@@ -315,6 +358,7 @@ function onHello(protocol: number, build: string, epoch: string | undefined): vo
 
 /** One envelope line, in parts when it is longer than one socket message may be (`wireParts.ts`). */
 function sendLine(ws: WebSocket, line: string, id: string, label: string): void {
+  if (line.length > LONG_ENVELOPE_CHARS) longSentAt = Date.now();
   for (const piece of splitLine(line, id, label)) ws.send(piece);
 }
 
@@ -469,6 +513,11 @@ window.addEventListener('online', () => resumeTrace.back('online', live), true);
 
 /** How long a quiet, visible page trusts its last confirmation. The relay bills every message. */
 const FRESH_TTL_MS = relaySocket ? 90_000 : 30_000;
+/**
+ * How long the daemon has to answer on a return before the socket is replaced. The relay's covers
+ * a batch wait and four legs through Supabase on a poor link (simulated: about 0.7 s).
+ */
+const RETURN_PROBE_MS = relaySocket ? 2_000 : 1_500;
 
 /** One probe message for both the timing trace and freshness. */
 function sendProbe(cid: string, quiet: boolean): boolean {
@@ -485,6 +534,9 @@ const freshness = new FreshnessTracker({
   probe: (cid) => void sendProbe(cid, true),
   changed: () => showFreshness(),
   ttlMs: FRESH_TTL_MS,
+  returnProbeMs: RETURN_PROBE_MS,
+  reconnect: (why) => replaceSocket(why),
+  busy: () => Date.now() - longSentAt < LONG_ENVELOPE_GRACE_MS && [...unacked.values()].some((u) => u.line.length > LONG_ENVELOPE_CHARS),
 });
 
 function showFreshness(): void {
@@ -500,22 +552,34 @@ function noteSurface(): void {
 
 /** Tell the tracker what arrived. False for a table older than the one shown. */
 function noteData(message: unknown): boolean {
-  const m = message as { pane?: unknown; rev?: unknown; body?: { type?: unknown } } | null;
+  const m = message as { pane?: unknown; rev?: unknown; body?: { type?: unknown; scanning?: unknown } } | null;
   const rev = typeof m?.rev === 'number' ? m.rev : undefined;
-  if (m?.pane === 'dashboard' && m.body?.type === 'snapshot') return freshness.snapshot(rev);
-  if (m?.pane === 'conversation') freshness.conversation(rev, m.body?.type === 'init');
+  if (m?.pane === 'dashboard' && m.body?.type === 'snapshot') return freshness.snapshot(rev, m.body.scanning === true);
+  if (m?.pane === 'conversation') {
+    if (m.body?.type === 'missing') freshness.conversationMissing();
+    else freshness.conversation(rev, m.body?.type === 'init');
+  }
   return true;
 }
 
 // Registered after the trace's listeners, so its probe goes first and serves both.
 document.addEventListener('visibilitychange', () => (document.hidden ? freshness.away() : freshness.back()), true);
 document.addEventListener('freeze', () => freshness.away(), true);
-document.addEventListener('resume', () => freshness.back(), true);
+/** A return, or an event that may be one: ask if away, else check a link gone quiet (#244). */
+const foreground = (e: Event) => {
+  freshness.back();
+  // Captured on `window`, `focus` also fires for every element: only the window's own counts.
+  if (e.type !== 'focus' || e.target === window) freshness.nudge();
+};
+document.addEventListener('resume', foreground, true);
 window.addEventListener('pagehide', () => freshness.away(), true);
-window.addEventListener('pageshow', () => freshness.back(), true);
-window.addEventListener('focus', () => freshness.back(), true);
+window.addEventListener('pageshow', foreground, true);
+window.addEventListener('focus', foreground, true);
 window.addEventListener('offline', () => freshness.setOnline(false), true);
-window.addEventListener('online', () => freshness.setOnline(true), true);
+window.addEventListener('online', () => {
+  freshness.setOnline(true);
+  freshness.nudge();
+}, true);
 if (document.hidden) freshness.away();
 installStaleClickGuard(() => toast(STALE_REFUSAL));
 // Timeouts and ages. A page with no window left (a torn-down test) does nothing.
