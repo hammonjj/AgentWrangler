@@ -54,13 +54,18 @@ import { announceSwitch } from '../common/conversationSwitch';
 import {
   announceAttention,
   announceInbox,
+  announceProjects,
   announceTableView,
   handleInboxReveal,
   handleSessionActions,
   onConversationShown,
   onTableViewRequest,
+  onWorkspaceSelection,
   type InboxRevealRequest,
+  type WorkspaceSelection,
 } from '../common/shellBus';
+import { projectsHtml, railKey } from './projects';
+import type { ProjectView } from '../../shared/projectViews';
 import { attentionTotal, attentionV1 } from '../../shared/tabAttention';
 import { canPauseSession, clampMenuPosition, dismissAction, ITEM_H_TOUCH, ROW_MENU_WIDTH_TOUCH, rowMenuItems, rowMenuSize, type RowMenuItem } from '../../shared/rowMenu';
 import { canDismissAhead, MAX_AGE_MS, PendingDismissals } from '../../shared/pendingDismissals';
@@ -100,7 +105,7 @@ import {
 } from '../../shared/usage';
 
 /** The table pane's views: durable agents (#179), the Inbox (#205), status sections, project sections, missions (#43). */
-type TableView = 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'skills' | 'missions';
+type TableView = 'projects' | 'agents' | 'inbox' | 'status' | 'project' | 'jobs' | 'skills' | 'missions';
 
 interface WebviewState {
   collapsed?: string[];
@@ -238,6 +243,9 @@ let missionsSnap: MissionsSnapshot | undefined;
 const missionsUi = newMissionsUiState();
 /** A snapshot arrived while a plan-editor text field had focus; draw once it lets go. */
 let missionRenderDeferred = false;
+/** The project rail (#240): the daemon's projects (undefined before a snapshot) and the route's selection. */
+let projectViewList: ProjectView[] | undefined;
+let workspaceSelection: WorkspaceSelection = {};
 /** The Agents view (#179): the host's list, and the form being filled in. */
 let agentViews: DurableAgentView[] | undefined;
 const agentsUi = newAgentsUiState();
@@ -1905,6 +1913,12 @@ function render(): void {
   if (tableView === 'missions' && !missionsSnap) tableView = sessionGrouping;
   announce(false);
   inboxKeys.publish();
+  if (tableView === 'projects') {
+    menuPosition = undefined;
+    rowMenu = undefined;
+    paint(projectsHtml(projectViewList, workspaceSelection));
+    return;
+  }
   if (tableView === 'inbox') {
     menuPosition = undefined; // no column picker here; the row menu stays (it is drawn by `rowMenuHtml`)
     const now = Date.now();
@@ -2093,6 +2107,8 @@ vscodeApi.onMessage((body) => {
   }
   if (m.type === 'snapshot') {
     agentViews = m.agents;
+    projectViewList = m.workspaces;
+    if (m.workspaces) announceProjects(m.workspaces);
     jobViews = m.jobs;
     hostSessions = m.sessions;
     dismissals.settle(hostSessions);
@@ -2388,6 +2404,19 @@ app.addEventListener('click', (e) => {
     announce(true);
     saveState();
     render();
+    return;
+  }
+
+  if (tableView === 'projects') {
+    // The entries are links: the shell follows the route. Only the stored default is a message.
+    const hit = target.closest<HTMLElement>('[data-pj]');
+    const project = hit?.dataset.project;
+    const id = hit?.dataset.id;
+    if (!project || !id) return;
+    const known = projectViewList?.find((p) => p.id === project);
+    // With several agents and no default, the one chosen is the answer to "which opens here".
+    if (hit.dataset.pj === 'default' || (hit.dataset.pj === 'agent' && !known?.defaultAgentId)) post({ type: 'projectDefaultAgent', projectId: project, id });
+    if (hit.dataset.pj === 'agent') requestComposerFocus();
     return;
   }
 
@@ -2874,6 +2903,11 @@ app.addEventListener('input', (event) => {
 });
 app.addEventListener('keydown', (event) => {
   if (tableView === 'skills') skillsView.keydown(event);
+  if (tableView === 'projects') railKey(app, event);
+});
+onWorkspaceSelection((s) => {
+  workspaceSelection = s;
+  if (tableView === 'projects') render();
 });
 app.addEventListener('input', (event) => jobsView.input(event));
 app.addEventListener('change', (event) => jobsView.input(event));

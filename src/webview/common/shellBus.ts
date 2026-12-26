@@ -15,6 +15,7 @@
  */
 
 import type { AppRoute, DashboardTableView, TableRouteView } from '../../shared/appRoutes';
+import type { ProjectView } from '../../shared/projectViews';
 
 type Listener<T> = (value: T) => void;
 
@@ -83,6 +84,8 @@ export interface ConversationAnnouncement {
   key: string;
   /** The same conversation's key before this one, when it changed key in place. */
   previous?: string;
+  /** The durable agent that holds this conversation, when one does (#240). */
+  agentId?: string;
 }
 
 const conversationShown = topic<ConversationAnnouncement>();
@@ -90,6 +93,28 @@ const conversationShown = topic<ConversationAnnouncement>();
 /** The conversation pane: it is showing this session now. */
 export const announceConversation = (a: ConversationAnnouncement): void => conversationShown.emit(a);
 export const onConversationShown = (l: Listener<ConversationAnnouncement>): (() => void) => conversationShown.on(l);
+
+// ---- the project workspace (#240) ----
+
+const projectsShown = topic<readonly ProjectView[]>();
+
+/** The dashboard, on every snapshot: the daemon's projects. */
+export const announceProjects = (projects: readonly ProjectView[]): void => projectsShown.emit(projects);
+export const onProjects = (l: Listener<readonly ProjectView[]>): (() => void) => projectsShown.on(l);
+
+export interface WorkspaceSelection {
+  projectId?: string;
+  agentId?: string;
+}
+
+const workspaceSelected = topic<WorkspaceSelection>();
+
+/**
+ * The shell, when the route's project or agent changes. The rail marks it; the chat workspace (#245)
+ * and the work panel (`#wbWork`, #248) take their subject from here.
+ */
+export const announceWorkspaceSelection = (s: WorkspaceSelection): void => workspaceSelected.emit(s);
+export const onWorkspaceSelection = (l: Listener<WorkspaceSelection>): (() => void) => workspaceSelected.on(l);
 
 // ---- session actions from the conversation pane (#208) ----
 

@@ -17,7 +17,9 @@ import * as path from 'node:path';
 import { parseMemoryOp, parseProposalInput } from '../shared/agentMemory';
 import type { DurableAgentStore } from '../core/durableAgentStore';
 import type { Disposable } from '../core/events';
+import type { KeyValueStorage } from '../core/keyValueStorage';
 import type { LaunchDefaults } from '../core/launchDefaults';
+import { createProjectWorkspaces } from './projectWorkspaces';
 import type { SessionExecutors } from '../core/session/sessionExecutors';
 import type { SessionHandle } from '../core/session/sessionHandle';
 import type { SessionStore } from '../core/sessionStore';
@@ -61,6 +63,8 @@ export interface DurableAgentDeps {
   /** Child conversations (#198): listed under their agent, never assignable to one. */
   children?: Pick<ChildConversations, 'list' | 'isChild' | 'resumeInstructions' | 'rowInfo'>;
   log: (line: string) => void;
+  /** Where each project's default agent is stored; given, the directory also lists projects (#240). */
+  storage?: KeyValueStorage;
   /** A session was assigned to an agent or taken off one, by hand (#201's attention records). */
   assigned?(sessionKey: string, assigned: boolean): void;
 }
@@ -145,7 +149,17 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
   };
   const subs: Disposable[] = [sessions.onDidChange(follow)];
 
+  const workspaces = deps.storage
+    ? createProjectWorkspaces({
+        agents,
+        storage: deps.storage,
+        statusOf: (key) => (store.get(key) ?? liveFor(key)?.liveSession)?.status,
+        children: (id) => deps.children?.list(id) ?? [],
+      })
+    : undefined;
+
   const directory: AgentDirectory = {
+    ...(workspaces ? { projects: () => workspaces.views(), setDefaultAgent: (project: string, id: string) => workspaces.setDefault(project, id) } : {}),
     views() {
       return orderAgents(
         agents.list.map((a) =>
@@ -263,7 +277,10 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       deps.assigned?.(sessionKey, true);
       return {};
     },
-    onDidChange: (listener) => agents.onDidChange(listener),
+    onDidChange: (listener) => {
+      const list = [agents.onDidChange(listener), ...(workspaces ? [workspaces.onDidChange(listener)] : [])];
+      return { dispose: () => list.forEach((s) => s.dispose()) };
+    },
   };
 
   function applyMemory(id: string, raw: unknown): { error?: string } {

@@ -2157,6 +2157,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     globalDir: globalConversationDir,
     children,
     log,
+    storage: host.globalState,
     assigned: (key, assigned) => attention.lifecycle(key, assigned ? 'assigned' : 'unassigned', { client: clientOf(currentRequest()) }),
   });
   host.subscribe({ dispose: () => durableAgents.dispose() });

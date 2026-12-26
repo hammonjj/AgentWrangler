@@ -316,6 +316,7 @@ export class DashboardHost {
       projects: projects.length > 0 ? projects : undefined,
       missions: this.missions?.snapshot(),
       agents: this.agents?.views(),
+      workspaces: this.agents?.projects?.(),
       jobs: this.jobs?.views(),
       inbox: readInboxSettings(this.settings),
     };
@@ -525,6 +526,12 @@ export class DashboardHost {
       case 'openAgent':
         if (typeof m.id === 'string') this.agents?.open(m.id);
         break;
+      case 'projectDefaultAgent': {
+        if (typeof m.projectId !== 'string' || typeof m.id !== 'string') break;
+        const refused = this.agents?.setDefaultAgent?.(m.projectId, m.id).error;
+        if (refused) this.dialogs.error(`Agent Wrangler: ${refused}`);
+        break;
+      }
       case 'saveAgent': {
         if (typeof m.requestId !== 'string') break;
         const requestId = m.requestId;
@@ -734,6 +741,7 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
     // message does, and that is a `session.start` of its own.
     case 'openAgent':
       return { action: 'session.open', resource: agentRef(m.id) };
+    case 'projectDefaultAgent':
     case 'saveAgent':
     case 'deleteAgent':
     case 'agentNewConversation':
