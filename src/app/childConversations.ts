@@ -119,9 +119,15 @@ export interface ChildConversations {
   /** A child by its id, a session id or prefix, or a key. A non-child session resolves without `entry`. */
   resolve(ref: string): ChildResolution;
   spawn(agent: DurableAgent, caller: { provider: 'claude' | 'codex'; sessionId: string }, params: SpawnParams): Promise<SpawnResult>;
-  send(entry: ChildEntry, text: string): Promise<{ outcome: 'applied' | 'stale' | 'gone' | 'unsupported'; reason?: string }>;
+  /** `byUser`: the user is steering, so the agent's own limits (#249) do not stand in the way. */
+  send(entry: ChildEntry, text: string, byUser?: boolean): Promise<{ outcome: 'applied' | 'stale' | 'gone' | 'unsupported'; reason?: string }>;
   stop(entry: ChildEntry, force: boolean): Promise<StopOutcome | 'gone'>;
-  done(entry: ChildEntry, discard: boolean): Promise<{ outcome: 'done' | 'refused'; message: string }>;
+  /** `byUser`: the user asked, so a discard needs no policy permission. Default: the owning agent asked. */
+  done(entry: ChildEntry, discard: boolean, byUser?: boolean): Promise<{ outcome: 'done' | 'refused'; message: string }>;
+  /** The child a work record names, whether or not a session of it can be found. */
+  entryFor(workId: string, workerId: string): ChildEntry | undefined;
+  /** Settles once no worker of this item is still being launched. */
+  launched(workId: string): Promise<void>;
   /** Put a child that has no work record (started before #242) on a work item of its agent's. */
   link(entry: ChildEntry, workId: string): Promise<{ outcome: 'linked' | 'refused'; message: string }>;
   /** The work record a child's own conversation is (#243), for its report; undefined for any other session. */
@@ -284,6 +290,28 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
   /** Spawns running now, by owner and key: a retry that overtakes the first joins it. */
   const spawning = new Map<string, Promise<SpawnResult>>();
   const inFlight = new Set<string>();
+  const launches = new Map<string, { workId: string; done: Promise<unknown> }>();
+
+  /**
+   * Everything that changes one worktree or the session in it (send, stop, done,
+   * expiry) happens one at a time, so `done` never removes a tree a message is
+   * on its way to.
+   */
+  const queues = new Map<string, Promise<unknown>>();
+  const onWorktree = <T>(worktree: string, fn: () => Promise<T>): Promise<T> => {
+    const run = (queues.get(worktree) ?? Promise.resolve()).then(fn, fn);
+    const tail: Promise<unknown> = run
+      .catch(() => undefined)
+      .then(() => {
+        if (queues.get(worktree) === tail) queues.delete(worktree);
+      });
+    queues.set(worktree, tail);
+    return run;
+  };
+
+  /** Why work recorded as over takes nothing more. */
+  const overReason = (item: WorkItem): string | undefined =>
+    item.closeout.status === 'closed' ? 'That work is closed.' : item.state === 'cancelled' ? 'That work was cancelled; reopen it first (aw work update --state active).' : undefined;
 
   /** The worker this agent's spawn key already made, if any. */
   const priorSpawn = (agentId: string, spawnKey: string) => work.store.findWorker((w, item) => item.ownerAgentId === agentId && w.spawnKey === spawnKey);
@@ -320,6 +348,16 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         if (!sameProject(item, root.root)) throw new Error(OTHER_PROJECT);
       } else if (params.retryOf !== undefined) {
         throw new Error('A retry needs the work item it belongs to (--work).');
+      }
+      // One attempt follows one attempt, and only once it is over. Inside the
+      // queue, so two retries of one worker cannot both get through.
+      if (item && params.retryOf !== undefined) {
+        work.observe(item.id);
+        const workers = work.store.get(item.id)!.workers;
+        const next = workers.find((w) => w.retryOf === params.retryOf);
+        if (next) throw new Error(`That attempt was already retried as ${next.childId ?? next.workerId} (${next.workerId}); retry that one instead.`);
+        const old = workers.find((w) => w.workerId === params.retryOf);
+        if (old && BUSY_EXECUTIONS.has(old.execution)) throw new Error(`${old.childId ?? old.workerId} may still be working; stop it before retrying it.`);
       }
       // Policy, before anything is created. Inside the queue, so the spawn
       // ahead of this one is already on record as a busy worker.
@@ -363,6 +401,8 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
     });
     const { plan, item, id } = planned;
 
+    let settled: () => void = () => undefined;
+    launches.set(id, { workId: item.id, done: new Promise<void>((resolve) => (settled = resolve)) });
     try {
       try {
         await addChildWorktree(plan, git);
@@ -395,7 +435,9 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         if (handle.sessionId) work.record(item.id, { type: 'session-linked', workerId: id, sessionId: handle.sessionId });
       };
       linkSession();
-      const outcome = await handle.send(params.prompt).catch(() => 'unsupported' as const);
+      // Cancelled while it was starting: it is never given the work.
+      const cancelled = work.store.get(item.id)?.state === 'cancelled';
+      const outcome = cancelled ? ('unsupported' as const) : await handle.send(params.prompt).catch(() => 'unsupported' as const);
       if (outcome === 'applied') work.turnStarted(item.id, id);
       // Codex may name the thread only once it has a turn.
       if (work.store.get(item.id)?.workers.find((w) => w.workerId === id)?.sessionId !== handle.sessionId) linkSession();
@@ -408,10 +450,12 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         repo: root.root,
         workId: item.id,
         workerId: id,
-        ...(outcome !== 'applied' ? { note: 'The child started but did not take the prompt; send it again with aw child send.' } : {}),
+        ...(outcome !== 'applied' ? { note: cancelled ? 'The work was cancelled while it was starting, so it was not given the prompt.' : 'The child started but did not take the prompt; send it again with aw child send.' } : {}),
       };
     } finally {
       inFlight.delete(id);
+      launches.delete(id);
+      settled();
     }
   };
 
@@ -504,71 +548,20 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       return made;
     },
 
-    async send(entry, text) {
-      const agentId = entry.origin.agentId;
-      const held = recordOf(entry.origin);
-      if (held) work.observe(held.item.id);
-      const worker = held && recordOf(entry.origin)?.worker;
-      const status = rowOf(entry)?.status;
-      const running = worker
-        ? BUSY_EXECUTIONS.has(worker.execution) && worker.certainty !== 'unknown'
-        : status === 'busy' || status === 'stuck' || status === 'blocked';
-      const slot = worker?.workerId ?? entry.origin.childId;
-      const why = startRefusal(
-        deps.policy.get(agentId),
-        { busy: busyChildren(agentId, slot), admission: deps.policy.admission(entry.provider), now: work.now() },
-        running,
-      );
-      if (why) return { outcome: 'unsupported', reason: refused(agentId, `a message to ${entry.origin.childId}`, why) };
-      // Nothing was awaited since the check, so two sends cannot take one slot.
-      if (!running) sending.add(slot);
-      try {
-        const result = await deliver(entry, text);
-        const record = result.outcome === 'applied' ? recordOf(entry.origin) : undefined;
-        // More work was given: recorded now, so no earlier check survives it even if nobody looks until it is over.
-        if (record) work.turnStarted(record.item.id, record.worker.workerId);
-        return result;
-      } finally {
-        sending.delete(slot);
-      }
+    send: (entry, text, byUser) => onWorktree(entry.origin.worktree, () => sendNow(entry, text, byUser === true)),
+
+    stop: (entry, force) => onWorktree(entry.origin.worktree, () => stopNow(entry, force)),
+
+    done: (entry, discard, byUser) => onWorktree(entry.origin.worktree, () => doneNow(entry, discard, byUser === true)),
+
+    entryFor(workId, workerId) {
+      const item = work.store.get(workId);
+      const worker = item?.workers.find((w) => w.workerId === workerId);
+      return item && worker ? entryOfWorker(item, worker) : undefined;
     },
 
-    async stop(entry, force) {
-      const outcome = await deps.stopSession(entry.key, { force });
-      const record = recordOf(entry.origin);
-      const live = entry.live && entry.live.lifecycle !== 'ended' && entry.live.lifecycle !== 'error';
-      const notRunning = outcome === 'nothing' || (outcome === 'gone' && !live);
-      if (record && (outcome === 'stopped' || (notRunning && BUSY_EXECUTIONS.has(record.worker.execution)))) {
-        work.record(record.item.id, { type: 'execution', workerId: record.worker.workerId, signal: 'stopped' });
-      }
-      // A child with a record but no row has nothing running: not an unknown session.
-      return record && outcome === 'gone' && !live ? 'nothing' : outcome;
-    },
-
-    async done(entry, asked) {
-      const o = entry.origin;
-      // Without the permission, `--discard` is read as a plain done: it goes through only if nothing would be lost.
-      const discard = asked && deps.policy.get(o.agentId).mayDiscard;
-      const c = { repoRoot: o.repo, path: o.worktree, branch: o.branch };
-      const facts = await inspectChildWorktree(c, git);
-      const row = rowOf(entry);
-      const working = row?.status === 'busy' || row?.status === 'stuck' || row?.status === 'blocked';
-      const decision = doneDecision({ ...facts, working, discard, branch: o.branch });
-      if (!decision.ok) {
-        if (asked && !discard) deps.log(`policy: refused a discard of ${o.childId} for durable agent ${o.agentId}`);
-        return { outcome: 'refused', message: `Not done: ${decision.reasons.join('; ')}.${asked && !discard ? ` ${DISCARD_REFUSAL}` : ''}` };
-      }
-      if (row && row.status !== 'ended') {
-        const stopped = await deps.stopSession(entry.key, { force: discard });
-        if (stopped === 'working') return { outcome: 'refused', message: 'Not done: it is still working; pass --discard to stop it anyway.' };
-        if (stopped === 'refused' || stopped === 'hostRefused') return { outcome: 'refused', message: 'Not done: its process could not be stopped, so its worktree was left alone. See the app log.' };
-      }
-      const record = settleRecord(o, facts, discard);
-      const removed = await removeChildWorktree(c, { registered: facts.registered, clean: decision.clean, deleteBranch: decision.deleteBranch }, git);
-      const unsettled = record ? finishRecord(record, facts) : '';
-      deps.log(`child conversation ${o.childId} finished${discard ? ' (discarded)' : ''}`);
-      const branchText = removed.branchKept ? `kept ${o.branch}${facts.merged === false ? ' (unmerged)' : ''}` : `deleted ${o.branch}`;
-      return { outcome: 'done', message: `Removed the worktree ${o.worktree}, ${branchText}, and finished the child.${unsettled}` };
+    async launched(workId) {
+      await Promise.all([...launches.values()].filter((l) => l.workId === workId).map((l) => l.done));
     },
 
     async link(entry, workId) {
@@ -621,22 +614,106 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         const live = entry.live && entry.live.lifecycle !== 'ended' && entry.live.lifecycle !== 'error';
         // A record with no session is an interrupted launch: its owner's to discard, never removed here.
         if (live || entry.recorded || rowOf(entry) || !deps.pathExists(entry.origin.worktree)) continue;
-        const o = entry.origin;
-        const c = { repoRoot: o.repo, path: o.worktree, branch: o.branch };
-        const facts = await inspectChildWorktree(c, git).catch(() => undefined);
-        if (!facts || facts.dirty.length > 0) continue;
-        // Only what `aw child done` would do without --discard: nothing unmerged is lost.
-        const decision = doneDecision({ ...facts, working: false, discard: false, branch: o.branch });
-        if (!decision.ok) continue;
-        const record = settleRecord(o, facts, false, 'failed');
-        const removed = await removeChildWorktree(c, { registered: facts.registered, clean: false, deleteBranch: decision.deleteBranch }, git).catch(() => undefined);
-        if (record && removed) finishRecord(record, facts);
-        deps.log(`child conversation ${o.childId} never started; removed its clean worktree`);
-        finished.push(o.childId);
+        await onWorktree(entry.origin.worktree, async () => {
+          const o = entry.origin;
+          const c = { repoRoot: o.repo, path: o.worktree, branch: o.branch };
+          const facts = await inspectChildWorktree(c, git).catch(() => undefined);
+          // A message may have reached it while it waited its turn.
+          if (!facts || facts.dirty.length > 0 || rowOf(entry)) return;
+          // Only what `aw child done` would do without --discard: nothing unmerged is lost.
+          const decision = doneDecision({ ...facts, working: false, discard: false, branch: o.branch });
+          if (!decision.ok) return;
+          const record = settleRecord(o, facts, false, 'failed');
+          const removed = await removeChildWorktree(c, { registered: facts.registered, clean: false, deleteBranch: decision.deleteBranch }, git).catch(() => undefined);
+          if (record && removed) finishRecord(record, facts);
+          deps.log(`child conversation ${o.childId} never started; removed its clean worktree`);
+          finished.push(o.childId);
+        });
       }
       return finished;
     },
   };
+
+  async function sendNow(entry: ChildEntry, text: string, byUser: boolean): ReturnType<ChildConversations['send']> {
+    const agentId = entry.origin.agentId;
+    if (!deps.pathExists(entry.origin.worktree)) return { outcome: 'unsupported', reason: `${entry.origin.childId} is finished: its worktree is gone.` };
+    const held = recordOf(entry.origin);
+    const over = held && overReason(held.item);
+    if (over) return { outcome: 'unsupported', reason: over };
+    if (held) work.observe(held.item.id);
+    const worker = held && recordOf(entry.origin)?.worker;
+    const status = rowOf(entry)?.status;
+    const running = worker
+      ? BUSY_EXECUTIONS.has(worker.execution) && worker.certainty !== 'unknown'
+      : status === 'busy' || status === 'stuck' || status === 'blocked';
+    const slot = worker?.workerId ?? entry.origin.childId;
+    const why = byUser
+      ? undefined
+      : startRefusal(deps.policy.get(agentId), { busy: busyChildren(agentId, slot), admission: deps.policy.admission(entry.provider), now: work.now() }, running);
+    if (why) return { outcome: 'unsupported', reason: refused(agentId, `a message to ${entry.origin.childId}`, why) };
+    // Nothing was awaited since the check, so two sends cannot take one slot.
+    if (!running) sending.add(slot);
+    try {
+      const result = await deliver(entry, text);
+      const record = result.outcome === 'applied' ? recordOf(entry.origin) : undefined;
+      // More work was given: recorded now, so no earlier check survives it even if nobody looks until it is over.
+      if (record) work.turnStarted(record.item.id, record.worker.workerId);
+      return result;
+    } finally {
+      sending.delete(slot);
+    }
+  }
+
+  async function stopNow(entry: ChildEntry, force: boolean): Promise<StopOutcome | 'gone'> {
+    let outcome = await deps.stopSession(entry.key, { force });
+    const record = recordOf(entry.origin);
+    let live = entry.live && entry.live.lifecycle !== 'ended' && entry.live.lifecycle !== 'error';
+    // Just launched, with no row yet: it is ended by its handle.
+    if (outcome === 'gone' && live && force) {
+      await entry.live!.end();
+      outcome = 'stopped';
+      live = false;
+    }
+    const notRunning = outcome === 'nothing' || (outcome === 'gone' && !live);
+    if (record && (outcome === 'stopped' || (notRunning && BUSY_EXECUTIONS.has(record.worker.execution)))) {
+      work.record(record.item.id, { type: 'execution', workerId: record.worker.workerId, signal: 'stopped' });
+    }
+    // A child with a record but no row has nothing running: not an unknown session.
+    return record && outcome === 'gone' && !live ? 'nothing' : outcome;
+  }
+
+  async function doneNow(entry: ChildEntry, asked: boolean, byUser: boolean): ReturnType<ChildConversations['done']> {
+    const o = entry.origin;
+    const id = recordOf(o)?.worker.workerId;
+    if (id && inFlight.has(id)) return { outcome: 'refused', message: 'Not done: it is still starting.' };
+    // Without the permission, `--discard` is read as a plain done: it goes through only if nothing would be lost.
+    const discard = asked && (byUser || deps.policy.get(o.agentId).mayDiscard);
+    const c = { repoRoot: o.repo, path: o.worktree, branch: o.branch };
+    const refusal = (reasons: string[]) => {
+      if (asked && !discard) deps.log(`policy: refused a discard of ${o.childId} for durable agent ${o.agentId}`);
+      return { outcome: 'refused' as const, message: `Not done: ${reasons.join('; ')}.${asked && !discard ? ` ${DISCARD_REFUSAL}` : ''}` };
+    };
+    let facts = await inspectChildWorktree(c, git);
+    const row = rowOf(entry);
+    const working = row?.status === 'busy' || row?.status === 'stuck' || row?.status === 'blocked';
+    let decision = doneDecision({ ...facts, working, discard, branch: o.branch });
+    if (!decision.ok) return refusal(decision.reasons);
+    if (row && row.status !== 'ended') {
+      const stopped = await deps.stopSession(entry.key, { force: discard });
+      if (stopped === 'working') return { outcome: 'refused', message: 'Not done: it is still working; pass --discard to stop it anyway.' };
+      if (stopped === 'refused' || stopped === 'hostRefused') return { outcome: 'refused', message: 'Not done: its process could not be stopped, so its worktree was left alone. See the app log.' };
+      // It may have written or committed up to the moment it stopped: judge what is there now.
+      facts = await inspectChildWorktree(c, git);
+      decision = doneDecision({ ...facts, working: false, discard, branch: o.branch });
+      if (!decision.ok) return refusal(decision.reasons);
+    }
+    const record = settleRecord(o, facts, discard);
+    const removed = await removeChildWorktree(c, { registered: facts.registered, clean: decision.clean, deleteBranch: decision.deleteBranch }, git);
+    const unsettled = record ? finishRecord(record, facts) : '';
+    deps.log(`child conversation ${o.childId} finished${discard ? ' (discarded)' : ''}`);
+    const branchText = removed.branchKept ? `kept ${o.branch}${facts.merged === false ? ' (unmerged)' : ''}` : `deleted ${o.branch}`;
+    return { outcome: 'done', message: `Removed the worktree ${o.worktree}, ${branchText}, and finished the child.${unsettled}` };
+  }
 
   async function deliver(entry: ChildEntry, text: string): ReturnType<ChildConversations['send']> {
     const h = entry.live;

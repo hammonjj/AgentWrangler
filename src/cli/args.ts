@@ -3,6 +3,7 @@
  */
 import { parseSince, parseUntil } from '../core/telemetry/attentionReport';
 import { parseSnoozeChoice, type ReadState, type SnoozeChoice } from '../shared/readState';
+import type { WorkerActionSpec } from '../shared/workSteering';
 import { offerSpecsOf, parseOfferArg, type OfferKind, type OfferSpec } from '../shared/replyShortcuts';
 
 export type Command =
@@ -108,6 +109,9 @@ export type Command =
   | { kind: 'workUpdate'; ref: string; change: WorkChange; json: boolean }
   | { kind: 'workLink'; ref: string; child: string; json: boolean }
   | { kind: 'workReport'; summary: string; json: boolean }
+  | { kind: 'workReview'; ref: string; json: boolean }
+  /** #252. `stdin`: the message or retry prompt is read from there. */
+  | { kind: 'workAct'; ref: string; spec: WorkerActionSpec; requestId?: string; expectedVersion?: number; stdin?: boolean; json: boolean }
   /**
    * `aw job add`: create a scheduled job. It is created OFF; only the user turns it
    * on, in Jobs. `prompt` undefined: read stdin. `folder` undefined: the current directory.
@@ -202,6 +206,15 @@ Usage:
                             --merged <workerId> --commit <sha> (a merge git cannot see by itself)
   aw work link <id> <child>  put an older child, which has no work record, on a work item
   aw work report "<text>"   from a child conversation: say the work is done, and how it was checked
+  aw work review <id>       checks made and missing, each worker's branch, and whether it failed,
+                            is partial, verified or merged
+  aw work send <id> <workerId> <text…>  message one worker ("-" reads stdin)
+  aw work stop <id> <workerId>   stop one worker; its worktree is kept
+  aw work cancel <id>       cancel the objective: stop its workers, take no new ones, remove nothing
+  aw work retry <id> <workerId> [<prompt…>] [--claude|--codex]   another attempt, in a new worktree
+  aw work done <id> <workerId> [--discard]  remove a finished worker's worktree
+      --key <key>           send the same key again and nothing runs twice
+      --version <n>         refuse if the work changed since version n
   aw job add <name…> --at HH:MM --prompt "<text>"   create a scheduled job. It is created OFF:
                             you review and turn it on in Jobs (#/jobs); nothing runs before
       --days <days>         daily, weekdays (default), weekends, or a list: mon,wed,fri
@@ -663,12 +676,53 @@ const WORK_OPTIONS: Record<string, Record<string, boolean>> = {
   update: { '--state': true, '--verification': true, '--close': true, '--criteria': true, '--evidence': true, '--passed': false, '--failed': false, '--commit': true, '--worker': true, '--discard': true, '--merged': true, '--version': true, '--json': false },
   link: { '--json': false },
   report: { '--json': false },
+  review: { '--json': false },
+  cancel: { '--key': true, '--version': true, '--json': false },
+  stop: { '--key': true, '--version': true, '--json': false },
+  send: { '--key': true, '--version': true, '--json': false },
+  retry: { '--claude': false, '--codex': false, '--key': true, '--version': true, '--json': false },
+  done: { '--discard': false,'--key': true, '--version': true, '--json': false },
 };
+
+/** `aw work cancel|stop|send|retry|done` (#252): the arguments after the work id. */
+function parseWorkAct(action: 'cancel' | 'stop' | 'send' | 'retry' | 'done', ref: string, words: readonly string[], values: ReadonlyMap<string, string>, flags: ReadonlySet<string>): Command | { error: string } {
+  const version = values.get('--version');
+  if (version !== undefined && !/^\d+$/.test(version)) return { error: `aw work ${action}: --version is a whole number.` };
+  const key = values.get('--key');
+  const json = flags.has('--json');
+  const make = (spec: WorkerActionSpec, stdin = false): Command => ({
+    kind: 'workAct',
+    ref,
+    spec,
+    ...(key !== undefined ? { requestId: key } : {}),
+    ...(version !== undefined ? { expectedVersion: Number(version) } : {}),
+    ...(stdin ? { stdin: true } : {}),
+    json,
+  });
+  const [workerId, ...rest] = words;
+  if (action === 'cancel') return workerId === undefined ? make({ action }) : { error: `aw work cancel: unexpected "${workerId}" (aw work stop stops one worker).` };
+  if (!workerId) return { error: `aw work ${action}: which worker? Give its id (aw work review ${ref} shows them).` };
+  const text = rest.join(' ');
+  if (action === 'send') {
+    if (rest.length === 0) return { error: 'aw work send: what should it say? Give the message, or "-" to read it from stdin.' };
+    return text === '-' ? make({ action, workerId, text: '' }, true) : make({ action, workerId, text });
+  }
+  if (action === 'retry') {
+    if (flags.has('--claude') && flags.has('--codex')) return { error: 'aw work retry: give --claude or --codex, not both.' };
+    const provider = flags.has('--claude') ? ('claude' as const) : flags.has('--codex') ? ('codex' as const) : undefined;
+    const spec = { action, workerId, ...(provider ? { provider } : {}) };
+    if (rest.length === 0) return make(spec);
+    return text === '-' ? make(spec, true) : make({ ...spec, prompt: text });
+  }
+  if (rest.length > 0) return { error: `aw work ${action}: unexpected "${rest[0]}"` };
+  if (action === 'stop') return make({ action, workerId });
+  return make({ action, workerId, ...(flags.has('--discard') ? { discard: true } : {}) });
+}
 
 /** `aw work create|list|show|update|link …` (#242). `--` ends the options. */
 export function parseWork(tail: readonly string[]): Command | { error: string } {
   const [action, ...rest] = tail;
-  const usage = 'aw work: create, list, show, update, link or report? (aw help)';
+  const usage = 'aw work: create, list, show, update, link, report, review, cancel, stop, send, retry or done? (aw help)';
   if (action === '--help' || action === '-h' || action === 'help') return { kind: 'help' };
   if (action === undefined || !Object.hasOwn(WORK_OPTIONS, action)) return { error: usage };
   const words: string[] = [];
@@ -722,8 +776,10 @@ export function parseWork(tail: readonly string[]): Command | { error: string } 
     if (extra !== undefined) return { error: `aw work link: unexpected "${extra}"` };
     return { kind: 'workLink', ref, child: second, json };
   }
+  if (action === 'cancel' || action === 'stop' || action === 'send' || action === 'retry' || action === 'done') return parseWorkAct(action, ref, words.slice(1), values, flags);
   if (second !== undefined) return { error: `aw work ${action}: unexpected "${second}"` };
   if (action === 'show') return { kind: 'workShow', ref, json };
+  if (action === 'review') return { kind: 'workReview', ref, json };
 
   const one = <T extends string>(flag: string, list: readonly T[]): { v?: T; error?: string } => {
     const v = values.get(flag);

@@ -199,6 +199,14 @@ function fakeBackend() {
       calls.push(`workReport ${p.origin.sessionId} ${p.summary}`);
       return { outcome: 'applied', message: 'Reported.', workId: 'w-1', workerId: 'wk-1' };
     },
+    workReview: async (p) => {
+      calls.push(`workReview ${p.ref}`);
+      return { work: {} as never, outcome: { failed: false, partial: false, verified: false, merged: false }, checks: [], missing: [], workers: [], canCancel: { ok: true } };
+    },
+    workAct: async (p) => {
+      calls.push(`workAct ${p.ref} ${p.spec.action}`);
+      return { outcome: 'done', message: 'ok' };
+    },
     jobCreate: (p) => {
       calls.push(`jobCreate ${String(p.job.name)} ${String(p.job.prompt)}`);
       if (p.job.name === 'bad') throw new ControlError(RPC_INVALID_PARAMS, 'Pick at least one day.');

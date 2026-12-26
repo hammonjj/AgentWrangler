@@ -418,6 +418,41 @@ owner's `aw` commands (`aw send`, `aw delegate`) or edit Agent Wrangler's files.
 subagents are not workers and are not counted. A conversation hears a changed merge rule at its next
 launch or resume, or from `aw child list`.
 
+## 13. Steering, cancel, retry, closeout (#252)
+
+`app/workSteering.ts` over `childConversations.ts`; shapes in `shared/workSteering.ts`. It never
+merges, pushes, or closes a GitHub issue.
+
+Three different cancels. The project chat's **reply** is stopped by that conversation's own
+interrupt and touches no worker. **Stop** ends one worker. **Cancel** ends one work item's workers.
+
+| Action | What it does | Refused when |
+|---|---|---|
+| `send` | message to one worker; an idle one resumes. The agent's limits apply to the agent, not to the user | finished, work cancelled or closed |
+| `stop` | ends its process, mid-turn too; keeps worktree and transcript | it could not be stopped |
+| `cancel` | records `work-state cancelled` first, waits for a launch in flight, then stops each worker and reports each. `partial` if one would not stop | closed, or completed with nothing running |
+| `retry` | new attempt (new worktree, `retryOf`), within the retry and concurrency limits, for the user too. Reopens a finished open item, and puts it back if nothing starts | closed, may still be working, already retried, over limit |
+| `done` | removes a worktree. `discard`: the user, or an agent its policy lets; an unmerged branch is always kept | dirty, unmerged, working, still starting |
+| `update` | what `work.update` changes: state, verification, evidence, discard, merged, close | as §4 |
+
+| Rule | Detail |
+|---|---|
+| Record first | `agentWrangler.workActions` (500, ids and a digest, never message text), written before the action runs. `aw child send\|stop\|done` are recorded too |
+| Request id | the same id answers as before and runs nothing. One cut off by a restart is `unknown` and is never run again. A retry's `spawnKey` is its request id |
+| Stale | `expectedVersion` is the item's `version` the caller saw; a mismatch is `stale` and does nothing |
+| One worktree at a time | send, stop, done and expiry of a child queue behind each other; `done` looks again after stopping the process. Typing in the conversation pane and `aw send` do not queue here |
+| Merges | the daemon performs none, so there is nothing of its own to serialize; `merged` is still only what git confirms (§4) |
+
+**Review** (`work.review`) gives checks on record (a worker's reports apart, as claims), what is
+missing, each attempt's branch facts (dirty, merged, commits and lines since its base), what can be
+done to it now, and four independent outcomes: `failed`, `partial`, `verified`, `merged`.
+
+| Caller | How |
+|---|---|
+| Page (dashboard pane) | `{type:'workAction', requestId, workId, spec, expectedVersion?}` → `workActionResult`; `{type:'workReview', requestId, workId}` → `workReviewResult` |
+| Control socket | `work.act {ref, spec, requestId?, expectedVersion?}`, `work.review {ref}` (owner, or the owning agent) |
+| `aw` | `aw work review\|send\|stop\|cancel\|retry\|done` |
+
 ## Deliberately left out
 
 - Persistence, control methods, CLI, UI and any change to how children run.

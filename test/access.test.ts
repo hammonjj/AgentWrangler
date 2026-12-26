@@ -138,6 +138,11 @@ const DASHBOARD: Samples<DashboardToHost> = {
   readSkill: [{ type: 'readSkill', id: 'user:pr', requestId: 'r1' }],
   saveSkill: [{ type: 'saveSkill', id: 'user:pr', text: '---\nname: pr\n---', requestId: 'r2' }],
   pauseAll: [{ type: 'pauseAll', pause: true }],
+  workAction: [
+    { type: 'workAction', requestId: 'r1', workId: 'w-synthetic', spec: { action: 'cancel' } },
+    { type: 'workAction', requestId: 'r1', workId: 'w-synthetic', spec: { action: 'stop', workerId: 'wk-synthetic' } },
+  ],
+  workReview: [{ type: 'workReview', requestId: 'r1', workId: 'w-synthetic' }],
   openAgent: [{ type: 'openAgent', id: 'a1' }],
   projectDefaultAgent: [{ type: 'projectDefaultAgent', projectId: 'p-0000000000000000', id: 'a1' }],
   saveAgent: [{ type: 'saveAgent', agent: { name: 'PO', role: 'Owns the backlog', scope: { kind: 'global' }, provider: 'claude' }, requestId: 'r1' }],
@@ -328,6 +333,8 @@ describe('DashboardHost: every message is authorised before it acts', () => {
         previewJob: { type: 'jobPreview', requestId: 'r1', id: 'j1', error: 'Not permitted.' },
         readSkill: { type: 'skillText', requestId: 'r1', id: 'user:pr', error: 'Not permitted.' },
         saveSkill: { type: 'skillSaved', requestId: 'r2', error: 'Not permitted.' },
+        workAction: { type: 'workActionResult', requestId: 'r1', outcome: 'refused', message: 'Not permitted.' },
+        workReview: { type: 'workReviewResult', requestId: 'r1', error: 'Not permitted.' },
       };
       expect(rig.webview.posted).toEqual(answers[m.type] ? [answers[m.type]] : []);
       expect(rig.acc.audit).toHaveLength(1);
@@ -507,6 +514,7 @@ describe('control backend (aw): every method is authorised before it acts', () =
       work: {
         store: { list: [{ id: 'w-synthetic', ownerAgentId: 'agent-a' }] },
       },
+      steering: { review: spy('steering.review', {}), act: spy('steering.act', { outcome: 'done', message: 'ok' }) },
       missionGrants: {
         callerOf: () => ({ id: 'agent-a', name: 'Synthetic PO' }),
         isGranted: () => true,
@@ -582,6 +590,8 @@ describe('control backend (aw): every method is authorised before it acts', () =
     workUpdate: (b) => b.workUpdate({ ref: 'w-synthetic', state: 'completed' }),
     workLink: (b) => b.workLink({ ref: 'w-synthetic', child: 'kid' }),
     workReport: (b) => b.workReport({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, summary: 'synthetic' }),
+    workReview: (b) => b.workReview({ ref: 'w-synthetic' }),
+    workAct: (b) => b.workAct({ ref: 'w-synthetic', spec: { action: 'cancel' } }),
   };
 
   it.each(Object.entries(METHODS))('%s: refused → RPC_UNAUTHORIZED via cli, and nothing ran', async (name, call) => {

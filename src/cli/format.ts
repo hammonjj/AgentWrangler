@@ -7,7 +7,7 @@ import type {
   ControlChildDoneResult,
   ControlChildListResult,
   ControlChildReadResult,
-  ControlChildSpawnResult, ControlWorkDetail, ControlWorkListResult,
+  ControlChildSpawnResult, ControlWorkDetail, ControlWorkListResult, ControlWorkReviewResult, ControlWorkActResult,
   ControlChildView,
   ControlDelegateResult,
   ControlMissionActResult,
@@ -342,6 +342,38 @@ export function formatWork(r: ControlWorkDetail): string {
     ...w.workers.map((k) => `    ${safe(k.childId ?? '—')}  ${safe(k.workerId)}  ${k.provider}  ${k.execution}${k.certainty === 'exact' ? '' : ` (${k.certainty})`}  merge: ${k.integration}  attempt ${k.attempt}${k.branch ? `  ${safe(k.branch)}` : ''}`),
     ...(r.evidence.length ? ['  evidence:', ...r.evidence.slice(-10).map((e) => `    ${e.source} ${e.kind} ${e.result}: ${clip(e.summary, 160)}`)] : []),
   ].join('\n');
+}
+
+/** `aw work review` (#252): what was checked, what was not, and what git shows. */
+export function formatWorkReview(r: ControlWorkReviewResult): string {
+  const axes = (['failed', 'partial', 'verified', 'merged'] as const).filter((k) => r.outcome[k]);
+  return [
+    `${safe(r.work.id)}  ${clip(r.work.title, 80)}`,
+    `  outcome:  ${axes.length ? axes.join(', ') : 'nothing yet: not failed, verified or merged'} (state ${r.work.state}, version ${r.work.version})`,
+    ...(r.checks.length ? ['  checks:', ...r.checks.map((c) => `    ${c.result} ${c.source}${c.outdated ? ' (out of date)' : ''}: ${clip(c.summary, 160)}`)] : ['  checks:   none']),
+    ...(r.missing.length ? ['  missing:', ...r.missing.map((m) => `    - ${clip(m, 200)}`)] : []),
+    ...r.workers.flatMap((w) => {
+      const b = w.branch;
+      const facts = b
+        ? [
+            b.worktreeExists ? (b.dirtyCount ? `${b.dirtyCount} uncommitted` : 'clean') : 'worktree removed',
+            b.commits !== undefined ? `${b.commits} commits, ${b.files ?? 0} files +${b.insertions ?? 0} -${b.deletions ?? 0}` : 'commits unknown',
+          ].join(', ')
+        : 'no branch';
+      const can = (['send', 'stop', 'retry', 'done'] as const).filter((k) => w.can[k].ok);
+      return [
+        `  ${safe(w.childId ?? '—')}  ${safe(w.workerId)}  attempt ${w.attempt}${w.retriedBy ? ' (retried)' : ''}  ${safe(w.execution)}${w.certainty === 'exact' ? '' : ` (${safe(w.certainty)})`}  merge: ${safe(w.integration)}`,
+        `    ${b ? `${safe(b.name)}: ` : ''}${facts}`,
+        ...w.reports.slice(-1).map((x) => `    its claim: ${clip(x.summary, 160)}`),
+        `    can: ${can.length ? can.join(', ') : 'nothing'}`,
+      ];
+    }),
+  ].join('\n');
+}
+
+export function formatWorkAct(r: ControlWorkActResult): string {
+  const head = r.outcome === 'done' ? '' : `${r.outcome === 'unknown' ? 'Unknown' : r.outcome === 'partial' ? 'Partly done' : r.outcome === 'stale' ? 'Not done (stale)' : 'Refused'}. `;
+  return [`${head}${safe(r.message)}`, ...(r.workers ?? []).map((w) => `  ${safe(w.childId ?? w.workerId)}: ${w.outcome}: ${safe(w.message)}`)].join('\n');
 }
 
 /** The head of `aw child read`; the blocks below it are rendered as `aw attach` renders them. */

@@ -186,6 +186,8 @@ import type { ChildEntry } from './childConversations';
 import { DurableAgentStore } from '../core/durableAgentStore';
 import { createJobDirectory, createScheduledJobs } from './scheduledJobs';
 import { runSessionKey, type AdmissionState } from '../shared/scheduledJobs';
+import { createWorkSteering, type WorkSteering } from './workSteering';
+import { WorkActionStore } from '../core/workActions';
 import { AgentPolicyStore } from '../core/agentPolicyStore';
 import { policyInstructions, type AgentPolicyValues, type AgentPolicyView } from '../shared/agentPolicy';
 import { createAgentPolicySettings } from './agentPolicies';
@@ -384,6 +386,8 @@ export interface AgentWranglerApp {
   work: WorkService;
   /** What happened to workers, durably (#243). #247 reads `pending()` and acks what it delivered. */
   workJournal: WorkJournal;
+  /** Review evidence and the recorded, scoped worker actions (#252), for `aw` and the workbench. */
+  steering: WorkSteering;
   /** The recent blocks of a child that is not run here, from its transcript or rollout. */
   childHistory(entry: ChildEntry): Promise<{ blocks: ConvBlock[]; truncated: boolean }>;
   /** Durable agents' own records, by id. */
@@ -2167,6 +2171,17 @@ export function createApp(host: HostServices): AgentWranglerApp {
     resumeAndSend: (key, text) => actions.adoptAndSend(key, text, undefined, new AbortController().signal),
     log,
   });
+  // Steering, cancel, retry and review (#252).
+  const steering = createWorkSteering({
+    work,
+    children,
+    actions: new WorkActionStore(host.globalState),
+    agents: durableAgentStore,
+    policy: agentPolicies,
+    rows: (key) => store.get(key),
+    pathExists: (p) => fs.existsSync(p),
+    log,
+  });
   // Children whose first prompt never ran keep a worktree nobody finishes (#235).
   // Hourly, after housekeeping has had the chance to end their sessions.
   const childExpiry = setInterval(() => {
@@ -3386,6 +3401,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
     children,
     work,
     workJournal,
+    steering,
     childHistory: (entry) => workLogs.history(entry.provider, entry.sessionId, entry.origin.worktree),
     agentRecords: durableAgentStore,
     agentPolicies,

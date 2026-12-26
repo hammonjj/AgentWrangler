@@ -23,6 +23,13 @@ import { clientReadBy, snoozeUntilFor } from '../shared/readState';
 import type { UsageState } from '../shared/usage';
 import type { SessionActions } from './actions';
 import type { AgentDirectory } from './agentDirectory';
+import { parseWorkerAction, type WorkerActionResult, type WorkerActionSpec, type WorkReview } from '../shared/workSteering';
+
+/** Review and the recorded worker actions (#252); `app/workSteering.ts` is one. */
+export interface WorkSteeringSource {
+  act(workId: string, spec: WorkerActionSpec, opts: { actor: { kind: 'user' }; requestId?: string; expectedVersion?: number }): Promise<WorkerActionResult>;
+  review(workId: string): Promise<WorkReview | undefined>;
+}
 import type { JobDirectory } from './jobDirectory';
 import type { SkillDirectory } from './skillDirectory';
 import type { PaneChannel } from './paneChannel';
@@ -156,6 +163,8 @@ export class DashboardHost {
     private jobs?: JobDirectory,
     /** Installed skills: the Skills view. */
     private skills?: SkillDirectory,
+    /** Review and the recorded worker actions (#252). The pane acts as the user. */
+    private steering?: WorkSteeringSource,
   ) {
     this.subs.push(
       webview.onDidReceiveMessage((m: DashboardToHost) => this.onMessage(m)),
@@ -325,6 +334,29 @@ export class DashboardHost {
     void this.webview.postMessage(msg);
   }
 
+  /** A worker action from the page (#252), as the user. What it says is checked before anything runs. */
+  private async workAction(m: Extract<DashboardToHost, { type: 'workAction' }>): Promise<void> {
+    const answer = (result: WorkerActionResult) => void this.webview.postMessage({ type: 'workActionResult', requestId: m.requestId, ...result } satisfies HostToDashboard);
+    const spec = parseWorkerAction(m.spec);
+    const requestId = /^[\w-]{1,128}$/.test(m.requestId) ? m.requestId : undefined;
+    if (!this.steering) return answer({ outcome: 'refused', message: 'Work records are not available.' });
+    if ('error' in spec || !requestId || typeof m.workId !== 'string') return answer({ outcome: 'refused', message: 'error' in spec ? spec.error : 'That request is not valid.' });
+    const expectedVersion = Number.isInteger(m.expectedVersion) ? m.expectedVersion : undefined;
+    answer(await this.steering.act(m.workId, spec, { actor: { kind: 'user' }, requestId, ...(expectedVersion !== undefined ? { expectedVersion } : {}) }));
+  }
+
+  private async workReview(requestId: string, workId: unknown): Promise<void> {
+    let review;
+    let error: string | undefined;
+    try {
+      review = typeof workId === 'string' ? await this.steering?.review(workId) : undefined;
+      if (!review) error = 'That work is not on record.';
+    } catch {
+      error = 'The review could not be read.';
+    }
+    void this.webview.postMessage({ type: 'workReviewResult', requestId, ...(review ? { review } : {}), ...(error ? { error } : {}) } satisfies HostToDashboard);
+  }
+
   /** A Missions view click. A refusal comes back beside the mission it was about. */
   private async runMission(missionId: string, op: MissionOp, provider: 'claude' | 'codex', requestId?: string): Promise<void> {
     if (!this.missions) return;
@@ -362,6 +394,8 @@ export class DashboardHost {
       if (m.type === 'saveAgent' && typeof m.requestId === 'string') void this.webview.postMessage({ type: 'agentSaved', requestId: m.requestId, error: 'Not permitted.' } satisfies HostToDashboard);
       if (m.type === 'agentMemory' || m.type === 'agentMakeCurrent' || m.type === 'assignSession') this.agentResult(m.requestId, { error: 'Not permitted.' });
       if (m.type === 'saveJob' || m.type === 'jobEnable' || m.type === 'runJob') this.jobResult(m.requestId, { error: 'Not permitted.' });
+      if (m.type === 'workAction' && typeof m.requestId === 'string') void this.webview.postMessage({ type: 'workActionResult', requestId: m.requestId, outcome: 'refused', message: 'Not permitted.' } satisfies HostToDashboard);
+      if (m.type === 'workReview' && typeof m.requestId === 'string') void this.webview.postMessage({ type: 'workReviewResult', requestId: m.requestId, error: 'Not permitted.' } satisfies HostToDashboard);
       if (m.type === 'saveSkill' && typeof m.requestId === 'string') void this.webview.postMessage({ type: 'skillSaved', requestId: m.requestId, error: 'Not permitted.' } satisfies HostToDashboard);
       if (m.type === 'readSkill' && typeof m.requestId === 'string' && typeof m.id === 'string') {
         void this.webview.postMessage({ type: 'skillText', requestId: m.requestId, id: m.id, error: 'Not permitted.' } satisfies HostToDashboard);
@@ -518,6 +552,12 @@ export class DashboardHost {
         );
         break;
       }
+      case 'workAction':
+        if (typeof m.requestId === 'string') void this.workAction(m);
+        break;
+      case 'workReview':
+        if (typeof m.requestId === 'string') void this.workReview(m.requestId, m.workId);
+        break;
       case 'refreshProjects':
         void this.refreshProjects();
         break;
@@ -738,6 +778,16 @@ export function dashboardRequest(m: DashboardToHost): AccessRequest {
       return { action: 'mission.act', resource: typeof m.missionId === 'string' ? { kind: 'mission', id: m.missionId } : undefined };
     case 'pauseAll':
       return { action: 'sessions.pauseAll' };
+    case 'workReview':
+      return { action: 'work.read', resource: typeof m.workId === 'string' ? { kind: 'work', id: m.workId } : undefined };
+    // Each as heavy as what it does; anything else is a write to the work.
+    case 'workAction': {
+      const action = m.spec?.action;
+      return {
+        action: action === 'send' ? 'child.send' : action === 'stop' ? 'child.stop' : action === 'done' ? 'child.done' : action === 'retry' ? 'child.spawn' : 'work.write',
+        resource: typeof m.workId === 'string' ? { kind: 'work', id: m.workId } : undefined,
+      };
+    }
     // Opening an agent shows a conversation and starts nothing: the first
     // message does, and that is a `session.start` of its own.
     case 'openAgent':
