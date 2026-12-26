@@ -15,7 +15,8 @@ export const GUARDED_CONTROLS: Record<FreshScope, string> = {
     '#app .pbtn[data-action], #app .pbtn[data-qnav="answer"], #app button[data-inbox-ask="allow"], ' +
     '#app button[data-inbox-ask="deny"], #app button[data-inbox-ask="always"], #app button.dismiss, ' +
     '#app button[data-row-action="close"], #app button[data-row-action="dismiss"], #app button[data-row-action="pause"], ' +
-    '#app button[data-row-action="unpause"], #app button[data-row-action="resume"], #app button[data-row-action="resumeHere"], #pauseall',
+    '#app button[data-row-action="unpause"], #app button[data-row-action="resume"], #app button[data-row-action="resumeHere"], #pauseall, ' +
+    '#wbWork button[data-wp-decide]',
   conversation: '#convApp button.askbtn:not(#send):not(#adopt), #convApp #send.stop, #convApp #adopt',
 };
 

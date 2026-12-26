@@ -16,6 +16,7 @@ import type { SessionStatus } from '../shared/model';
 import { distinctLabels, parseProjectDefaults, projectDir,projectId, projectOfScope, resolveProject, type ProjectRef } from '../shared/projects';
 import { projectViews, type ProjectView, type UnfiledChild } from '../shared/projectViews';
 import type { WorkItem } from '../shared/workItems';
+import type { PanelUnfiled } from '../shared/workPanel';
 
 export const PROJECT_AGENTS_KEY = 'agentWrangler.projectAgents';
 
@@ -32,6 +33,8 @@ export interface ProjectWorkspaceDeps {
 
 export interface ProjectWorkspaces {
   views(): ProjectView[];
+  /** The children no open work record names, with the project each is in, for the work panel (#248). */
+  unfiled(): PanelUnfiled[];
   /** Store which agent a project opens. Refused unless the agent is one of the project's. */
   setDefault(project: string, agentId: string): { error?: string };
   /** The stored choice changed. */
@@ -71,12 +74,37 @@ export function createProjectWorkspaces(deps: ProjectWorkspaceDeps): ProjectWork
 
   const agentsWithProjects = () => deps.agents.list.map((a) => ({ agent: a, ref: refOfAgent(a.scope) }));
 
+  /** A child with an open work record is counted through it, never twice. */
+  const unfiledOf = (mine: ReturnType<typeof agentsWithProjects>, work: readonly WorkItem[]) => {
+    const filed = new Set(work.filter((w) => w.closeout.status === 'open').flatMap((w) => w.workers.map((k) => k.childId)));
+    return mine.flatMap(({ agent, ref }) =>
+      deps
+        .children(agent.id)
+        .filter((child) => !filed.has(child.childId))
+        .map((child) => {
+          // The child's worktree names its repository, which need not be the agent's (a Global agent's).
+          const at = fs.existsSync(child.worktree) ? place(child.worktree) : undefined;
+          return { agentId: agent.id, child, where: at ? resolveProject({ cwd: at.dir, repoRoot: at.repoRoot, home }) : ref };
+        }),
+    );
+  };
+  const running = (c: AgentChildView) => c.status === 'busy' || c.status === 'stuck';
+
   return {
+    unfiled: () =>
+      unfiledOf(agentsWithProjects(), deps.work?.() ?? []).map(({ agentId, child, where }) => ({
+        projectId: projectId(where),
+        agentId,
+        childId: child.childId,
+        key: child.key,
+        provider: child.provider,
+        branch: child.branch,
+        running: running(child),
+        needsYou: child.needsYou === true,
+      })),
     views() {
       const mine = agentsWithProjects();
       const work = deps.work?.() ?? [];
-      // A child with an open work record is counted through it, never twice.
-      const filed = new Set(work.filter((w) => w.closeout.status === 'open').flatMap((w) => w.workers.map((k) => k.childId)));
       const projects = new Map<string, ProjectRef>();
       const add = (ref: ProjectRef) => {
         const id = projectId(ref);
@@ -84,16 +112,7 @@ export function createProjectWorkspaces(deps: ProjectWorkspaceDeps): ProjectWork
         return id;
       };
       for (const { agent, ref } of mine) if (!agent.archived) add(ref);
-      const unfiled: UnfiledChild[] = [];
-      for (const { agent, ref } of mine) {
-        for (const child of deps.children(agent.id)) {
-          if (filed.has(child.childId)) continue;
-          // The child's worktree names its repository, which need not be the agent's (a Global agent's).
-          const at = fs.existsSync(child.worktree) ? place(child.worktree) : undefined;
-          const where = at ? resolveProject({ cwd: at.dir, repoRoot: at.repoRoot, home }) : ref;
-          unfiled.push({ projectId: add(where), running: child.status === 'busy' || child.status === 'stuck', needsYou: child.needsYou === true });
-        }
-      }
+      const unfiled: UnfiledChild[] = unfiledOf(mine, work).map(({ child, where }) => ({ projectId: add(where), running: running(child), needsYou: child.needsYou === true }));
       for (const w of work) {
         if (w.closeout.status !== 'open' || projects.has(w.projectId)) continue;
         // Work keeps the project it was made in, though no agent is there any more.

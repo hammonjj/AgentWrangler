@@ -20,6 +20,7 @@ import type { Disposable } from '../core/events';
 import type { KeyValueStorage } from '../core/keyValueStorage';
 import type { LaunchDefaults } from '../core/launchDefaults';
 import type { WorkStore } from '../core/workStore';
+import type { WorkPanelSource } from './workPanel';
 import { createProjectWorkspaces } from './projectWorkspaces';
 import type { SessionExecutors } from '../core/session/sessionExecutors';
 import type { SessionHandle } from '../core/session/sessionHandle';
@@ -70,6 +71,8 @@ export interface DurableAgentDeps {
   storage?: KeyValueStorage;
   /** Work records (#242), for the project counts. */
   workStore?: Pick<WorkStore, 'list' | 'onDidChange'>;
+  /** The work panel's projection and inspector (#248). */
+  workPanel?: WorkPanelSource;
   /** A session was assigned to an agent or taken off one, by hand (#201's attention records). */
   assigned?(sessionKey: string, assigned: boolean): void;
 }
@@ -172,6 +175,12 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
 
   const directory: AgentDirectory = {
     ...(workspaces ? { projects: () => workspaces.views(), setDefaultAgent: (project: string, id: string) => workspaces.setDefault(project, id) } : {}),
+    ...(workspaces && deps.workPanel
+      ? {
+          workPanel: () => deps.workPanel!.data(workspaces.unfiled(), (id) => agents.get(id)?.name),
+          workerDetail: deps.workPanel.detail,
+        }
+      : {}),
     views() {
       return orderAgents(
         agents.list.map((a) => agentView(a, factsOf, deps.children?.list(a.id) ?? [])),
