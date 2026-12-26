@@ -12,10 +12,13 @@
  * - **Backpressure.** A connection whose unsent bytes pass a ceiling is
  *   closed. Its client reconnects to a fresh snapshot rather than the server
  *   buffering a backlog it would only have to throw away.
- * - **Coalescing.** The table's snapshot (the whole table, ~85 KB) goes out
- *   at most once a second, and once every ten while the tab says it is hidden.
- *   Everything else goes straight through; a held snapshot is sent before any
- *   other table message, so their order is kept.
+ * - **Coalescing.** The table's snapshot goes out at most once a second, and
+ *   once every ten while the tab says it is hidden. Everything else goes
+ *   straight through; a held snapshot is sent before any other table message,
+ *   so their order is kept.
+ * - **Deltas.** After the first, a table goes as what changed since this
+ *   connection's last one, and a lot owed at once goes priority part first
+ *   (#246, `shared/snapshotDelta.ts`).
  * - **Liveness.** A ping every 30 s; a connection that has not answered the
  *   last one is dropped, so a phone that walked out of range does not keep its
  *   pane hosts forever.
@@ -36,6 +39,7 @@ import type { ResumeRecorder, ResumeTransport } from './resumeRecorder';
 import { snapshotBuildMs } from './snapshotTiming';
 import { processSyncBook, type SyncBook } from './syncBook';
 import { parseTraceId } from '../../shared/trace';
+import { TableSender, indexTable, indexText, type TableIndex } from '../../shared/snapshotDelta';
 import type { AttentionReport } from '../../shared/attention';
 import { createShellChannel, type ShellConversation } from './shellChannel';
 import { SHELL_PANE, WIRE_PROTOCOL, isCommandId, parseShellToHost, type AppActionName, type HostToShell } from '../../shared/shellProtocol';
@@ -213,7 +217,7 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
     /** The resume probe still waiting for its report: tables sent meanwhile are its. */
     let resumeCid: string | undefined;
 
-    const sendNow = (envelope: unknown, cid?: string): boolean => {
+    const sendNow = (envelope: unknown, cid?: string, lane?: RelayLane): boolean => {
       if (!open) return false;
       if (ws.bufferedAmount > limits.maxBufferedBytes) {
         log(`web: closing ${connectionId}: ${ws.bufferedAmount} bytes unsent`);
@@ -221,21 +225,45 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
         return false;
       }
       const line = JSON.stringify(envelope);
-      if (ws.sendWith) ws.sendWith(line, { ...classifyEnvelope(envelope, line.length), ...(cid ? { cid } : {}) });
+      if (ws.sendWith) ws.sendWith(line, { ...classifyEnvelope(envelope, line.length), ...(cid ? { cid } : {}), ...(lane ? { lane } : {}) });
       else ws.send(line);
       return true;
     };
 
-    const snapshots = new SnapshotCoalescer((envelope, original, print) => {
-      const pushed = pushedAt.get(original as object);
-      const buildMs = snapshotBuildMs((original as { body?: unknown }).body);
-      lastTable = { heldMs: pushed === undefined ? 0 : Date.now() - pushed, ...(buildMs !== undefined ? { buildMs } : {}) };
-      if (resumeCid) opts.resume?.sent(resumeCid, lastTable);
-      rev = sync.stamp('sessions', print);
-      sendNow({ ...(envelope as object), rev }, resumeCid);
-    }, limits);
+    /** What this connection has been sent of the table (#246). */
+    const table = new TableSender();
+    /** The last body digested: the coalescer digests, then sends in the same turn. */
+    let indexed: { body: object; index: TableIndex } | undefined;
+    const printTable = (envelope: unknown): string | undefined => {
+      const body = (envelope as { body?: unknown } | null)?.body;
+      if (!body || typeof body !== 'object') return undefined;
+      const index = indexTable(body);
+      indexed = { body, index };
+      return createHash('sha1').update(indexText(index)).digest('base64');
+    };
+    const snapshots = new SnapshotCoalescer(
+      (envelope, original, print) => {
+        const pushed = pushedAt.get(original as object);
+        const originalBody = (original as { body: object }).body;
+        const buildMs = snapshotBuildMs(originalBody);
+        lastTable = { heldMs: pushed === undefined ? 0 : Date.now() - pushed, ...(buildMs !== undefined ? { buildMs } : {}) };
+        if (resumeCid) opts.resume?.sent(resumeCid, lastTable);
+        rev = sync.stamp('sessions', print);
+        const e = envelope as { pane: unknown; body: Record<string, unknown> };
+        const index = indexed?.body === originalBody ? indexed.index : indexTable(originalBody);
+        indexed = undefined;
+        for (const m of table.next(e.body, index)) {
+          sendNow({ pane: e.pane, body: m.body, rev, seq: m.seq }, resumeCid, m.part === 'first' ? 'interactive' : m.part === 'rest' ? 'bulk' : undefined);
+        }
+      },
+      limits,
+      undefined,
+      printTable,
+    );
     /** When each table reached the connection. */
     const pushedAt = new WeakMap<object, number>();
+    /** The newest table the pane posted, to send again whole if the page asks (`resync`). */
+    let latestTable: unknown;
 
     const transport: EnvelopeTransport = {
       postMessage: async (msg) => {
@@ -247,6 +275,7 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
         if (m?.pane === 'dashboard') {
           if (m.body?.type === 'snapshot') {
             pushedAt.set(msg as object, Date.now());
+            latestTable = msg;
             snapshots.push(msg);
             return true;
           }
@@ -308,6 +337,12 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
       });
     };
 
+    /** The page holds nothing to build on: the next table goes whole, changed or not. */
+    const wholeTableNext = () => {
+      table.reset();
+      snapshots.invalidate();
+    };
+
     const onShell = (body: unknown) => {
       const m = parseShellToHost(body);
       if (!m) return;
@@ -334,6 +369,14 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
         snapshots.release();
         const receipt: HostToShell = { type: 'freshness', cid: m.cid, epoch: sync.epoch, rev, pending: snapshots.owes(), convRev, observedAt: Date.now() };
         sendNow({ pane: SHELL_PANE, body: receipt }, m.cid);
+        return;
+      }
+      if (m.type === 'resync') {
+        // The page could not apply a delta (#246): everything, now.
+        log(`web: ${connectionId} asked for the whole table again`);
+        wholeTableNext();
+        if (latestTable !== undefined) snapshots.push(latestTable);
+        snapshots.release();
         return;
       }
       if (m.type === 'resumeReport') {
@@ -398,7 +441,7 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
       if (cid && tracer) tracer.begin(connectionId, cid, transportKind);
       // A pane that says `ready` has just (re)drawn from nothing: it is owed the table whatever
       // the last one said.
-      if (m.pane === 'dashboard' && (m.body as { type?: unknown } | null)?.type === 'ready') snapshots.invalidate();
+      if (m.pane === 'dashboard' && (m.body as { type?: unknown } | null)?.type === 'ready') wholeTableNext();
       if (isCommandId(m.commandId)) {
         ack(m.commandId);
         if (typeof m.pane === 'string' && opts.isMutating(m.pane, m.body)) {
@@ -507,6 +550,7 @@ export class SnapshotCoalescer implements Disposable {
     private readonly send: (envelope: unknown, original: unknown, print: string | undefined) => void,
     private readonly intervals: Pick<ConnectionLimits, 'snapshotIntervalMs' | 'hiddenSnapshotIntervalMs'>,
     private readonly now: () => number = () => Date.now(),
+    private readonly print: (envelope: unknown) => string | undefined = snapshotFingerprint,
   ) {}
 
   push(envelope: unknown): void {
@@ -516,7 +560,7 @@ export class SnapshotCoalescer implements Disposable {
 
   /** A held snapshot that says something the page has not been sent. */
   owes(): boolean {
-    return this.pending !== undefined && snapshotFingerprint(this.pending) !== this.sentPrint;
+    return this.pending !== undefined && this.print(this.pending) !== this.sentPrint;
   }
 
   /** Send a held snapshot now: another table message is about to follow it. */
@@ -573,7 +617,7 @@ export class SnapshotCoalescer implements Disposable {
     this.pending = undefined;
     if (envelope === undefined) return;
     this.last = this.now();
-    const print = snapshotFingerprint(envelope);
+    const print = this.print(envelope);
     if (print !== undefined && print === this.sentPrint) {
       this.skipped++;
       return;

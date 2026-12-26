@@ -89,6 +89,11 @@ export type HostToDashboard =
       inbox?: InboxSettings;
       /** Built before the daemon's first scan finished: rows may be missing, so it is not current (#244). */
       scanning?: true;
+      /**
+       * Only the priority part is up to date (#246, `shared/snapshotDelta.ts`): the rest follows.
+       * On the first load it is also missing (ended rows, agents, jobs, folders, usage).
+       */
+      partial?: true;
     }
   /** A Jobs view request was carried out, or refused (`error`, shown in the view). `id` is the saved job. */
   | { type: 'jobResult'; requestId: string; id?: string; error?: string }

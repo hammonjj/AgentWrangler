@@ -130,7 +130,8 @@ describe('through a relay-limited connection', () => {
     });
     conns.attach(ws, ownerContext('browser', { deviceId: 'd', deviceScope: 'relay' }));
     const say = (m: unknown) => listeners.forEach((l) => l(Buffer.from(JSON.stringify(m)), false));
-    const snapshots = () => out.filter((m) => m.pane === 'dashboard' && m.body.type === 'snapshot').length;
+    /** Table messages: the first is whole, later ones are deltas (#246). */
+    const snapshots = () => out.filter((m) => m.pane === 'dashboard' && (m.body.type === 'snapshot' || m.body.type === 'snapshotDelta')).length;
     const receipts = () => out.filter((m) => m.body.type === 'freshness').map((m) => m.body as { type: string; rev: number; pending: boolean });
     return { post: (m: unknown) => post(m), say, snapshots, receipts };
   }

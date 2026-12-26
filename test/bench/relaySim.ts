@@ -222,7 +222,8 @@ async function run(s: Scenario, cpuStart: NodeJS.CpuUsage): Promise<ScenarioResu
       // The page spends `decode` before it has the message, then draws it.
       setTimeout(() => clickTrace.received(envelope), decode);
     }
-    if (envelope.pane === 'dashboard' && envelope.body?.type === 'snapshot') result.snapshotsSent++;
+    // Table messages, whole or changes (#246).
+    if (envelope.pane === 'dashboard' && (envelope.body?.type === 'snapshot' || envelope.body?.type === 'snapshotDelta')) result.snapshotsSent++;
   };
 
   // ---- the daemon's end ----

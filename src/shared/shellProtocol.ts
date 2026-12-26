@@ -155,6 +155,8 @@ export type ShellToHost =
    * (#239). `quiet`: not part of a timing trace.
    */
   | { type: 'freshnessProbe'; cid: string; quiet?: boolean }
+  /** A `snapshotDelta` did not fit what the tab holds (#246): send the table whole. */
+  | { type: 'resync' }
   /** How long this tab took to show current state (#239). Enums and numbers only. */
   | { type: 'resumeReport'; report: ResumeReport }
   /** An attention record from this tab (#201): ids, enums and durations only. Appended to a local log. */
@@ -179,6 +181,7 @@ export function parseShellToHost(body: unknown): ShellToHost | undefined {
     if (!cid) return undefined;
     return { type: 'freshnessProbe', cid, ...((body as { quiet?: unknown }).quiet === true ? { quiet: true } : {}) };
   }
+  if ((body as { type?: unknown }).type === 'resync') return { type: 'resync' };
   if ((body as { type?: unknown }).type === 'resumeReport') {
     const report = parseResumeReport((body as { report?: unknown }).report);
     return report ? { type: 'resumeReport', report } : undefined;
