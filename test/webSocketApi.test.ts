@@ -450,7 +450,8 @@ describe('snapshot coalescing', () => {
     rig.dashboardPosts[0]({ type: 'missionAck', missionId: 'm1', requestId: 'q1' });
     await until(() => c.of('dashboard', 'missionAck').length === 1, 'ack');
     const types = c.frames.filter((f) => f.pane === 'dashboard').map((f) => f.body.type);
-    expect(types).toEqual(['snapshot', 'snapshot', 'missionAck']);
+    // The first is whole; what changed since follows as a delta (#246).
+    expect(types).toEqual(['snapshot', 'snapshotDelta', 'missionAck']);
   });
 });
 
@@ -517,6 +518,23 @@ async function loadWorkbench(r: Rig, opts: { build?: string; savedKey?: string }
 }
 
 describe('the browser shim', () => {
+  it('hands the pane whole tables: the priority part, then everything, then each change put back together (#246)', async () => {
+    let title = 'before';
+    const ended = Array.from({ length: 40 }, (_, i) => ({ key: `claude:e${i}`, status: 'ended', title: 'y'.repeat(300) }));
+    rig = await startRig({ limits: { snapshotIntervalMs: 0 }, snapshot: () => ({ sessions: [{ key: KEY, status: 'busy', title }, ...ended] }) });
+    const tab = await loadWorkbench(rig);
+    const tables = () => tab.seen.dashboard.filter((m) => m.type === 'snapshot') as unknown as { partial?: boolean; sessions: { title: string }[] }[];
+    await until(() => tables().some((m) => !m.partial), 'the whole table');
+    expect(tables()[0]).toMatchObject({ partial: true, sessions: [{ title: 'before' }] });
+    expect(tables().at(-1)!.sessions).toHaveLength(41);
+    title = 'after';
+    rig.updates.fire();
+    const next = await until(() => tables().find((m) => m.sessions[0].title === 'after'), 'the change');
+    expect(next.sessions).toHaveLength(41);
+    expect(next.partial).toBeUndefined();
+    expect(tab.seen.dashboard.every((m) => m.type !== 'snapshotDelta')).toBe(true);
+  });
+
   it('killing the socket mid-stream: it reconnects and the table and the same conversation come back, without a reload', async () => {
     rig = await startRig();
     const tab = await loadWorkbench(rig, { savedKey: KEY });
@@ -709,7 +727,7 @@ describe('traffic per idle client', () => {
     }
     await new Promise((r) => setTimeout(r, (hidden ? 10_000 : 1000) / scale + 50));
     const bytes = c.socket!.bytesRead - start;
-    const snapshots = c.of('dashboard', 'snapshot').length - 1;
+    const snapshots = c.of('dashboard', 'snapshot').length + c.of('dashboard', 'snapshotDelta').length - 1;
     const snapshotBytes = JSON.stringify(c.of('dashboard', 'snapshot')[0]).length;
     c.ws.close();
     rig.conns.dispose();
@@ -738,6 +756,9 @@ describe('traffic per idle client', () => {
     expect(after.snapshots).toBeLessThanOrEqual(12);
     expect(hidden.snapshots).toBeLessThanOrEqual(2);
     expect(deflateOnly.bytes).toBeLessThan(before.bytes / 3);
-    expect(after.bytes).toBeLessThan(before.bytes / 10);
+    // Against what 40 updates cost when each was the whole table: deltas (#246) are what is left.
+    const whole = before.snapshotBytes * 40;
+    expect(before.bytes).toBeLessThan(whole / 20);
+    expect(after.bytes).toBeLessThan(before.bytes / 3);
   }, 30_000);
 });

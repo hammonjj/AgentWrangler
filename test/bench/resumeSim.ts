@@ -16,6 +16,7 @@ import { noteSnapshotBuild } from '../../src/core/web/snapshotTiming';
 import { RELAY_CONNECTION_LIMITS } from '../../src/app/webWorkbench';
 import { RelaySocket } from '../../src/remote/relay/virtualSocket';
 import { RELAY_BATCH_MS, RELAY_RESUME_PROBE_MS, shouldProbeOnResume } from '../../src/shared/relay';
+import { TableReceiver } from '../../src/shared/snapshotDelta';
 import { FreshnessTracker, type Receipt } from '../../src/webview/common/freshness';
 import { ResumeTrace } from '../../src/webview/common/resumeTrace';
 import { PROFILES, sealedBytes, type NetProfile } from './relaySim';
@@ -126,6 +127,7 @@ async function run(spec: ResumeScenarioSpec, seed: number): Promise<ResumeRecord
   let live = false;
   let socket: { toDaemon(line: string): void; die(): void } | undefined;
   let lastHeard = Date.now();
+  const table = new TableReceiver();
   const trace = new ResumeTrace({
     now: () => Date.now() - pageStart,
     wall: () => Date.now(),
@@ -179,10 +181,18 @@ async function run(spec: ResumeScenarioSpec, seed: number): Promise<ResumeRecord
   const pageReceives = (line: string) => {
     lastHeard = Date.now();
     freshness.frame();
-    const envelope = JSON.parse(line) as { pane?: string; rev?: number; body?: { type?: string; cid?: string; rev?: number; pending?: boolean; epoch?: string } };
-    if (envelope.pane === 'dashboard' && envelope.body?.type === 'snapshot') freshness.snapshot(envelope.rev);
+    let envelope = JSON.parse(line) as { pane?: string; rev?: number; seq?: number; body?: { type?: string; partial?: boolean; cid?: string; rev?: number; pending?: boolean; epoch?: string } };
+    // The table is put back together first, as the web shim does (#246).
+    if (envelope.pane === 'dashboard' && (envelope.body?.type === 'snapshot' || envelope.body?.type === 'snapshotDelta')) {
+      const r = table.receive(envelope.body, envelope.seq);
+      if (r.kind !== 'table') return;
+      envelope = { ...envelope, body: { ...r.body, type: 'snapshot' } };
+      if (r.partial) return void freshness.priority(envelope.rev);
+      freshness.snapshot(envelope.rev);
+    }
     if (envelope.pane === 'shell' && envelope.body?.type === 'hello') {
       live = true;
+      table.connected();
       freshness.connected(envelope.body.epoch);
       trace.live();
       socket?.toDaemon(JSON.stringify({ pane: 'dashboard', commandId: `r${Date.now()}`, body: { type: 'ready' } }));

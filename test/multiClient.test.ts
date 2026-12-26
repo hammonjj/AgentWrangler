@@ -25,6 +25,7 @@ import { createApprovalActions, pendingPermissions } from '../src/app/approvals'
 import type { BlockPatch, ConvBlock } from '../src/shared/conversation';
 import type { AgentSession } from '../src/shared/model';
 import { SHELL_PANE } from '../src/shared/shellProtocol';
+import { TableReceiver } from '../src/shared/snapshotDelta';
 import type { SessionActions } from '../src/ui/actions';
 import { DashboardHost, type RunnerOwnership } from '../src/ui/dashboardHost';
 import { ConversationHost } from '../src/ui/conversation/conversationHost';
@@ -367,9 +368,17 @@ class Tab {
     return this.frames.filter((f) => f.pane === pane && f.body.type === type).map((f) => f.body);
   }
 
-  /** The table as it stands now. */
+  /** The table as it stands now: put back together from what was sent, as the web shim does (#246). */
   snapshot(): { sessions: Row[] } | undefined {
-    return this.of('dashboard', 'snapshot').at(-1) as never;
+    const table = new TableReceiver();
+    let now: unknown;
+    for (const f of this.frames as (Frame & { seq?: number })[]) {
+      if (f.pane !== 'dashboard' || (f.body.type !== 'snapshot' && f.body.type !== 'snapshotDelta')) continue;
+      const r = table.receive(f.body, f.seq);
+      if (r.kind === 'resync') throw new Error('a delta did not fit');
+      if (r.kind === 'table') now = r.body;
+    }
+    return now as { sessions: Row[] } | undefined;
   }
   row(key: string): Row | undefined {
     return this.snapshot()?.sessions.find((s) => s.key === key);

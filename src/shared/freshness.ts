@@ -16,8 +16,12 @@ import type { SyncStamp } from './sync';
  */
 export type FreshState = 'loading' | 'validating' | 'live' | 'offline' | 'unavailable';
 
-/** What a page can hold a confirmed or unconfirmed copy of. */
-export type FreshScope = 'sessions' | 'conversation';
+/**
+ * What a page can hold a confirmed or unconfirmed copy of. `priority` is the part of the table
+ * that arrives first (#246): live rows, projects and attention. It carries the table's revision,
+ * and is current no later than `sessions`, which is all of it.
+ */
+export type FreshScope = 'priority' | 'sessions' | 'conversation';
 
 export interface FreshView {
   state: FreshState;
@@ -53,8 +57,10 @@ export function freshnessLabel(view: FreshView, now: number): { state: string; a
   return { state: STATE_WORDS[view.state], age };
 }
 
-/** A row action that answers an ask or ends, stops or restarts an agent. */
-const GUARDED_ROW_ACTIONS: readonly string[] = ['allow', 'deny', 'always', 'close', 'dismiss', 'pause', 'unpause', 'resume', 'resumeHere'];
+/** A row action that answers an ask or ends or stops a live agent: its row is in the priority part. */
+const GUARDED_LIVE_ACTIONS: readonly string[] = ['allow', 'deny', 'always', 'close', 'dismiss', 'pause', 'unpause'];
+/** A row action on an ended row, which arrives with the rest of the table. */
+const GUARDED_ENDED_ACTIONS: readonly string[] = ['resume', 'resumeHere'];
 
 /**
  * The state a pane message must be acting on current knowledge of, or undefined
@@ -67,8 +73,9 @@ export function guardedScope(pane: unknown, body: unknown): FreshScope | undefin
   const m = (body && typeof body === 'object' ? body : {}) as { type?: unknown; action?: unknown };
   const action = typeof m.action === 'string' ? m.action : '';
   if (pane === 'dashboard') {
-    if (m.type === 'action') return GUARDED_ROW_ACTIONS.includes(action) ? 'sessions' : undefined;
-    return m.type === 'answerQuestion' || m.type === 'pauseAll' || m.type === 'mission' || m.type === 'deleteAgent' ? 'sessions' : undefined;
+    if (m.type === 'action') return GUARDED_LIVE_ACTIONS.includes(action) ? 'priority' : GUARDED_ENDED_ACTIONS.includes(action) ? 'sessions' : undefined;
+    if (m.type === 'answerQuestion' || m.type === 'pauseAll') return 'priority';
+    return m.type === 'mission' || m.type === 'deleteAgent' ? 'sessions' : undefined;
   }
   if (pane !== 'conversation') return undefined;
   switch (m.type) {

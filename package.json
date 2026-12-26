@@ -19,6 +19,7 @@
     "test": "vitest run",
     "bench:relay": "RELAY_BENCH_REPORT=1 vitest run test/relayBenchmark.report.test.ts",
     "bench:resume": "RESUME_BENCH_REPORT=1 vitest run test/resumeBenchmark.report.test.ts",
+    "bench:snapshot": "SNAPSHOT_BENCH_REPORT=1 vitest run test/snapshotBenchmark.report.test.ts",
     "bench:analytics": "esbuild scripts/bench-analytics.ts --bundle --platform=node --log-level=warning --outfile=/tmp/aw-bench-analytics.cjs && node --expose-gc /tmp/aw-bench-analytics.cjs",
     "test:supabase": "sh scripts/test-supabase.sh",
     "test:integration":"vitest run test/sessionHost.integration.test.ts test/sessionLifecycle.integration.test.ts test/sessionHostRecovery.integration.test.ts",

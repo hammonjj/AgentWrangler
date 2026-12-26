@@ -242,7 +242,7 @@ guards commands, not rendering.
 | Wire | Carries |
 |---|---|
 | `hello` | the `epoch` |
-| table envelope | `rev`, the `sessions` revision (rows, projects and pending approvals) |
+| table envelope | `rev`, the `sessions` revision (rows, projects and pending approvals); `seq`, this connection's table message number |
 | conversation envelope | `rev`, a number per connection (not a revision) |
 | `freshnessProbe {cid, quiet?}` → `freshness` | `epoch`, `rev` last sent, `pending`, `convRev`, `observedAt` |
 
@@ -269,7 +269,21 @@ Sync on foreground (#244):
 | Conversation that is gone | After 10 s (and the scan) the daemon sends `missing`; the badge says "Conversation gone" and its actions stay refused |
 
 The relay loader's own 5 s probe (#189) is unchanged; the page's usually fires first. New
-projections (#242, #246) add a scope and stamp it the same way.
+projections add a scope and stamp it the same way.
+
+Priority and incremental table updates (#246, `src/shared/snapshotDelta.ts`):
+
+| Rule | Detail |
+|---|---|
+| First table | A whole `snapshot`: on a new connection, a pane's `ready`, or a `{type: 'resync'}` |
+| Later tables | `snapshotDelta`: changed sections, and field changes of rows, agents, jobs, workspaces and projects by id. It is against what *that connection* was last sent. The daemon keeps no history and replays nothing |
+| Gap | `seq` jumps: the page marks the table not current, asks `resync`, and gets a whole table. A repeated `seq` is ignored. A new socket or a daemon restart starts from a whole table |
+| Priority first | When the rest is 8 KB of JSON or more: a `partial: true` message first (rows not ended, approvals, projects, hooks, Inbox; lane `interactive`), then the rest (lane `bulk`) |
+| Scope `priority` | Carries the table's revision. It is current after the first message. `sessions` is current only after the rest |
+| What needs it | The project view, and allow, deny, always, close, dismiss, pause, unpause, answer and pause-all. Resume, mission and agent deletion need `sessions` |
+| Who sees a partial table | The project, sessions and Inbox views. Other views on a first load wait for the whole table |
+
+The webshim rebuilds whole tables, so the panes still read ordinary `snapshot` messages.
 
 ## 9. Storage and migration
 
@@ -344,7 +358,7 @@ the others can take it early. #240 can start against `projectViews` with no work
 - Persistence, control methods, CLI, UI and any change to how children run.
 - Autonomy, budget, concurrency and merge policy (#249).
 - Which events wake an agent, batching, cooldowns, follow-through (#247).
-- Client freshness states and stamp comparison (#241), deltas (#246).
+- Client freshness states and stamp comparison (#241), deltas (#246). Both are built (§8).
 - Worker steering and cancel commands (#252): they are actions; their results are the events here.
 - Plans, task graphs, routing, reviewers, several owners per item, ownership transfer.
 - Re-linking a moved repository; more than one repository per project.

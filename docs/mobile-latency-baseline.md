@@ -133,6 +133,26 @@ first, which would add to every relay reconnect.
 
 Suspected delays 2 and 4 below are addressed, and delay 1 now waits 2 s rather than 5 s.
 
+### Table payloads (#246), SIMULATED with synthetic fleets
+
+`npm run bench:snapshot`. The daemon's real connection code on invented fleets, on one Mac. No
+network, device or render is measured. *Before* is `a385558`. Sizes are KB of one connection's
+table messages, JSON / deflated.
+
+| Fleet (live, ended rows) | Connect, before | Connect, after | First message, after | One update, before | One update, after (deflated) |
+|---|---|---|---|---|---|
+| Small (5, 10) | 45.0 / 9.8 | 45.7 / 10.6 | deflated 2.0 | 45.0 / 9.8 | 0.16 to 0.49 |
+| Typical (12, 30) | 138.7 / 27.9 | 140.2 / 29.2 | deflated 3.6 | 138.7 / 27.9 | 0.16 to 1.14 |
+| Large (30, 150) | 493.2 / 96.3 | 500.2 / 101.6 | deflated 8.0 | 493.2 / 96.3 | 0.16 to 3.36 |
+
+- An update is one row's activity, status or usage, an agent turn, or a job run.
+- A whole connect costs 1 to 5 % more bytes. Only the order improves: the priority message comes first.
+- Daemon time per update, typical fleet, p50 / p95 ms: 0.38 to 0.40 / 0.51 to 0.61 before,
+  0.30 to 0.38 / 0.55 to 0.68 after. Connect: 0.57 / 0.82 before, 0.78 / 1.05 after.
+  Table build time on real services is unchanged by this and not measured.
+- The benchmarks do not model bandwidth, so they show no first-load gain from the order.
+- `bench:resume` rows are unchanged within noise. Its tables are too small to be split.
+
 ## Largest suspected delays
 
 From reading the code and the simulation above. **All unconfirmed on a device.**
