@@ -1020,6 +1020,12 @@ cleans up itself. No proposal, Accept or Finish step. The design and its rules a
   that reply. A report is a claim, not verification, and takes effect when its turn ends.
 - **Guidance.** Durable agents are told how to use `aw child` instead of `aw delegate`. Other
   conversations keep the delegation guidance for now (missions go in #199).
+- **Limits** (#249), per agent, under Preferences → Agents and status → Agent policies. By default an
+  agent may have two children working at once and two retries on one work item, starts nothing new at
+  90% of the plan window or while agents are paused, asks you before anything is merged, and may not
+  discard unmerged work. A request over a limit is refused with the reason and nothing is queued or
+  stopped. These bind `aw child` and `aw work` only: the agent's shell can still merge or push, so
+  the merge rule is an instruction. Details: `docs/plans/project-workspaces.md` §12.
 
 ## Agent mission control
 

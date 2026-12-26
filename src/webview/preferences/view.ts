@@ -21,7 +21,8 @@ import { settingGroups, SETTINGS, type SettingSpec } from '../../shared/settings
 import { orchestrationTabTarget } from '../../shared/orchestration/orchestrationTabs';
 import { ORCHESTRATION_GROUP, consumeWritePending, onRoutingResult, onTierListResult, onWriteResult, openOrchestrationTab, renderOrchestration, setLocalEndpointResult, clearEndpointPending } from './orchestration';
 import { WEB_DEVICES_GROUP, createWebDevicesBlock, setWebDevices } from './webDevices';
-import { MISSION_GRANTS_GROUP, createMissionGrantsBlock, setMissionGrants } from './missionGrants';
+import { AGENT_POLICIES_GROUP, createAgentPoliciesBlock, setAgentPolicies } from './agentPolicies';
+import { MISSION_GRANTS_GROUP,createMissionGrantsBlock, setMissionGrants } from './missionGrants';
 import { QUICK_REPLIES_GROUP, createQuickRepliesBlock, setQuickReplies } from './quickReplies';
 
 /** What carries this view's messages. */
@@ -582,6 +583,8 @@ function render(): void {
     }
     // The browser devices (#137), after the settings that let them in.
     if (group === WEB_DEVICES_GROUP) section.appendChild(createWebDevicesBlock(post));
+    // What each durable agent may do on its own (#249).
+    if (group === AGENT_POLICIES_GROUP) section.appendChild(createAgentPoliciesBlock(post));
     // Agent mission control: one switch per durable agent, off by default.
     if (group === MISSION_GRANTS_GROUP) section.appendChild(createMissionGrantsBlock(post));
     // The conversation pane's reply chips (#231): a list, so a block of its own.
@@ -656,6 +659,10 @@ function onHostMessage(message: HostToPreferences | undefined): void {
   }
   if (message.type === 'missionGrants') {
     setMissionGrants(message.agents ?? [], message.error);
+    return;
+  }
+  if (message.type === 'agentPolicies') {
+    setAgentPolicies(message.agents ?? [], message.error);
     return;
   }
   if (message.type === 'quickReplies') {
