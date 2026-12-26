@@ -11,7 +11,8 @@
  * No Node or DOM imports: the server and the browser shim both use it.
  */
 
-import { parseTraceReport, type TraceReport } from './trace';
+import { parseTraceId, parseTraceReport, type TraceReport } from './trace';
+import { parseResumeReport, type ResumeReport } from './resumeTrace';
 import { parseAttentionReport, type AttentionReport } from './attention';
 
 export const SHELL_PANE = 'shell';
@@ -73,6 +74,11 @@ export type HostToShell =
    * hides the conversation (a phone) can bring it forward.
    */
   | { type: 'navigate'; target: 'conversation' | 'workbench'; key?: string }
+  /**
+   * The answer to `freshnessProbe` (#239): the table revision last sent on this connection, and
+   * whether a different one is still waiting to go.
+   */
+  | { type: 'freshness'; cid: string; rev: number; pending: boolean }
   /**
    * The server's half of the handshake (#128), sent first on every connection.
    * A `build` other than the page's means the page is stale (left open across
@@ -142,6 +148,10 @@ export type ShellToHost =
   | { type: 'visibility'; hidden: boolean; /** The table's pane is on screen (#191). Absent from an older page. */ table?: boolean }
   /** What a row click cost in this tab, once the conversation rendered (#190). Ids and numbers only. */
   | ({ type: 'trace' } & TraceReport)
+  /** A tab just loaded, returned or reconnected asks what it is still owed, to time it (#239). */
+  | { type: 'freshnessProbe'; cid: string }
+  /** How long this tab took to show current state (#239). Enums and numbers only. */
+  | { type: 'resumeReport'; report: ResumeReport }
   /** An attention record from this tab (#201): ids, enums and durations only. Appended to a local log. */
   | { type: 'attention'; report: AttentionReport }
   /** The tab is back after its previous socket closed: why it closed, and how long it was down. For the log only. */
@@ -158,6 +168,14 @@ export function parseShellToHost(body: unknown): ShellToHost | undefined {
   if ((body as { type?: unknown }).type === 'trace') {
     const report = parseTraceReport(body);
     return report ? { type: 'trace', ...report } : undefined;
+  }
+  if ((body as { type?: unknown }).type === 'freshnessProbe') {
+    const cid = parseTraceId((body as { cid?: unknown }).cid);
+    return cid ? { type: 'freshnessProbe', cid } : undefined;
+  }
+  if ((body as { type?: unknown }).type === 'resumeReport') {
+    const report = parseResumeReport((body as { report?: unknown }).report);
+    return report ? { type: 'resumeReport', report } : undefined;
   }
   if ((body as { type?: unknown }).type === 'attention') {
     const report = parseAttentionReport((body as { report?: unknown }).report);

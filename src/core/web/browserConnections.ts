@@ -32,6 +32,8 @@ import type { ClientRegistry } from '../clients';
 import type { HostShell } from '../../host/hostServices';
 import { CommandResults } from './commandResults';
 import type { InteractionTracer } from './interactionTrace';
+import type { ResumeRecorder, ResumeTransport } from './resumeRecorder';
+import { snapshotBuildMs } from './snapshotTiming';
 import { parseTraceId } from '../../shared/trace';
 import type { AttentionReport } from '../../shared/attention';
 import { createShellChannel, type ShellConversation } from './shellChannel';
@@ -149,6 +151,8 @@ export interface BrowserConnectionsOptions {
   limits?: Partial<ConnectionLimits>;
   /** Times a row click end to end (#190). Absent: nothing is traced. */
   tracer?: InteractionTracer;
+  /** Times a tab's load or return to current state (#239). Absent: probes are still answered. */
+  resume?: ResumeRecorder;
   /** An attention report from a tab (#201), parsed, with who sent it. The callee authorises it. */
   attention?(report: AttentionReport, context: RequestContext): void;
   /** A connection closed (#202: its tab no longer counts towards presence). */
@@ -196,6 +200,12 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
 
     const tracer = opts.tracer;
     const transportKind = device.deviceScope === 'relay' ? 'relay' : 'lan';
+    const resumeTransport: ResumeTransport = device.deviceScope === 'relay' ? 'relay' : device.deviceScope === 'loopback' ? 'loopback' : 'lan';
+    /** The table's revision on this connection, and what the last one cost (#239). */
+    let rev = 0;
+    let lastTable: { buildMs?: number; heldMs: number } | undefined;
+    /** The resume probe still waiting for its report: tables sent meanwhile are its. */
+    let resumeCid: string | undefined;
 
     const sendNow = (envelope: unknown, cid?: string): boolean => {
       if (!open) return false;
@@ -210,7 +220,15 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
       return true;
     };
 
-    const snapshots = new SnapshotCoalescer(sendNow, limits);
+    const snapshots = new SnapshotCoalescer((envelope, original) => {
+      const pushed = pushedAt.get(original as object);
+      const buildMs = snapshotBuildMs((original as { body?: unknown }).body);
+      lastTable = { heldMs: pushed === undefined ? 0 : Date.now() - pushed, ...(buildMs !== undefined ? { buildMs } : {}) };
+      if (resumeCid) opts.resume?.sent(resumeCid, lastTable);
+      sendNow({ ...(envelope as object), rev: ++rev }, resumeCid);
+    }, limits);
+    /** When each table reached the connection. */
+    const pushedAt = new WeakMap<object, number>();
 
     const transport: EnvelopeTransport = {
       postMessage: async (msg) => {
@@ -221,6 +239,7 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
         const m = msg as { pane?: unknown; body?: { type?: unknown } } | undefined;
         if (m?.pane === 'dashboard') {
           if (m.body?.type === 'snapshot') {
+            pushedAt.set(msg as object, Date.now());
             snapshots.push(msg);
             return true;
           }
@@ -295,6 +314,17 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
         // phone showing a conversation has no use for table snapshots (#191). `table` absent is
         // an older page, which has the table wherever it has the tab.
         snapshots.setHidden(m.hidden || m.table === false);
+        return;
+      }
+      if (m.type === 'freshnessProbe') {
+        resumeCid = m.cid;
+        opts.resume?.probe(m.cid, lastTable ?? {});
+        sendNow({ pane: SHELL_PANE, body: { type: 'freshness', cid: m.cid, rev, pending: snapshots.owes() } satisfies HostToShell }, m.cid);
+        return;
+      }
+      if (m.type === 'resumeReport') {
+        opts.resume?.complete(resumeTransport, m.report);
+        if (resumeCid === m.report.cid) resumeCid = undefined;
         return;
       }
       if (m.type === 'trace') {
@@ -459,7 +489,8 @@ export class SnapshotCoalescer implements Disposable {
   skipped = 0;
 
   constructor(
-    private readonly send: (envelope: unknown) => void,
+    /** `original` is what was pushed, when `envelope` is a restamped copy of it. */
+    private readonly send: (envelope: unknown, original: unknown) => void,
     private readonly intervals: Pick<ConnectionLimits, 'snapshotIntervalMs' | 'hiddenSnapshotIntervalMs'>,
     private readonly now: () => number = () => Date.now(),
   ) {}
@@ -467,6 +498,11 @@ export class SnapshotCoalescer implements Disposable {
   push(envelope: unknown): void {
     this.pending = envelope;
     this.schedule();
+  }
+
+  /** A held snapshot that says something the page has not been sent. */
+  owes(): boolean {
+    return this.pending !== undefined && snapshotFingerprint(this.pending) !== this.sentPrint;
   }
 
   /** Send a held snapshot now: another table message is about to follow it. */
@@ -524,7 +560,7 @@ export class SnapshotCoalescer implements Disposable {
       return;
     }
     this.sentPrint = print;
-    this.send(delayed ? restamp(envelope) : envelope);
+    this.send(delayed ? restamp(envelope) : envelope, envelope);
   }
 }
 

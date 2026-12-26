@@ -54,6 +54,9 @@ import { holdStartupTap, noteNoticeTap, noticeParamOf, onNoticeTap } from '../co
 import { MAX_1009_CLOSES, MAX_ASSEMBLED_CHARS, envelopeLabel, mb, oversizedResends, splitLine } from '../../shared/wireParts';
 import { REAUTH_STORAGE_KEY, REAUTH_TOKEN_PATH } from '../../shared/webReauth';
 import { ClickTrace } from '../common/clickTrace';
+import { ResumeTrace } from '../common/resumeTrace';
+import { takeBootMarks } from '../common/bootMark';
+import type { ResumeReport, ResumeSurface } from '../../shared/resumeTrace';
 import { AttentionTrace, routeOfHash } from '../common/attentionTrace';
 import { onHandoffShown, onInboxAction, onInboxFilter, onInboxNext, onOpenCause, onRowPeek } from '../common/attentionCause';
 import { rememberedHome } from '../common/homeRoute';
@@ -132,12 +135,14 @@ let tooBigCloses = 0;
 
 function connect(): void {
   retryTimer = undefined;
+  resumeTrace.socketStart();
   const ws = openSocket();
   socket = ws;
   let opened = false;
   ws.addEventListener('open', () => {
     opened = true;
     failedOpens = 0;
+    resumeTrace.socketOpen();
     sendRaw({ pane: SHELL_PANE, body: { type: 'hello', protocol: WIRE_PROTOCOL, build: BUILD } });
   });
   ws.addEventListener('message', (event) => {
@@ -160,6 +165,7 @@ function connect(): void {
     socket = undefined;
     live = false;
     clickTrace.reset();
+    resumeTrace.socketClosed(typeof document !== 'undefined' && !document.hidden);
     if (!opened) failedOpens++;
     scheduleReconnect();
   });
@@ -265,6 +271,9 @@ function onHello(protocol: number, build: string): void {
     return;
   }
   live = true;
+  // Before anything else is said, so the daemon puts the table it sends next down to this trace.
+  resumeTrace.live();
+  flushResumeReports();
   // A socket that opens only to be closed for a message too big is not a recovery: keep backing off.
   if (tooBigCloses === 0) attempt = 0;
   keepRecoveryToken();
@@ -316,11 +325,16 @@ function onFrame(data: string): void {
       if (tooBigCloses > 0 && oversizedResends(unacked).length === 0) tooBigCloses = 0;
       return;
     }
+    if (body?.type === 'freshness') {
+      resumeTrace.freshness(body.cid, body.rev, body.pending);
+      return;
+    }
     // Notices and host views are this shim's; prompts, toasts and navigation
     // are the app shell's, delivered as pane traffic is.
     if (onShell(body)) return;
   }
   clickTrace.received(message);
+  resumeTrace.received(message);
   attentionTrace.incoming(message);
   // Same delivery as the preload: a `message` event on the window, which is
   // what `paneApi.onMessage` listens for. Same-origin target, not `*`.
@@ -345,6 +359,98 @@ const clickTrace = new ClickTrace({
   report: (report) => sendShell({ type: 'trace', ...report }),
   reconnects: () => reconnectCount,
 });
+
+// ---- load and resume timing (#239; `docs/mobile-latency-baseline.md`) ----
+
+/** Reports waiting for a live socket, and across a page the phone throws away. Enums and numbers only. */
+const RESUME_QUEUE_KEY = 'aw.resume.queue';
+const MAX_RESUME_QUEUE = 10;
+/** The build this browser last loaded, to tell a load after an update from an ordinary one. */
+const LAST_BUILD_KEY = 'aw.resume.build';
+
+function queuedResumeReports(): ResumeReport[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RESUME_QUEUE_KEY) ?? '[]') as unknown;
+    return Array.isArray(raw) ? (raw as ResumeReport[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function flushResumeReports(): void {
+  if (!live) return;
+  const queued = queuedResumeReports();
+  if (queued.length === 0) return;
+  try {
+    localStorage.removeItem(RESUME_QUEUE_KEY);
+  } catch {
+    return;
+  }
+  for (const report of queued) sendShell({ type: 'resumeReport', report });
+}
+
+function surfaceNow(): ResumeSurface {
+  if (typeof document === 'undefined' || !document.body?.classList || tableShownForClasses(document.body.classList)) return 'table';
+  return parseRoute(location.hash).kind === 'conversation' ? 'conversation' : 'other';
+}
+
+/** After the event's own handlers, then a frame, then a task: what was changed is on the screen. */
+const afterPaint = (run: () => void) =>
+  void setTimeout(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => setTimeout(run, 0)) : run()), 0);
+
+const resumeTrace = new ResumeTrace({
+  now: () => performance.now(),
+  wall: () => Date.now(),
+  afterPaint,
+  later: (run, ms) => {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
+  probe: (cid) => {
+    if (!live || socket?.readyState !== WebSocket.OPEN) return false;
+    sendRaw({ pane: SHELL_PANE, body: { type: 'freshnessProbe', cid } satisfies ShellToHost });
+    return true;
+  },
+  // A trace that ended fresh has just proved the link, so it and anything queued go now. One
+  // that did not may be on a link that looks open and is dead, where a send is lost without a
+  // word: it waits for the next handshake or the next fresh one, so slow samples are not dropped.
+  report: (report) => {
+    try {
+      localStorage.setItem(RESUME_QUEUE_KEY, JSON.stringify([...queuedResumeReports(), report].slice(-MAX_RESUME_QUEUE)));
+    } catch {
+      // Private browsing or a full quota: sent now or not at all.
+      if (live) sendShell({ type: 'resumeReport', report });
+      return;
+    }
+    if (report.outcome === 'fresh') flushResumeReports();
+  },
+  surface: surfaceNow,
+  form: () => (window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600 ? 'phone' : 'desktop'),
+  standalone: () =>
+    window.matchMedia?.('(display-mode: standalone)').matches === true || (navigator as { standalone?: boolean }).standalone === true,
+});
+
+if (!document.hidden) {
+  let lastBuild: string | null = null;
+  try {
+    lastBuild = localStorage.getItem(LAST_BUILD_KEY);
+    localStorage.setItem(LAST_BUILD_KEY, BUILD);
+  } catch {
+    // Without storage every load reads as the first.
+  }
+  resumeTrace.cold(!lastBuild ? 'first' : lastBuild === BUILD ? 'same' : 'new', relaySocket ? undefined : 'http');
+}
+// The relay loader's marks from before this script ran, and its connection's from now on.
+takeBootMarks((mark) => resumeTrace.external(mark));
+// Capture, so the trace has started before the handlers that probe and reconnect run.
+document.addEventListener('visibilitychange', () => (document.hidden ? resumeTrace.away() : resumeTrace.back('visibilitychange', live)), true);
+document.addEventListener('freeze', () => resumeTrace.away(), true);
+document.addEventListener('resume', () => resumeTrace.back('resume', live), true);
+window.addEventListener('pagehide', () => resumeTrace.away(), true);
+window.addEventListener('pageshow', () => resumeTrace.back('pageshow', live), true);
+window.addEventListener('focus', () => resumeTrace.back('focus', live), true);
+window.addEventListener('offline', () => resumeTrace.away(), true);
+window.addEventListener('online', () => resumeTrace.back('online', live), true);
 
 /** How sessions get noticed and handled in this tab (#201); ids, enums and durations go to the daemon. */
 const attentionTrace = new AttentionTrace({
@@ -585,6 +691,7 @@ const host: Bridge = {
   remote: true,
   postMessage(original) {
     const message = clickTrace.stamp(original);
+    if ((original as { body?: { type?: unknown } } | null)?.body?.type === 'ready') resumeTrace.shellReady();
     attentionTrace.outgoing(message);
     const line = JSON.stringify(message);
     const label = envelopeLabel(message);

@@ -83,7 +83,7 @@ export type Command =
    * (default now). `compare` (#202): an earlier `--json` report to compare with, `true` for the
    * default baseline path. `snapshot`: also write the `--json` summary to the snapshots folder.
    */
-  | { kind: 'metrics'; what: 'attention'; sinceMs: number; json: boolean; untilMs?: number; compare?: string | true; snapshot?: true }
+  | { kind: 'metrics'; what: 'attention' | 'resume'; sinceMs: number; json: boolean; untilMs?: number; compare?: string | true; snapshot?: true }
   /** `aw doctor` (#236): what AW holds and what may have leaked. Read-only, from the data folder. */
   | { kind: 'doctor'; json: boolean }
   /**
@@ -208,6 +208,9 @@ Usage:
                                                 (default: attention/snapshots/baseline.json)
                             --snapshot          also keep the --json summary in
                                                 attention/snapshots/YYYY-MM-DD.json (never pruned)
+  aw metrics resume [--since 7d] [--json]
+                            how long tabs took to show current state after a page load, a return
+                            or a dropped link: p50/p95 by scenario with sample counts
 
 <id> is a session id, a unique prefix of one (4+ characters), or a key like claude:<id>.
 --json prints the raw result for status, sessions, session, projects, delegate, task, tasks, missions, mission, rename, review, unread, snooze, park, unpark and web devices.
@@ -615,7 +618,16 @@ const DEFAULT_METRICS_SINCE = '7d';
 function parseMetrics(tail: readonly string[]): Command | { error: string } {
   if (tail.includes('--help') || tail.includes('-h')) return { kind: 'help' };
   const [what, ...rest] = tail;
-  if (what !== 'attention') return { error: 'aw metrics: which? (aw metrics attention [--since 7d] [--json])' };
+  if (what === 'resume') {
+    const parsed = parseMetrics(['attention', ...rest]);
+    if ('error' in parsed) return { error: parsed.error.replace('aw metrics attention', 'aw metrics resume') };
+    if (parsed.kind !== 'metrics') return parsed;
+    if (parsed.untilMs !== undefined || parsed.compare !== undefined || parsed.snapshot) {
+      return { error: 'aw metrics resume takes only --since and --json' };
+    }
+    return { ...parsed, what: 'resume' };
+  }
+  if (what !== 'attention') return { error: 'aw metrics: which? (aw metrics attention|resume [--since 7d] [--json])' };
   let since = DEFAULT_METRICS_SINCE;
   let json = false;
   let untilMs: number | undefined;
