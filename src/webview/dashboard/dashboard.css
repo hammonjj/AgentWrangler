@@ -3348,3 +3348,38 @@ dialog.aw-shortcuts .ibtn.quiet { background: transparent; color: var(--vscode-d
 }
 #app .skills .sk-btn.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 #app .skills .sk-btn:disabled { cursor: default; opacity: 0.5; }
+
+/* ---- the project rail (#240): narrow by design, so it needs no narrow form ---- */
+#app .pj { display: flex; flex-direction: column; gap: 4px; padding: 4px 2px; min-width: 0; }
+#app .pj ul { list-style: none; margin: 0; padding: 0; }
+#app .pj .pj-list { display: flex; flex-direction: column; gap: 8px; }
+#app .pj .pj-project { padding: 4px; border: 1px solid transparent; border-radius: 4px; }
+#app .pj .pj-project.selected { border-color: var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
+#app .pj a { color: var(--vscode-foreground); text-decoration: none; border-radius: 3px; }
+#app .pj a:hover { background: var(--vscode-list-hoverBackground); }
+#app .pj a:focus-visible,
+#app .pj button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+#app .pj a[aria-current='page'] {
+  background: var(--vscode-list-activeSelectionBackground, rgba(128, 128, 128, 0.25));
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
+#app .pj .pj-name { display: block; padding: 3px 6px; font-weight: 600; overflow-wrap: anywhere; }
+#app .pj .pj-counts { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 0 6px 2px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+#app .pj .pj-count.asks { color: var(--aw-blocked); }
+#app .pj .pj-agentrow { display: flex; align-items: stretch; gap: 2px; }
+#app .pj .pj-agent { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 6px 3px 14px; }
+#app .pj .pj-agentname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#app .pj .pj-avail { flex: 0 0 auto; font-size: 0.82em; color: var(--vscode-descriptionForeground); }
+#app .pj .av-needs-you,
+#app .pj .av-missing { color: var(--aw-blocked); }
+#app .pj .pj-default { flex: 0 0 auto; min-width: 26px; border: 0; background: transparent; color: var(--vscode-descriptionForeground); font: inherit; cursor: pointer; border-radius: 3px; }
+#app .pj .pj-default.on { color: var(--vscode-foreground); }
+#app .pj .pj-note { margin: 0; padding: 2px 6px; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+#app .pj .pj-manage { align-self: flex-start; padding: 3px 6px; font-size: 0.9em; color: var(--vscode-textLink-foreground); }
+@media (pointer: coarse) {
+  #app .pj .pj-name,
+  #app .pj .pj-agent,
+  #app .pj .pj-manage { min-height: 44px; display: flex; align-items: center; }
+  #app .pj .pj-agent { justify-content: space-between; }
+  #app .pj .pj-default { min-width: 44px; }
+}

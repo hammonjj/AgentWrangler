@@ -54,6 +54,7 @@ import { takeComposerDraft, takeComposerFocus } from '../common/composerFocus';
 import { onSwitch } from '../common/conversationSwitch';
 import { renderSideBySide } from '../common/sideBySide';
 import { onUploadAck, uploadFile } from '../common/upload';
+import { createDraftStore, type Draft } from '../common/drafts';
 import { trackTouch } from '../common/phone';
 import { CONV_NARROW_PX, isNarrowWidth } from '../../shared/phoneLayout';
 import { announceConversation } from '../common/shellBus';
@@ -75,6 +76,8 @@ const MAX_BLOCK_NODES = 400;
 const MAX_BLOCK_NODES_SCROLLED = 1500;
 /** Treat the view as "at the bottom" within this many pixels. */
 const STICK_PX = 56;
+/** How long after the last change an unsent draft is written to storage. */
+const DRAFT_SAVE_MS = 300;
 /** Composer grows with the message up to this, then scrolls. */
 const MAX_COMPOSER_PX = 180;
 const MAX_COMPOSER_NARROW_PX = 112;
@@ -2440,6 +2443,7 @@ function acceptMention(i: number): void {
   msgEl.setSelectionRange(caret, caret);
   closeMentions();
   autoGrow();
+  draftChanged();
   msgEl.focus();
 }
 
@@ -2474,6 +2478,7 @@ interface FileChip {
 let fileChips: FileChip[] = [];
 
 function renderAttachments(): void {
+  draftChanged(); // every change to what is attached is drawn here
   attachmentsEl.hidden = attachments.length === 0 && fileChips.length === 0;
   attachmentsEl.textContent = '';
   fileChips.forEach((f, i) => {
@@ -2740,12 +2745,60 @@ function insertMentions(mentions: string[]): void {
   const caret = before.length + lead.length + text.length;
   msgEl.setSelectionRange(caret, caret);
   autoGrow();
+  draftChanged();
   msgEl.focus();
 }
 
 let activeSession = '';
+/** The durable agent holding the conversation on screen, as last announced (#240). */
+let shownAgentId: string | undefined;
 let activeProvider = 'claude';
-const drafts = new Map<string, { text: string; images: ImageAttachment[]; files: FileChip[] }>();
+const drafts = new Map<string, Draft<ImageAttachment, FileChip>>();
+// Drafts outlive the page (#240): the map is this page's copy, the store is what a reload reads.
+const draftStore = createDraftStore<ImageAttachment, FileChip>(pageStorage());
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+function pageStorage(): Storage | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined; // storage blocked: drafts last as long as the page
+  }
+}
+
+/** A conversation with no session id yet shares its key with the next such one, so it is not stored. */
+const storable = (key: string): boolean => key !== '' && !key.endsWith(':pending');
+
+function setDraft(key: string, draft: Draft<ImageAttachment, FileChip>): void {
+  drafts.set(key, draft);
+  if (storable(key)) draftStore.save(key, draft);
+}
+
+function dropDraft(key: string): void {
+  drafts.delete(key);
+  draftStore.save(key, undefined);
+}
+
+const draftFor = (key: string): Draft<ImageAttachment, FileChip> | undefined => drafts.get(key) ?? (storable(key) ? draftStore.load(key) : undefined);
+
+/** What the composer holds now, filed under the conversation it is for. */
+function keepDraft(): void {
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = undefined;
+  if (activeSession) setDraft(activeSession, { text: msgEl.value, images: [...attachments], files: [...fileChips] });
+}
+
+/** The composer changed: file it shortly, not on every keystroke. */
+function draftChanged(): void {
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(keepDraft, DRAFT_SAVE_MS);
+}
+
+// A reload, a closed tab or a phone put to sleep inside that wait.
+window.addEventListener('pagehide', keepDraft);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) keepDraft();
+});
 /** `quick`: a chip or an offered reply sent it, so the draft in the box is not the message and stays. */
 let pendingSend: { id: string; text: string; session: string; quick?: true } | undefined;
 
@@ -2756,6 +2809,7 @@ const shortcuts = mountShortcuts(document.getElementById('offers')!, document.ge
   insert: (text) => {
     msgEl.value = msgEl.value.trim() ? `${msgEl.value.replace(/\s+$/, '')} ${text}` : text;
     autoGrow();
+    draftChanged();
     msgEl.focus();
     msgEl.setSelectionRange(msgEl.value.length, msgEl.value.length);
   },
@@ -2907,8 +2961,8 @@ function resetDictationPreview(): void {
 function deliverDictated(text: string): void {
   const target = dict.session;
   if (target && target !== activeSession) {
-    const draft = drafts.get(target) ?? { text: '', images: [], files: [] };
-    drafts.set(target, { ...draft, text: spliceDictation(draft.text, draft.text.length, text).value });
+    const draft = draftFor(target) ?? { text: '', images: [], files: [] };
+    setDraft(target, { ...draft, text: spliceDictation(draft.text, draft.text.length, text).value });
     note('Dictation finished after you switched conversations; the text is in the draft of the one you left.');
     return;
   }
@@ -2918,6 +2972,7 @@ function deliverDictated(text: string): void {
   msgEl.value = next.value;
   msgEl.setSelectionRange(next.caret, next.caret);
   autoGrow();
+  draftChanged();
   msgEl.focus();
 }
 
@@ -3066,6 +3121,7 @@ effortSel.addEventListener('change', () => post({ type: 'setEffort', effort: eff
 const slashList = document.getElementById('slashcommands')!;
 msgEl.addEventListener('input', () => {
   autoGrow();
+  draftChanged();
   slashList.replaceChildren();
   const value = msgEl.value;
   slashList.hidden = !/^\/[\w-]*$/.test(value);
@@ -3073,7 +3129,7 @@ msgEl.addEventListener('input', () => {
   for (const command of slashCommands.filter((c) => c.startsWith(value.slice(1))).slice(0, 12)) {
     const button = document.createElement('button');
     button.textContent = '/' + command;
-    button.addEventListener('click', () => { msgEl.value = '/' + command + ' '; slashList.hidden = true; msgEl.focus(); });
+    button.addEventListener('click', () => { msgEl.value = '/' + command + ' '; draftChanged(); slashList.hidden = true; msgEl.focus(); });
     slashList.appendChild(button);
   }
 });
@@ -3216,12 +3272,13 @@ vscodeApi.onMessage((body) => {
       pendingSend = undefined;
       msgEl.readOnly = false;
       shortcuts.refresh();
-      if (sentSession !== activeSession) { if (!m.error && !quick) drafts.delete(sentSession); break; }
+      if (sentSession !== activeSession) { if (!m.error && !quick) dropDraft(sentSession); break; }
       sendBtn.textContent = busy ? 'Stop' : 'Send';
       if (m.error) note(m.error);
       else {
         // A chip's message was its own: the draft in the box was not sent and stays.
-        if (!quick) { msgEl.value = ''; attachments = []; fileChips = []; renderAttachments(); autoGrow(); }
+        // Filed at once: a reload must not bring a sent message back.
+        if (!quick) { msgEl.value = ''; attachments = []; fileChips = []; renderAttachments(); autoGrow(); keepDraft(); }
         if (m.adopted) {
           note('Session taken over here. Release hands it back to a terminal.');
           const undo = document.createElement('button'); undo.className = 'note-action'; undo.textContent = 'Undo takeover';
@@ -3234,10 +3291,10 @@ vscodeApi.onMessage((body) => {
       endSwitch(false);
       renderDelegationOffer(document.getElementById('convDelegationOffer')!, undefined, () => {});
       if (activeSession !== m.session.key) {
-        if (activeSession) drafts.set(activeSession, { text: msgEl.value, images: [...attachments], files: [...fileChips] });
+        keepDraft();
         if (pendingSend) post({ type: 'cancelSend' });
         activeSession = m.session.key;
-        const draft = drafts.get(activeSession);
+        const draft = draftFor(activeSession);
         msgEl.value = draft?.text ?? ''; attachments = draft?.images ?? []; fileChips = draft?.files ?? []; msgEl.readOnly = false;
         renderAttachments(); autoGrow();
         // Moving to another conversation ends a recording rather than letting
@@ -3282,8 +3339,9 @@ vscodeApi.onMessage((body) => {
       updateAskNav();
       // So a window reload brings this pane back on the same conversation.
       vscodeApi.setState({ key: m.session.key });
-      // And so the browser's URL names it (#133).
-      announceConversation({ key: m.session.key });
+      // And so the browser's URL names it (#133), or stays on its agent's project route (#240).
+      shownAgentId = m.agentMemory?.agentId;
+      announceConversation({ key: m.session.key, ...(shownAgentId ? { agentId: shownAgentId } : {}) });
       // "+ New" asked for the cursor to be ready to type the first prompt.
       if (takeComposerFocus()) {
         // The Skills view starts a conversation with the skill's command typed in.
@@ -3310,8 +3368,8 @@ vscodeApi.onMessage((body) => {
       // without this the composer kept sending the old key and the host
       // answered "Conversation changed; your draft was not sent."
       if (activeSession !== m.session.key) {
-        const draft = drafts.get(activeSession);
-        if (draft) { drafts.delete(activeSession); drafts.set(m.session.key, draft); }
+        const draft = draftFor(activeSession);
+        if (draft) { dropDraft(activeSession); setDraft(m.session.key, draft); }
         if (dict.session === activeSession) dict.session = m.session.key;
         if (pendingSend) pendingSend = { ...pendingSend, session: m.session.key };
         const previous = activeSession;
@@ -3340,6 +3398,11 @@ vscodeApi.onMessage((body) => {
       // A proposal arriving at the end of the conversation is followed there, as a task proposal is.
       const before = document.getElementById('memoryProposals')!.childElementCount;
       memoryStrip.set(m.memory);
+      // Given to an agent, or taken off one, while it is on screen.
+      if (activeSession && m.memory?.agentId !== shownAgentId) {
+        shownAgentId = m.memory?.agentId;
+        announceConversation({ key: activeSession, ...(shownAgentId ? { agentId: shownAgentId } : {}) });
+      }
       if (stick && (m.memory?.proposals.length ?? 0) > before) scrollToBottom();
       break;
     }

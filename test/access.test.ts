@@ -139,6 +139,7 @@ const DASHBOARD: Samples<DashboardToHost> = {
   saveSkill: [{ type: 'saveSkill', id: 'user:pr', text: '---\nname: pr\n---', requestId: 'r2' }],
   pauseAll: [{ type: 'pauseAll', pause: true }],
   openAgent: [{ type: 'openAgent', id: 'a1' }],
+  projectDefaultAgent: [{ type: 'projectDefaultAgent', projectId: 'p-0000000000000000', id: 'a1' }],
   saveAgent: [{ type: 'saveAgent', agent: { name: 'PO', role: 'Owns the backlog', scope: { kind: 'global' }, provider: 'claude' }, requestId: 'r1' }],
   deleteAgent: [{ type: 'deleteAgent', id: 'a1' }],
   agentNewConversation: [{ type: 'agentNewConversation', id: 'a1' }],
