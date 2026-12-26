@@ -23,6 +23,7 @@ import type { MemoryOp } from './agentMemory';
 import type { AgentHeaderView } from './agentHeader';
 import type { ProjectView } from './projectViews';
 import type { WorkerActionResult, WorkerActionSpec, WorkReview } from './workSteering';
+import type { WorkerDetail, WorkerDetailPart, WorkPanelData } from './workPanel';
 import type { JobInput, JobView } from './scheduledJobs';
 import type { SweepItem } from './prSweep';
 import type { SkillView } from './skills';
@@ -84,6 +85,8 @@ export type HostToDashboard =
       agents?: DurableAgentView[];
       /** The project rail (#240): projects, their agents and the daemon's counts. */
       workspaces?: ProjectView[];
+      /** The work panel (#248): work items, their workers and unfiled children. */
+      work?: WorkPanelData;
       /** The Jobs view (#166): every scheduled job, with its run history. */
       jobs?: JobView[];
       /** The `inbox.*` settings (#205): whether the Inbox is the default route, and when sessions park. */
@@ -100,6 +103,8 @@ export type HostToDashboard =
   | ({ type: 'workActionResult'; requestId: string } & WorkerActionResult)
   /** Answers `workReview` (#252). */
   | { type: 'workReviewResult'; requestId: string; review?: WorkReview; error?: string }
+  /** One worker's conversation and log, or changes, answering `workerDetail` (#248). */
+  | ({ type: 'workerDetail'; requestId: string } & WorkerDetail)
   /** A Jobs view request was carried out, or refused (`error`, shown in the view). `id` is the saved job. */
   | { type: 'jobResult'; requestId: string; id?: string; error?: string }
   /** The Skills view's list: every installed skill, answering `listSkills`. `error` when the scan failed. */
@@ -187,6 +192,8 @@ export type DashboardAction =
 
 export type DashboardToHost =
   | { type: 'ready' }
+  /** The work panel (#248) opened a worker: its conversation and log, or its changes. Answered with `workerDetail`. */
+  | { type: 'workerDetail'; requestId: string; workId: string; workerId: string; part: WorkerDetailPart }
   /** A nested subagent row was opened: send the latest of its own transcript. Answered with `subagentProgress`. */
   | { type: 'subagentProgress'; key: string; agentId: string }
   | { type: 'rowClick'; key: string }

@@ -384,6 +384,15 @@ and `spawnKey`. `work.link` puts a child started before records on an item; its 
 where its branch's reflog starts. Raising and answering `review` and `merge` decisions has no
 control method yet. #243 adds `work.report`.
 
+**Work panel** (#248, `shared/workPanel.ts`, `app/workPanel.ts`, `webview/workbench/workPanel*.ts`).
+
+| Part | Detail |
+|---|---|
+| Projection | `work` on the table snapshot: open items, the newest 10 finished per project, unfiled children, each worker's newest journal entry. It is part of the `sessions` revision and goes stale with it; no scope of its own. #246 may split it out, with its own stamp |
+| One worker | `workerDetail {workId, workerId, part: transcript\|changes}` (`work.read`) → conversation tail and journal, or a patch against the recorded base. Paths and branches come from the record only |
+| Actions | Allow and Deny on a worker's plain permission, as the table's `action` message. Questions and plans are answered in the conversation |
+| Page | Docked from 900px of workbench width (resizable, collapsible), else over the panes from a bar button. It never moves the conversation pane; *Open conversation* is a new tab. The inspector has no route of its own |
+
 ## 11. Who owns which files
 
 | Ticket | Owns | Must not touch |

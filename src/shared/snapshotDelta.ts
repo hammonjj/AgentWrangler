@@ -25,7 +25,7 @@ type Item = Record<string, unknown>;
 export const KEYED_LISTS: Readonly<Record<string, string>> = { sessions: 'key', agents: 'id', jobs: 'id', workspaces: 'id', projects: 'dir' };
 
 /** What the priority projection holds: attention, approvals, active work and projects. */
-export const PRIORITY_SECTIONS: readonly string[] = ['type', 'sessions', 'workspaces', 'hooks', 'inbox', 'columns', 'scanning'];
+export const PRIORITY_SECTIONS: readonly string[] = ['type', 'sessions', 'workspaces', 'hooks', 'inbox', 'columns', 'scanning', 'work'];
 
 /** The clock: it is on every message and never counts as a change. */
 const CLOCK = 'nowMs';

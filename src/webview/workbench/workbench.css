@@ -155,13 +155,6 @@ body.aw-rail #awBar .aw-bar-new {
   color: var(--vscode-textLink-foreground);
 }
 
-/* The work panel's slot (#248). */
-.aw-work {
-  flex: 0 0 auto;
-  min-width: 0;
-  overflow: auto;
-}
-
 /* While dragging, the pointer owns the divider — stop the panes from selecting
    text or showing their own hover states under the moving cursor. */
 #wb.dragging {

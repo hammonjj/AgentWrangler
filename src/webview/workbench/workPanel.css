@@ -1,0 +1,329 @@
+/* The work panel (#248), in `#wbWork`. It sizes off itself, never the viewport. */
+
+#wb {
+  position: relative;
+}
+
+.aw-work {
+  flex: 0 0 340px;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-editor-background);
+}
+.aw-work[hidden],
+.aw-work [hidden] {
+  display: none !important;
+}
+.aw-work * {
+  box-sizing: border-box;
+}
+.aw-work.wp-collapsed {
+  flex-basis: auto;
+}
+.aw-work.wp-collapsed .wp-main,
+.aw-work.wp-collapsed .wp-resize,
+.aw-work:not(.wp-collapsed) .wp-strip,
+.aw-work.wp-overlay .wp-resize {
+  display: none;
+}
+.wp-strip {
+  writing-mode: vertical-rl;
+  padding: 10px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--vscode-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.wp-strip:hover,
+.wp-resize:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.wp-resize {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.wp-resize:focus-visible {
+  background: var(--vscode-focusBorder);
+}
+
+/* Over the panes, which stay as they are underneath (scroll and draft with them). */
+.aw-work.wp-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(380px, 100%);
+  z-index: 30;
+  box-shadow: -4px 0 16px var(--vscode-widget-shadow);
+}
+/* One pane at a time: the whole screen. *Close* goes back; the bottom bar is not changed (#254). */
+body.aw-surface-table .aw-work.wp-overlay,
+body.aw-surface-conversation .aw-work.wp-overlay {
+  position: fixed;
+  left: 0;
+  width: auto;
+  border-left: none;
+  /* Clear of the freshness badge at the top of the screen. */
+  padding-top: calc(env(safe-area-inset-top) + 12px);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.wp-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.wp-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px 4px;
+}
+.wp-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wp-heading {
+  margin: 0;
+  font-size: 1em;
+  font-weight: 600;
+}
+.wp-stale {
+  display: none;
+  margin: 0;
+  padding: 4px 8px;
+  border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700);
+  background: var(--vscode-editorWidget-background);
+}
+body.aw-stale-sessions .wp-stale {
+  display: block;
+}
+.wp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 8px 16px;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.wp-dim {
+  color: var(--vscode-descriptionForeground);
+}
+.wp-line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+.wp-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.wp-pre {
+  white-space: pre-wrap;
+}
+.wp-quote {
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}
+.wp-empty,
+.wp-note {
+  margin: 8px 0;
+  color: var(--vscode-descriptionForeground);
+}
+
+.wp-card {
+  margin: 0 0 10px;
+  padding: 8px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 6px;
+}
+.wp-title {
+  margin: 4px 0 2px;
+  font-size: 1em;
+  font-weight: 600;
+}
+.wp-card > .wp-title {
+  margin-top: 0;
+}
+.wp-workers,
+.wp-checks,
+.wp-decisions,
+.wp-log,
+.wp-transcript {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.wp-checks li,
+.wp-decisions li,
+.wp-log li {
+  margin-bottom: 4px;
+}
+.wp-worker,
+.wp-unfiled {
+  margin-bottom: 6px;
+}
+.wp-worker-open {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-foreground);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.wp-worker-open:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.wp-name {
+  display: block;
+  font-weight: 600;
+}
+.wp-status {
+  font-weight: 600;
+}
+.wp-tone-busy {
+  color: var(--vscode-charts-green, #388a34);
+}
+.wp-tone-ask {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+.wp-tone-bad {
+  color: var(--vscode-charts-red, #f14c4c);
+}
+.wp-tone-unknown {
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}
+
+.wp-prompt {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--vscode-editorWarning-foreground, #cca700);
+  border-radius: 4px;
+}
+.wp-cmd {
+  max-height: 8em;
+  margin: 4px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.wp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.wp-btn,
+.wp-tab,
+.aw-bar-work {
+  padding: 2px 10px;
+  border: 1px solid var(--vscode-button-border, rgba(128, 128, 128, 0.35));
+  border-radius: 4px;
+  background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.2));
+  color: var(--vscode-button-secondaryForeground, inherit);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wp-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wp-allow {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+body.aw-stale-sessions .aw-work [data-wp-decide] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.wp-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+.wp-tab[aria-pressed='true'] {
+  border-color: var(--vscode-focusBorder);
+  font-weight: 600;
+}
+.wp-link {
+  color: var(--vscode-textLink-foreground);
+}
+
+.wp-section {
+  margin-top: 10px;
+}
+.wp-details > summary {
+  cursor: pointer;
+  padding: 2px 0;
+}
+.wp-section > summary {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.wp-facts {
+  margin: 8px 0 0;
+}
+.wp-facts dt {
+  color: var(--vscode-descriptionForeground);
+}
+.wp-facts dd {
+  margin: 0 0 6px;
+}
+
+.wp-said {
+  margin-bottom: 8px;
+  white-space: pre-wrap;
+}
+.wp-who {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+}
+.wp-said-tool {
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.9em;
+}
+.wp-said-user {
+  padding-left: 6px;
+  border-left: 2px solid var(--vscode-focusBorder);
+}
+
+@media (pointer: coarse) {
+  .wp-btn,
+  .wp-tab,
+  .aw-bar-work,
+  .wp-strip,
+  .wp-details > summary,
+  .wp-link {
+    min-height: 44px;
+  }
+  .wp-details > summary {
+    /* Padding, not flex: a flex summary loses its disclosure marker. */
+    line-height: 44px;
+    padding: 0;
+  }
+  .wp-link {
+    display: flex;
+    align-items: center;
+  }
+}
