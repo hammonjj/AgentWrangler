@@ -71,6 +71,7 @@ import {
 import { trackViewport } from '../common/phone';
 import { mountConnectPage } from './connectPage';
 import { createWorkspaceFrame } from './workspaceCover';
+import { createWorkPanel } from './workPanel';
 import { createModalHost } from './modalHost';
 import { showToast } from './toastHost';
 import { noteOpenCause } from '../common/attentionCause';
@@ -382,6 +383,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   if (convTitle) convTitle.tabIndex = -1;
 
   const drawCover = createWorkspaceFrame(wb);
+  // The work panel (#248). Opened over the panes, it keeps the table coming (`paint`).
+  const workPanel = createWorkPanel(wb, () => paint());
   let selected = '';
 
   // ---- state ----
@@ -442,7 +445,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     document.body.classList.toggle('aw-rail', railShown);
     const cover = workspaceCover(state);
     drawCover(cover);
-    document.body.classList.toggle(NEEDS_TABLE_CLASS, !!cover && route.kind === 'projects' && !!route.agentId);
+    workPanel?.setRoute(route.kind === 'projects' ? !!route.projectId : route.kind === 'conversation' && railShown);
+    document.body.classList.toggle(NEEDS_TABLE_CLASS, (!!cover && route.kind === 'projects' && !!route.agentId) || !!workPanel?.covering());
     if (route.kind === 'projects') {
       const selection = { ...(route.projectId ? { projectId: route.projectId } : {}), ...(route.agentId ? { agentId: route.agentId } : {}) };
       if (formatRoute(route) !== selected) {
