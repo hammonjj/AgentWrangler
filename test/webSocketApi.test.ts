@@ -276,7 +276,7 @@ describe('handshake', () => {
     rig = await startRig();
     const c = await new Client(rig).open();
     const hello = await until(() => c.frames[0], 'hello');
-    expect(hello).toEqual({ pane: SHELL_PANE, body: { type: 'hello', protocol: WIRE_PROTOCOL, build: rig.server.build() } });
+    expect(hello).toEqual({ pane: SHELL_PANE, body: { type: 'hello', protocol: WIRE_PROTOCOL, build: rig.server.build(), epoch: expect.any(String) } });
     expect(rig.server.build()).toMatch(/^[0-9a-f]{16}$/);
     const page = await new Promise<string>((resolve) => {
       http.get({ host: '127.0.0.1', port: rig.port, path: '/', headers: { host: `127.0.0.1:${rig.port}`, cookie: rig.cookie }, agent: false }, (res) => {

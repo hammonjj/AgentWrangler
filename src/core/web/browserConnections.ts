@@ -34,6 +34,7 @@ import { CommandResults } from './commandResults';
 import type { InteractionTracer } from './interactionTrace';
 import type { ResumeRecorder, ResumeTransport } from './resumeRecorder';
 import { snapshotBuildMs } from './snapshotTiming';
+import { processSyncBook, type SyncBook } from './syncBook';
 import { parseTraceId } from '../../shared/trace';
 import type { AttentionReport } from '../../shared/attention';
 import { createShellChannel, type ShellConversation } from './shellChannel';
@@ -148,6 +149,8 @@ export interface BrowserConnectionsOptions {
   appAction?(action: AppActionName, context: RequestContext): void;
   /** Shared by every connection, so a resend on a new one is recognised. */
   results?: CommandResults;
+  /** The epoch and revisions stamped on what is sent (#241). Default: this process's. */
+  sync?: SyncBook;
   limits?: Partial<ConnectionLimits>;
   /** Times a row click end to end (#190). Absent: nothing is traced. */
   tracer?: InteractionTracer;
@@ -183,6 +186,7 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
   const { clients, log } = opts;
   const limits: ConnectionLimits = { ...DEFAULT_CONNECTION_LIMITS, ...opts.limits };
   const results = opts.results ?? new CommandResults();
+  const sync = opts.sync ?? processSyncBook;
   /** Each open socket, and how to close it. */
   const connections = new Map<ClientSocket, () => void>();
   /** Each open socket's device, for revocation (#137). */
@@ -201,8 +205,10 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
     const tracer = opts.tracer;
     const transportKind = device.deviceScope === 'relay' ? 'relay' : 'lan';
     const resumeTransport: ResumeTransport = device.deviceScope === 'relay' ? 'relay' : device.deviceScope === 'loopback' ? 'loopback' : 'lan';
-    /** The table's revision on this connection, and what the last one cost (#239). */
+    /** The table's revision last sent here (#241), and what the last one cost (#239). */
     let rev = 0;
+    /** Numbers the conversation messages sent here, so a receipt can name the last (#241). */
+    let convRev = 0;
     let lastTable: { buildMs?: number; heldMs: number } | undefined;
     /** The resume probe still waiting for its report: tables sent meanwhile are its. */
     let resumeCid: string | undefined;
@@ -220,12 +226,13 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
       return true;
     };
 
-    const snapshots = new SnapshotCoalescer((envelope, original) => {
+    const snapshots = new SnapshotCoalescer((envelope, original, print) => {
       const pushed = pushedAt.get(original as object);
       const buildMs = snapshotBuildMs((original as { body?: unknown }).body);
       lastTable = { heldMs: pushed === undefined ? 0 : Date.now() - pushed, ...(buildMs !== undefined ? { buildMs } : {}) };
       if (resumeCid) opts.resume?.sent(resumeCid, lastTable);
-      sendNow({ ...(envelope as object), rev: ++rev }, resumeCid);
+      rev = sync.stamp('sessions', print);
+      sendNow({ ...(envelope as object), rev }, resumeCid);
     }, limits);
     /** When each table reached the connection. */
     const pushedAt = new WeakMap<object, number>();
@@ -246,6 +253,7 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
           // In order: whatever the table is told next may assume the snapshot before it.
           snapshots.flush();
         }
+        if (m?.pane === 'conversation') msg = { ...(msg as object), rev: ++convRev };
         if (tracer) {
           const pane = m?.pane;
           const type = m?.body?.type;
@@ -265,7 +273,7 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
     };
 
     // First on the wire, before the panes can post anything.
-    sendNow({ pane: SHELL_PANE, body: { type: 'hello', protocol: WIRE_PROTOCOL, build: opts.build() } satisfies HostToShell });
+    sendNow({ pane: SHELL_PANE, body: { type: 'hello', protocol: WIRE_PROTOCOL, build: opts.build(), epoch: sync.epoch } satisfies HostToShell });
 
     // `deviceScope` rides along so the pane hosts' actions know where this tab is: pairing a
     // remote device (#174) is refused to anything but a loopback tab.
@@ -317,9 +325,13 @@ export function createBrowserConnections(opts: BrowserConnectionsOptions): Brows
         return;
       }
       if (m.type === 'freshnessProbe') {
-        resumeCid = m.cid;
-        opts.resume?.probe(m.cid, lastTable ?? {});
-        sendNow({ pane: SHELL_PANE, body: { type: 'freshness', cid: m.cid, rev, pending: snapshots.owes() } satisfies HostToShell }, m.cid);
+        if (!m.quiet) {
+          resumeCid = m.cid;
+          opts.resume?.probe(m.cid, lastTable ?? {});
+        }
+        // #244 flushes a held table here; today it goes when its interval is up.
+        const receipt: HostToShell = { type: 'freshness', cid: m.cid, epoch: sync.epoch, rev, pending: snapshots.owes(), convRev, observedAt: Date.now() };
+        sendNow({ pane: SHELL_PANE, body: receipt }, m.cid);
         return;
       }
       if (m.type === 'resumeReport') {
@@ -490,7 +502,7 @@ export class SnapshotCoalescer implements Disposable {
 
   constructor(
     /** `original` is what was pushed, when `envelope` is a restamped copy of it. */
-    private readonly send: (envelope: unknown, original: unknown) => void,
+    private readonly send: (envelope: unknown, original: unknown, print: string | undefined) => void,
     private readonly intervals: Pick<ConnectionLimits, 'snapshotIntervalMs' | 'hiddenSnapshotIntervalMs'>,
     private readonly now: () => number = () => Date.now(),
   ) {}
@@ -560,7 +572,7 @@ export class SnapshotCoalescer implements Disposable {
       return;
     }
     this.sentPrint = print;
-    this.send(delayed ? restamp(envelope) : envelope, envelope);
+    this.send(delayed ? restamp(envelope) : envelope, envelope, print);
   }
 }
 

@@ -32,6 +32,9 @@ daemon adds its own numbers under the same id (`src/core/web/resumeRecorder.ts`)
 
 Then one more paint.
 
+Since #241 the same probe also confirms freshness (`project-workspaces.md` §8), and a visible page
+that has heard nothing for 30 s (relay: 90 s) sends a `quiet` one, which is not part of a trace.
+
 Why a probe: a daemon with nothing new sends no snapshot, so without a reply "current" and "not
 arrived yet" look the same. It is the only thing tracing adds to the traffic: a probe, its reply
 and the report, a few small relay messages per trace.

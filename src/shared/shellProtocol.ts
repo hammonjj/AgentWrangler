@@ -75,16 +75,18 @@ export type HostToShell =
    */
   | { type: 'navigate'; target: 'conversation' | 'workbench'; key?: string }
   /**
-   * The answer to `freshnessProbe` (#239): the table revision last sent on this connection, and
-   * whether a different one is still waiting to go.
+   * The answer to `freshnessProbe` (#239, #241): the daemon's epoch, the table revision last sent
+   * on this connection and whether a different one is still waiting to go, the last conversation
+   * message sent (`convRev`), and when the daemon said so on its own clock. With nothing pending
+   * and the client holding `rev`, this is the "unchanged" receipt of `shared/sync.ts`.
    */
-  | { type: 'freshness'; cid: string; rev: number; pending: boolean }
+  | { type: 'freshness'; cid: string; rev: number; pending: boolean; epoch?: string; observedAt?: number; convRev?: number }
   /**
    * The server's half of the handshake (#128), sent first on every connection.
    * A `build` other than the page's means the page is stale (left open across
    * an update): the client reloads, since the assets come from the same build.
    */
-  | { type: 'hello'; protocol: number; build: string }
+  | { type: 'hello'; protocol: number; build: string; /** The daemon's sync epoch (#241). */ epoch?: string }
   /** These pane envelopes (by `commandId`) arrived; the client may forget them. */
   | { type: 'ack'; ids: string[] }
   /**
@@ -148,8 +150,11 @@ export type ShellToHost =
   | { type: 'visibility'; hidden: boolean; /** The table's pane is on screen (#191). Absent from an older page. */ table?: boolean }
   /** What a row click cost in this tab, once the conversation rendered (#190). Ids and numbers only. */
   | ({ type: 'trace' } & TraceReport)
-  /** A tab just loaded, returned or reconnected asks what it is still owed, to time it (#239). */
-  | { type: 'freshnessProbe'; cid: string }
+  /**
+   * A tab asks what it is still owed, to confirm what it shows (#241) and to time a load or return
+   * (#239). `quiet`: not part of a timing trace.
+   */
+  | { type: 'freshnessProbe'; cid: string; quiet?: boolean }
   /** How long this tab took to show current state (#239). Enums and numbers only. */
   | { type: 'resumeReport'; report: ResumeReport }
   /** An attention record from this tab (#201): ids, enums and durations only. Appended to a local log. */
@@ -171,7 +176,8 @@ export function parseShellToHost(body: unknown): ShellToHost | undefined {
   }
   if ((body as { type?: unknown }).type === 'freshnessProbe') {
     const cid = parseTraceId((body as { cid?: unknown }).cid);
-    return cid ? { type: 'freshnessProbe', cid } : undefined;
+    if (!cid) return undefined;
+    return { type: 'freshnessProbe', cid, ...((body as { quiet?: unknown }).quiet === true ? { quiet: true } : {}) };
   }
   if ((body as { type?: unknown }).type === 'resumeReport') {
     const report = parseResumeReport((body as { report?: unknown }).report);
