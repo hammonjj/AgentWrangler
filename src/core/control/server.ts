@@ -75,11 +75,21 @@ import {
   type ControlChildStopParams,
   type ControlChildDoneParams,
   type ControlChildDoneResult,
+  type ControlWorkCreateParams,
+  type ControlWorkDetail,
+  type ControlWorkListParams,
+  type ControlWorkListResult,
+  type ControlWorkRefParams,
+  type ControlWorkUpdateParams,
+  type ControlWorkUpdateResult,
+  type ControlWorkLinkParams,
+  type ControlWorkLinkResult,
   type ControlJobCreateParams,
   type ControlJobCreateResult,
   MAX_TASK_OBJECTIVE_CHARS,
   MAX_CHILD_TEXT_CHARS,
 } from './protocol';
+import { MAX_WORK_CRITERIA, MAX_WORK_CRITERION, MAX_WORK_TITLE, VERIFICATIONS } from '../../shared/workItems';
 
 /** A method failed in a way the client should be told about by code. */
 export class ControlError extends Error {
@@ -151,6 +161,12 @@ export interface ControlBackend {
   childRead(params: ControlChildReadParams): ControlChildReadResult;
   childStop(params: ControlChildStopParams): Promise<StopOutcome>;
   childDone(params: ControlChildDoneParams): Promise<ControlChildDoneResult>;
+  /** Work items (#242): the owner, or a durable agent on its own work. */
+  workCreate(params: ControlWorkCreateParams): ControlWorkDetail;
+  workList(params: ControlWorkListParams): ControlWorkListResult;
+  workRead(params: ControlWorkRefParams): Promise<ControlWorkDetail>;
+  workUpdate(params: ControlWorkUpdateParams): Promise<ControlWorkUpdateResult>;
+  workLink(params: ControlWorkLinkParams): Promise<ControlWorkLinkResult>;
   /** Create a scheduled job, OFF. Throws `ControlError` when the job is not valid. */
   jobCreate(params: ControlJobCreateParams): ControlJobCreateResult;
 }
@@ -301,7 +317,9 @@ export class ControlServer implements Disposable {
                 ? `${method.slice('mission.'.length)} ${String(p.ref)}`
               : method === 'child.spawn'
                 ? `${p.provider === 'codex' ? 'codex' : 'claude'} ${typeof p.name === 'string' ? p.name : ''}`
-                : String(p.ref);
+                : method === 'work.create'
+                  ? 'work'
+                  : String(p.ref);
       this.opts.log(`control socket: ${method} ${target.slice(0, 80)} by ${conn.client ?? '?'}`);
     }
     if (mutating && this.mutationsStopped) throw new ControlError(RPC_UNSUPPORTED, 'Agent Wrangler is quitting');
@@ -393,6 +411,16 @@ export class ControlServer implements Disposable {
         return { outcome: await backend.childStop({ origin: childOrigin(p), ref: ref(p), force: p.force === true }) };
       case 'child.done':
         return (await backend.childDone({ origin: childOrigin(p), ref: ref(p), discard: p.discard === true })) satisfies ControlChildDoneResult;
+      case 'work.create':
+        return backend.workCreate(workCreateParams(p)) satisfies ControlWorkDetail;
+      case 'work.list':
+        return backend.workList({ ...workParams(p), all: p.all === true }) satisfies ControlWorkListResult;
+      case 'work.read':
+        return (await backend.workRead({ ...workParams(p), ref: ref(p) })) satisfies ControlWorkDetail;
+      case 'work.update':
+        return (await backend.workUpdate(workUpdateParams(p))) satisfies ControlWorkUpdateResult;
+      case 'work.link':
+        return (await backend.workLink({ ...workParams(p), ref: ref(p), child: childText(p.child, 'child') })) satisfies ControlWorkLinkResult;
       case 'job.create': {
         if (!p.job || typeof p.job !== 'object' || Array.isArray(p.job)) throw new ControlError(RPC_INVALID_PARAMS, 'job is required');
         return backend.jobCreate({ job: p.job as Record<string, unknown> }) satisfies ControlJobCreateResult;
@@ -583,12 +611,105 @@ export function childSpawnParams(p: Record<string, unknown>): ControlChildSpawnP
   if (p.provider !== undefined && p.provider !== 'claude' && p.provider !== 'codex') throw new ControlError(RPC_INVALID_PARAMS, 'provider must be claude or codex');
   if (p.folder !== undefined && (typeof p.folder !== 'string' || !path.isAbsolute(p.folder))) throw new ControlError(RPC_INVALID_PARAMS, 'folder must be an absolute path');
   if (p.name !== undefined && (typeof p.name !== 'string' || p.name.trim().length === 0 || p.name.length > 80)) throw new ControlError(RPC_INVALID_PARAMS, 'name must be a short string');
+  const workId = optionalId(p.workId, 'workId');
+  const spawnKey = optionalId(p.spawnKey, 'spawnKey');
+  const retryOf = optionalId(p.retryOf, 'retryOf');
   return {
+    ...(workId ? { workId } : {}),
+    ...(spawnKey ? { spawnKey } : {}),
+    ...(retryOf ? { retryOf } : {}),
     origin,
     prompt,
     ...(p.provider ? { provider: p.provider } : {}),
     ...(typeof p.folder === 'string' ? { folder: p.folder } : {}),
     ...(typeof p.name === 'string' ? { name: p.name.trim() } : {}),
+  };
+}
+
+function optionalId(v: unknown, name: string): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !/^[\w-]{1,128}$/.test(v)) throw new ControlError(RPC_INVALID_PARAMS, `${name} must be an id`);
+  return v;
+}
+
+/**
+ * A `work.*` caller. No origin is the user's own terminal; one that is given
+ * must be well formed, so a bad one never falls back to the owner.
+ */
+function workParams(p: Record<string, unknown>): { origin?: { provider: 'claude' | 'codex'; sessionId: string } } {
+  return p.origin === undefined ? {} : { origin: childOrigin(p) };
+}
+
+function textList(v: unknown, name: string): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.length > MAX_WORK_CRITERIA || v.some((c) => typeof c !== 'string' || c.length > MAX_WORK_CRITERION)) {
+    throw new ControlError(RPC_INVALID_PARAMS, `${name} must be at most ${MAX_WORK_CRITERIA} strings of ${MAX_WORK_CRITERION} characters`);
+  }
+  return v as string[];
+}
+
+function oneOfParam<T extends string>(v: unknown, list: readonly T[], name: string): T | undefined {
+  if (v === undefined) return undefined;
+  if (!list.includes(v as T)) throw new ControlError(RPC_INVALID_PARAMS, `${name} must be ${list.join(', ')}`);
+  return v as T;
+}
+
+export function workCreateParams(p: Record<string, unknown>): ControlWorkCreateParams {
+  const objective = childText(p.objective, 'objective');
+  const criteria = textList(p.criteria, 'criteria');
+  if (p.title !== undefined && (typeof p.title !== 'string' || p.title.length > MAX_WORK_TITLE)) throw new ControlError(RPC_INVALID_PARAMS, 'title must be a short string');
+  if (p.folder !== undefined && (typeof p.folder !== 'string' || !path.isAbsolute(p.folder))) throw new ControlError(RPC_INVALID_PARAMS, 'folder must be an absolute path');
+  const agent = optionalId(p.agent, 'agent');
+  const createKey = optionalId(p.createKey, 'createKey');
+  return {
+    ...workParams(p),
+    objective,
+    ...(typeof p.title === 'string' ? { title: p.title } : {}),
+    ...(criteria ? { criteria } : {}),
+    ...(typeof p.folder === 'string' ? { folder: p.folder } : {}),
+    ...(agent ? { agent } : {}),
+    ...(createKey ? { createKey } : {}),
+  };
+}
+
+export function workUpdateParams(p: Record<string, unknown>): ControlWorkUpdateParams {
+  const criteria = textList(p.criteria, 'criteria');
+  const state = oneOfParam(p.state, ['active', 'completed', 'failed', 'cancelled'] as const, 'state');
+  const verification = oneOfParam(p.verification, VERIFICATIONS, 'verification');
+  const close = oneOfParam(p.close, ['accepted', 'abandoned'] as const, 'close');
+  const discard = optionalId(p.discard, 'discard');
+  const requestId = optionalId(p.requestId, 'requestId');
+  let evidence: ControlWorkUpdateParams['evidence'];
+  if (p.evidence !== undefined) {
+    const e = (p.evidence && typeof p.evidence === 'object' ? p.evidence : {}) as Record<string, unknown>;
+    const summary = childText(e.summary, 'evidence.summary');
+    const result = oneOfParam(e.result, ['passed', 'failed', 'none'] as const, 'evidence.result') ?? 'none';
+    const commit = optionalId(e.commit, 'evidence.commit');
+    const workerId = optionalId(e.workerId, 'evidence.workerId');
+    evidence = { summary, result, ...(commit ? { commit } : {}), ...(workerId ? { workerId } : {}) };
+  }
+  let merged: ControlWorkUpdateParams['merged'];
+  if (p.merged !== undefined) {
+    const m = (p.merged && typeof p.merged === 'object' ? p.merged : {}) as Record<string, unknown>;
+    const workerId = optionalId(m.workerId, 'merged.workerId');
+    const commit = optionalId(m.commit, 'merged.commit');
+    if (!workerId || !commit || commit.startsWith('-')) throw new ControlError(RPC_INVALID_PARAMS, 'merged needs a workerId and a commit');
+    merged = { workerId, commit };
+  }
+  if (p.expectedVersion !== undefined && !Number.isInteger(p.expectedVersion)) throw new ControlError(RPC_INVALID_PARAMS, 'expectedVersion must be a whole number');
+  if (!criteria && !state && !verification && !close && !discard && !evidence && !merged)throw new ControlError(RPC_INVALID_PARAMS, 'nothing to change');
+  return {
+    ...workParams(p),
+    ref: ref(p),
+    ...(criteria ? { criteria } : {}),
+    ...(state ? { state } : {}),
+    ...(verification ? { verification } : {}),
+    ...(close ? { close } : {}),
+    ...(discard ? { discard } : {}),
+    ...(merged ? { merged } : {}),
+    ...(evidence ? { evidence } : {}),
+    ...(p.expectedVersion !== undefined ? { expectedVersion: p.expectedVersion as number } : {}),
+    ...(requestId ? { requestId } : {}),
   };
 }
 

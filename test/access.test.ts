@@ -503,6 +503,9 @@ describe('control backend (aw): every method is authorised before it acts', () =
         stop: spy('children.stop', 'stopped'),
         done: spy('children.done', { outcome: 'done', message: 'ok' }),
       },
+      work: {
+        store: { list: [{ id: 'w-synthetic', ownerAgentId: 'agent-a' }] },
+      },
       missionGrants: {
         callerOf: () => ({ id: 'agent-a', name: 'Synthetic PO' }),
         isGranted: () => true,
@@ -572,6 +575,11 @@ describe('control backend (aw): every method is authorised before it acts', () =
     childStop: (b) => b.childStop({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, ref: 'kid' }),
     childDone: (b) => b.childDone({ origin: { provider: 'claude', sessionId: 'synthetic-1' }, ref: 'kid' }),
     jobCreate: (b) => b.jobCreate({ job: { name: 'synthetic' } }),
+    workCreate: (b) => b.workCreate({ agent: 'agent-a', objective: 'synthetic' }),
+    workList: (b) => b.workList({}),
+    workRead: (b) => b.workRead({ ref: 'w-synthetic' }),
+    workUpdate: (b) => b.workUpdate({ ref: 'w-synthetic', state: 'completed' }),
+    workLink: (b) => b.workLink({ ref: 'w-synthetic', child: 'kid' }),
   };
 
   it.each(Object.entries(METHODS))('%s: refused → RPC_UNAUTHORIZED via cli, and nothing ran', async (name, call) => {

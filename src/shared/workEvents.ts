@@ -16,6 +16,8 @@ import {
   MAX_DECIDED_KEPT,
   MAX_EVIDENCE,
   MAX_WORKERS,
+  MAX_WORK_CRITERIA,
+  MAX_WORK_CRITERION,
   MAX_WORK_SUMMARY,
   type AskKind,
   type Certainty,
@@ -60,6 +62,8 @@ export type WorkEventBody =
   /** The worker's own completion report: a claim, kept as `worker-report` evidence. */
   | { type: 'report'; workerId: string; summary: string }
   | { type: 'evidence'; kind: EvidenceKind; result: Evidence['result']; summary: string; commit?: string; workerId?: string }
+  /** Replace the acceptance criteria. Checks made against the old ones no longer count. */
+  | { type: 'criteria'; criteria: readonly string[] }
   | { type: 'verification'; verdict: VerificationState }
   | { type: 'integration'; workerId: string; integration: 'none' | 'pending' | 'merged' | 'discarded' }
   | { type: 'work-state'; state: Exclude<WorkState, 'planned'> }
@@ -111,6 +115,7 @@ const ACTORS: Record<WorkEventType, readonly Who[]> = {
   'ask-resolved': ['daemon'],
   report: ['worker'],
   evidence: ['user', 'owner', 'worker', 'daemon'],
+  criteria: ['user', 'owner'],
   verification: ['user', 'owner'],
   integration: ['user', 'owner', 'daemon'],
   'work-state': ['user', 'owner'],
@@ -252,6 +257,13 @@ function change(item: WorkItem, event: WorkEvent, who: Who): Change {
         at: event.at,
       };
       return { evidence: addEvidence(item.evidence, e) };
+    }
+    case 'criteria': {
+      if (closed) return no('The work is closed.');
+      const criteria = event.criteria.map((c) => c.trim()).filter(Boolean);
+      if (criteria.length > MAX_WORK_CRITERIA || criteria.some((c) => c.length > MAX_WORK_CRITERION)) return no(`Keep it to ${MAX_WORK_CRITERIA} criteria of ${MAX_WORK_CRITERION} characters each.`);
+      if (criteria.length === item.criteria.length && criteria.every((c, i) => c === item.criteria[i])) return STALE;
+      return { criteria, verification: { state: 'unverified' }, changedAt: Math.max(item.changedAt, event.at) };
     }
     case 'verification': {
       if (closed) return no('The work is closed.');

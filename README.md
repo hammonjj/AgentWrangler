@@ -1003,6 +1003,13 @@ cleans up itself. No proposal, Accept or Finish step. The design and its rules a
   kept).
 - **Durable links.** The parent link is stored in the session's registry origin by the agent's
   id, so it survives daemon restarts and Claude session id changes on resume or compaction.
+- **Work records** (#242). Every spawn is filed on a *work item* the daemon keeps, written before
+  the worktree is created and kept after `aw child done`. `aw work create` records an objective and
+  criteria, and `aw child spawn --work <id>` adds children to it; without `--work` the child gets
+  an item of its own, which `done` closes. `aw work list|show|update|link` read and change them (an
+  agent only its own). `aw child list` also shows finished children. A spawn retried with the same
+  `--key` starts nothing new, and one interrupted by a restart is shown as failed with its worktree
+  kept. Design: `docs/plans/project-workspaces.md`.
 - **Guidance.** Durable agents are told how to use `aw child` instead of `aw delegate`. Other
   conversations keep the delegation guidance for now (missions go in #199).
 

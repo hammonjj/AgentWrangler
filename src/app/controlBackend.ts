@@ -27,12 +27,16 @@ import {
   type ControlWebLinkResult,
   type ControlWebDevice,
   type ControlWebPairResult,
+  type ControlWorkParams,
 } from '../core/control/protocol';
 import type { WebDevice, WebDeviceStore } from '../core/web/devices';
 import { ControlError, type ControlBackend, type ControlSubscription } from '../core/control/server';
 import { displayTitle, type AgentSession } from '../shared/model';
 import { TaskError } from '../orchestration/engine/taskRunner';
 import type { AgentWranglerApp } from './createApp';
+import { randomUUID } from 'node:crypto';
+import type { WorkItem } from '../shared/workItems';
+import type { WorkActor } from '../shared/workEvents';
 import { agentContext, ownerContext, sessionRef, type AccessGate, type ActionName, type RequestContext, type ResourceRef } from '../core/access';
 import type { ChildEntry } from './childConversations';
 import { matchStray } from '../core/session/strayHosts';
@@ -161,6 +165,32 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     admitChild(agentId, action, { kind: 'session', id: found.key, ...(found.entry ? { agentId: found.entry.origin.agentId } : {}) });
     // `authorize` let it through, so it is this agent's child.
     return found.entry!;
+  };
+
+  /**
+   * Who a `work.*` request is (#242): the owner from the user's own terminal,
+   * else the durable agent whose conversation it came from, and nobody else.
+   */
+  const workCaller = (params: ControlWorkParams): { actor: WorkActor; context: RequestContext; agentId?: string; agentName?: string } => {
+    if (!params.origin) return { actor: { kind: 'user' }, context: CLI_CONTEXT };
+    const agent = childCaller(params.origin);
+    return { actor: { kind: 'agent', agentId: agent.id }, context: agentContext(agent.id), agentId: agent.id, agentName: agent.name };
+  };
+  const admitWork = (context: RequestContext, action: ActionName, resource: ResourceRef): void => {
+    if (!deps.gate.admit(context, action, resource)) {
+      throw new ControlError(RPC_UNAUTHORIZED, `not permitted: ${action} (an agent may act only on its own work)`);
+    }
+  };
+  /** The item `ref` names, once the caller may act on it. Another agent's is found, then refused, so it is audited. */
+  const workTarget = (context: RequestContext, action: ActionName, ref: string): WorkItem => {
+    const found = resolveMissionRef(app.work.store.list, ref);
+    if (!('match' in found)) {
+      throw found.error === 'ambiguous'
+        ? new ControlError(RPC_AMBIGUOUS, `"${ref}" matches ${found.matches.length} work items`)
+        : new ControlError(RPC_NOT_FOUND, `no work item matches "${ref}"`);
+    }
+    admitWork(context, action, { kind: 'work', id: found.match.id, agentId: found.match.ownerAgentId });
+    return found.match;
   };
 
   const describe = () => ({ build: deps.build, appPid: deps.appPid, startedAt: deps.startedAt });
@@ -485,10 +515,12 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     async childSpawn(params) {
       const agent = childCaller(params.origin);
       admitChild(agent.id, 'child.spawn', { kind: 'agent', id: agent.id });
+      // Adding a worker to a work item is a write to it: another agent's is refused and audited.
+      const workId = params.workId === undefined ? undefined : workTarget(agentContext(agent.id), 'work.write', params.workId).id;
       try {
-        const r = await app.children.spawn(agent, params.origin, params);
+        const r = await app.children.spawn(agent, params.origin, { ...params, ...(workId ? { workId } : {}) });
         deps.flash?.(`${agent.name} started a child conversation (${r.child.branch})`);
-        return { child: r.child, repo: r.repo };
+        return r;
       } catch (err) {
         throw new ControlError(RPC_UNSUPPORTED, err instanceof Error ? err.message : String(err));
       }
@@ -497,7 +529,7 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
     childList(params) {
       const agent = childCaller(params.origin);
       admitChild(agent.id, 'child.read', { kind: 'agent', id: agent.id });
-      return { agent: agent.name, children: app.children.list(agent.id) };
+      return { agent: agent.name, children: [...app.children.list(agent.id), ...app.children.history(agent.id)] };
     },
 
     async childSend(params) {
@@ -542,6 +574,67 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       } catch (err) {
         throw new ControlError(RPC_UNSUPPORTED, err instanceof Error ? err.message : String(err));
       }
+    },
+
+    // ---- work items (#242, docs/plans/project-workspaces.md) ----
+
+    workCreate(params) {
+      const caller = workCaller(params);
+      const owner = caller.agentId ?? params.agent;
+      if (!owner) throw new ControlError(RPC_INVALID_PARAMS, 'say which agent owns it: --agent <id>');
+      admitWork(caller.context, 'work.write', { kind: 'agent', id: params.agent ?? owner });
+      const agent = app.agentRecords.get(owner);
+      if (!agent) throw new ControlError(RPC_NOT_FOUND, `no durable agent ${owner}`);
+      const origin = params.origin;
+      const cwd = origin ? (app.store.get(`${origin.provider}:${origin.sessionId}`)?.cwd ?? app.sessions.get(origin.sessionId)?.cwd) : undefined;
+      const folder = params.folder ?? cwd ?? (agent.scope.kind === 'folder' ? agent.scope.dir : undefined);
+      const made = app.work.create(owner, {
+        objective: params.objective,
+        createKey: params.createKey ?? randomUUID(),
+        ...(params.title !== undefined ? { title: params.title } : {}),
+        ...(params.criteria ? { criteria: params.criteria } : {}),
+        ...(folder !== undefined ? { folder } : {}),
+      });
+      if ('error' in made) throw new ControlError(RPC_INVALID_PARAMS, made.error);
+      return app.work.detail(made.item);
+    },
+
+    workList(params) {
+      const caller = workCaller(params);
+      if (caller.agentId) admitWork(caller.context, 'work.read', { kind: 'agent', id: caller.agentId });
+      else admit('view.read');
+      return { work: app.work.list({ ...(caller.agentId ? { ownerAgentId: caller.agentId } : {}), all: params.all === true }) };
+    },
+
+    async workRead(params) {
+      const caller = workCaller(params);
+      const item = workTarget(caller.context, 'work.read', params.ref);
+      const found = await app.work.read(item.id);
+      if (!found) throw new ControlError(RPC_NOT_FOUND, `no work item matches "${params.ref}"`);
+      return found;
+    },
+
+    async workUpdate(params) {
+      const caller = workCaller(params);
+      const item = workTarget(caller.context, 'work.write', params.ref);
+      const { origin: _origin, ref: _ref, ...update } = params;
+      const result = await app.work.update(item.id, update, caller.actor);
+      if (!result) throw new ControlError(RPC_NOT_FOUND, `no work item matches "${params.ref}"`);
+      return result;
+    },
+
+    async workLink(params) {
+      const caller = workCaller(params);
+      const item = workTarget(caller.context, 'work.write', params.ref);
+      const found = app.children.resolve(params.child);
+      if ('error' in found) {
+        if (found.error === 'ambiguous') throw new ControlError(RPC_AMBIGUOUS, `"${params.child}" matches ${found.matches.length} sessions`, { matches: found.matches });
+        throw new ControlError(RPC_NOT_FOUND, `no child or session matches "${params.child}"`);
+      }
+      // An agent links only its own children; the user, a child to work of the agent that started it.
+      if (caller.agentId) admitChild(caller.agentId, 'child.read', { kind: 'session', id: found.key, ...(found.entry ? { agentId: found.entry.origin.agentId } : {}) });
+      if (!found.entry) throw new ControlError(RPC_UNSUPPORTED, `"${params.child}" is not a child conversation`);
+      return app.children.link(found.entry, item.id);
     },
 
     // Always OFF: `save` never enables, and no control method does. The user turns it on in Jobs.

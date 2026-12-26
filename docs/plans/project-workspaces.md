@@ -16,8 +16,9 @@ here depends on `src/orchestration`, which #199 removes.
 | `sync.ts` | epoch and revision envelope, types only | #241, #244, #246 |
 | `stableId.ts` | deterministic ids | all |
 
-Nothing uses these yet. The one change to existing behaviour is that a child origin may now carry
-`workItemId` and `workerId`.
+The records, their store (`core/workStore.ts`), the spawn path and `aw work` are built (#242).
+Lifecycle capture (#243) is not: until it is, a worker's execution is brought up to date only when
+its item is read or changed, so a turn that starts and ends between two looks is not seen.
 
 ## 1. Invariants
 
@@ -117,6 +118,7 @@ Busy means `launching`, `running`, `blocked` or `rate-limited`. A terminal item 
 |---|---|
 | `turn-started` | verification back to `unverified`; a `merged` worker back to `pending` |
 | `worker-added` | work `active`; verification `unverified` |
+| `criteria` (owner, user; not when closed) | verification `unverified`; older checks stop counting |
 | `failed`, `stopped` | withdraws that worker's open prompts |
 | `close` | withdraws open decisions |
 
@@ -128,6 +130,15 @@ check that counts.
 **Integration.** `git merge-base --is-ancestor` is also true of a branch with no commits. The daemon
 reports `merged` only when the branch has moved past `baseCommit` and is in the default branch;
 a branch still at `baseCommit` with a clean tree is `none`.
+
+Git cannot say when the branch was removed by hand, or when the base is unknown; the worker stays
+`pending`. The owner or the user then names a commit (`work.update` `merged`): the daemon records
+`merged` only if that commit is in the default branch, is newer than `baseCommit` when known, and
+contains the branch if it still exists, and keeps the claim as a note. With the branch gone this
+rests on the caller having named the right commit.
+
+A turn is taken to have started when a message is sent through `aw child`, and when a session shows
+activity newer than the record's last signal; a session waiting on a prompt is busy.
 
 **Closeout** needs a terminal work state, no busy worker and no `pending` integration. `accepted`
 also needs `completed` and no open decision. It does not need `verified`: the record shows what
@@ -168,7 +179,8 @@ unfiled. A second spawn with a known `spawnKey` returns the first worker.
 
 **Every new spawn is filed.** With no `--work`, the daemon creates an `implicit` item keyed by the
 spawn key, so idempotency and history do not depend on the agent opting in. `aw child done`
-completes and closes an implicit item. History after `done` is the worker record (branch, session
+completes and closes an implicit item (one whose work was discarded is `cancelled`, one whose
+worker failed is `failed`, both closed as `abandoned`). History after `done` is the worker record (branch, session
 id, reports, evidence), not the worktree, so `list` must read records and stop hiding children
 whose worktree is gone. A child id can be reused after `done`: look children up by `childId` only
 among open items.
@@ -280,7 +292,9 @@ the same prompts the Inbox shows, so the two are never added.
 
 Control methods for #242 to add: `work.create` (with a create key), `work.list`, `work.read`,
 `work.update` (criteria, state, verification, evidence, close), and `child.spawn` gains `workId`
-and `spawnKey`. #243 adds `work.report`.
+and `spawnKey`. `work.link` puts a child started before records on an item; its `baseCommit` is
+where its branch's reflog starts. Raising and answering `review` and `merge` decisions has no
+control method yet. #243 adds `work.report`.
 
 ## 11. Who owns which files
 

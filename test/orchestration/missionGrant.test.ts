@@ -360,9 +360,9 @@ describe('authorize(): an agent principal', () => {
     const ctx = agentContext(PO.id);
     // The child actions (#198) need a target that is the agent's own child; with none they are refused too.
     for (const action of Object.keys(ACTIONS) as ActionName[]) {
-      expect(authorize(ctx, action)).toBe(AGENT_ACTIONS.has(action) && !CHILD_ACTIONS.has(action) ? 'allow' : 'deny');
+      expect(authorize(ctx, action)).toBe(AGENT_ACTIONS.has(action) && !CHILD_ACTIONS.has(action) && !action.startsWith('work.') ? 'allow' : 'deny');
     }
-    expect([...AGENT_ACTIONS].sort()).toEqual(['child.done', 'child.read', 'child.send', 'child.spawn', 'child.stop', 'mission.agent', 'view.read']);
+    expect([...AGENT_ACTIONS].sort()).toEqual(['child.done', 'child.read', 'child.send', 'child.spawn', 'child.stop', 'mission.agent', 'view.read', 'work.read', 'work.write']);
     expect(authorize(ctx, 'session.send')).toBe('deny');
     expect(authorize(ctx, 'mission.act')).toBe('deny');
     expect(authorize(ctx, 'mission.grant')).toBe('deny');

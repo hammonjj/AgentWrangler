@@ -81,6 +81,8 @@ export interface ChildRowInfo {
   childId: string;
   /** The agent's current conversation's key: the row this one nests under. Absent: it has none. */
   parentKey?: string;
+  /** The work item it is on (#242), for grouping. Absent on children with no record. */
+  workId?: string;
 }
 
 export interface NestableRow {
@@ -127,6 +129,12 @@ export interface AgentChildView {
   status?: SessionStatus;
   needsYou?: boolean;
   lastActivityAt?: number;
+  /** The work item and worker it is, and what the record says it is doing (#242). */
+  workId?: string;
+  workerId?: string;
+  execution?: string;
+  /** Its worktree is gone: this is history. */
+  finished?: boolean;
 }
 
 // ---- what the conversations are told ----
