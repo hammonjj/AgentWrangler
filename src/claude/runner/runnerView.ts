@@ -21,6 +21,7 @@ import type { Disposable } from '../../core/events';
 import type { CommandOutcome, SendOptions, SessionHandle, SessionLifecycle } from '../../core/session/sessionHandle';
 import type { LaunchPolicy } from '../../shared/launchPolicy';
 import { SessionViewBase } from '../../core/session/sessionView';
+import { TURN_INTERRUPTED_KEY } from '../../core/turnLog';
 import { claudeRequestTokens, foldRequest, REQUEST_CONTEXT_KEY, type RequestContext } from '../../core/telemetry/requestContext';
 import type {
   BlockPatch,
@@ -186,6 +187,8 @@ export class RunnerView extends SessionViewBase implements SessionHandle {
   private historyOverflow?: Map<string, string>;
   /** Armed by `interrupt`, cleared by the turn actually ending. */
   private interruptTimer?: ReturnType<typeof setTimeout>;
+  /** The running turn was asked to stop, so an error it ends with is the stopping (#243). */
+  private interrupted = false;
   /** The model list has been answered, so `init` does not ask for it again. */
   private modelsLoaded = false;
   private modelAttempts = 0;
@@ -412,15 +415,19 @@ export class RunnerView extends SessionViewBase implements SessionHandle {
    */
   async interrupt(): Promise<CommandOutcome> {
     let outcome: CommandOutcome = 'applied';
+    // Before the call: the result it causes can arrive before the call returns.
+    this.interrupted = this.lifecycle === 'running' || this.composer.busy;
     try {
       await this.exec.control({ op: 'interrupt' });
     } catch (err) {
       this.deps.log(`runner interrupt failed: ${String(err)}`);
       outcome = 'gone';
+      this.interrupted = false;
     }
     clearTimeout(this.interruptTimer);
     this.interruptTimer = setTimeout(() => {
       this.interruptTimer = undefined;
+      this.interrupted = false;
       if (!this.composer.busy) return;
       this.deps.log('runner interrupt produced no result; treating the turn as over');
       this.setComposer({ busy: false });
@@ -788,7 +795,11 @@ export class RunnerView extends SessionViewBase implements SessionHandle {
       // which the `result` does not carry.
       const requests = this.turnRequests;
       this.turnRequests = {};
-      this.emitTurnEnd(requests.first !== undefined && msg && typeof msg === 'object' ? { ...msg, [REQUEST_CONTEXT_KEY]: requests } : msg, this.exec.executionId);
+      // Also added: that this turn was interrupted here, which its `result` does not always say.
+      const stopped = this.interrupted;
+      this.interrupted = false;
+      const added = { ...(requests.first !== undefined ? { [REQUEST_CONTEXT_KEY]: requests } : {}), ...(stopped ? { [TURN_INTERRUPTED_KEY]: true } : {}) };
+      this.emitTurnEnd(Object.keys(added).length > 0 && msg && typeof msg === 'object' ? { ...msg, ...added } : msg, this.exec.executionId);
     }
   }
 

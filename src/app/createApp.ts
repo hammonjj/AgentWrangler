@@ -150,7 +150,7 @@ import { FileAuditLog } from '../remote/audit';
 import { createAccessGate, ownerContext, type AccessGate } from '../core/access';
 import { currentRequest, outsideRequest } from '../core/requestScope';
 import { createApprovalActions } from './approvals';
-import type { PermissionModeName } from '../shared/conversation';
+import type { ConvBlock, PermissionModeName } from '../shared/conversation';
 import type { HostNotice, HostServices, WorkbenchSurface } from '../host/hostServices';
 import { displayLabel, displayTitle, GLOBAL_PROJECT_DIR, STATUS_LABEL, type AgentSession, type SessionStatus } from '../shared/model';
 import type { SessionActions } from '../ui/actions';
@@ -178,6 +178,11 @@ import { createDurableAgents } from './durableAgents';
 import { createChildConversations, type ChildConversations } from './childConversations';
 import { createWorkService, projectRefFor, type WorkService } from './workService';
 import { WorkStore } from '../core/workStore';
+import { keepCorruptJournal, WorkJournal } from '../core/workJournal';
+import { JsonStore } from '../core/jsonStore';
+import { createWorkCapture } from './workCapture';
+import { createWorkLogs } from './workLogs';
+import type { ChildEntry } from './childConversations';
 import { DurableAgentStore } from '../core/durableAgentStore';
 import { createJobDirectory, createScheduledJobs } from './scheduledJobs';
 import { runSessionKey } from '../shared/scheduledJobs';
@@ -374,6 +379,10 @@ export interface AgentWranglerApp {
   children: ChildConversations;
   /** Work items (#242): what `aw work …` reads and changes. */
   work: WorkService;
+  /** What happened to workers, durably (#243). #247 reads `pending()` and acks what it delivered. */
+  workJournal: WorkJournal;
+  /** The recent blocks of a child that is not run here, from its transcript or rollout. */
+  childHistory(entry: ChildEntry): Promise<{ blocks: ConvBlock[]; truncated: boolean }>;
   /** Durable agents' own records, by id. */
   agentRecords: Pick<DurableAgentStore, 'get'>;
   /**
@@ -2099,16 +2108,25 @@ export function createApp(host: HostServices): AgentWranglerApp {
   };
 
   // Work records (#242): what each agent was asked to get done, and its workers.
-  const workStore = new WorkStore(host.globalState);
-  const work = createWorkService({
+  // What happened to workers (#243), for whoever tells the agent (#247): its own file, beside state.json.
+  const journalFile = path.join(host.dataDir, 'work-events.json');
+  keepCorruptJournal(journalFile, log);
+  const workJournal = new WorkJournal(new JsonStore(journalFile));
+  const workStore = new WorkStore(host.globalState, Date.now, workJournal.record);
+  const work: WorkService = createWorkService({
     store: workStore,
     sessions,
     registry: sessionRegistry,
     rows: store,
     pathExists: (p) => fs.existsSync(p),
     projectRef: (dir) => projectRefFor(dir, { globalDir: globalConversationDir() }),
+    defers: (live) => workCapture.defers(live),
     log,
   });
+  // Turns, prompts and endings as each worker's session says them (#243).
+  const workLogs = createWorkLogs({ knownPath: (key) => store.get(key)?.transcriptPath });
+  const workCapture = createWorkCapture({ work, sessions, turns: workLogs.turns, log });
+  host.subscribe({ dispose: () => workCapture.dispose() });
 
   // Child conversations (#198): a durable agent's conversation spawns and drives its own.
   const children = createChildConversations({
@@ -2131,9 +2149,16 @@ export function createApp(host: HostServices): AgentWranglerApp {
   }, HOUSEKEEPING_INTERVAL_MS);
   childExpiry.unref?.();
   host.subscribe({ dispose: () => clearInterval(childExpiry) });
-  // Spawns an earlier daemon left half-started, once its hosts and threads are back; then
-  // keep each worker's session id current (a resume or compaction changes Claude's).
-  void startupSettled.then(() => children.reconcile()).catch((err) => log(`work reconcile failed: ${String(err)}`));
+  // Once hosts and threads are back: read what each worker did while nobody listened,
+  // then settle spawns an earlier daemon left half-started. After that, keep each
+  // worker's session id current (a resume or compaction changes Claude's).
+  void startupSettled
+    .then(() => workCapture.reconcile())
+    .finally(() => children.reconcile())
+    .catch((err) => log(`work reconcile failed: ${String(err)}`));
+  // Listen to a worker's session as soon as there is one (nothing is polled).
+  host.subscribe(sessions.onDidChange(() => workCapture.sync()));
+  host.subscribe(workStore.onDidChange(() => workCapture.sync()));
   let workSync: NodeJS.Timeout | undefined;
   host.subscribe(
     sessions.onDidChange(() => {
@@ -3342,6 +3367,8 @@ export function createApp(host: HostServices): AgentWranglerApp {
     },
     children,
     work,
+    workJournal,
+    childHistory: (entry) => workLogs.history(entry.provider, entry.sessionId, entry.origin.worktree),
     agentRecords: durableAgentStore,
     proposeTask,
     delegate,

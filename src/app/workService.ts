@@ -6,9 +6,9 @@
  * Who may ask is decided by the caller (`authorize`, in the control backend);
  * `applyWorkEvent` checks the actor again.
  *
- * Lifecycle capture is #243's. Until then the records catch up when they are
- * read or changed (`observe`): a turn that started and ended between two looks
- * is not seen.
+ * Turns are captured from each worker's live session (`workCapture.ts`, #243).
+ * `observe` reads them off the row only where there is no session to listen to
+ * (one taken over in a terminal).
  */
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -20,7 +20,7 @@ import type { SessionHandle } from '../core/session/sessionHandle';
 import type { SessionExecutors } from '../core/session/sessionExecutors';
 import type { SessionRegistry } from '../core/session/sessionRegistry';
 import type { SessionStore } from '../core/sessionStore';
-import type { WorkStore } from '../core/workStore';
+import type { WorkEventVia, WorkStore } from '../core/workStore';
 import { parseChildOrigin, type ChildOrigin } from '../shared/childConversations';
 import { sessionKeyOf } from '../shared/durableAgents';
 import type { AgentSession } from '../shared/model';
@@ -51,6 +51,8 @@ export interface WorkServiceDeps {
   pathExists(path: string): boolean;
   projectRef(dir: string | undefined): ProjectRef;
   git?: GitExec;
+  /** Whether turns are being captured instead (`WorkCapture.defers`). Absent: read them off the row. */
+  defers?(live: SessionHandle | undefined): boolean;
   now?: () => number;
   log: (line: string) => void;
 }
@@ -102,8 +104,8 @@ export function createWorkService(deps: WorkServiceDeps) {
   };
 
   /** Apply one change, logging a refusal. */
-  const record = (workId: string, body: WorkEventBody, actor: WorkActor = { kind: 'daemon' }) => {
-    const result = store.apply(workId, [event(workId, actor, body)]);
+  const record = (workId: string, body: WorkEventBody, actor: WorkActor = { kind: 'daemon' }, opts: { sourceKey?: string; at?: number; via?: WorkEventVia } = {}) => {
+    const result = store.apply(workId, [event(workId, actor, body, opts.sourceKey, opts.at)], opts.via);
     if (result.outcome === 'refused') deps.log(`work ${workId}: ${body.type} refused: ${result.reason}`);
     return result;
   };
@@ -134,8 +136,8 @@ export function createWorkService(deps: WorkServiceDeps) {
   };
 
   /** A turn began: what was checked or verified before it no longer describes the work. */
-  const turnStarted = (workId: string, workerId: string, at: number = now()): void => {
-    store.apply(workId, [event(workId, { kind: 'daemon' }, { type: 'execution', workerId, signal: 'turn-started' }, randomUUID(), at)]);
+  const turnStarted = (workId: string, workerId: string, at: number = now(), via: WorkEventVia = 'daemon'): void => {
+    store.apply(workId, [event(workId, { kind: 'daemon' }, { type: 'execution', workerId, signal: 'turn-started' }, randomUUID(), at)], via);
   };
 
   /**
@@ -149,12 +151,14 @@ export function createWorkService(deps: WorkServiceDeps) {
       let w = worker();
       const s = sessionFor(w);
       link(workId, w, s);
+      // Its session says its turns itself, and better than a row can.
+      if (deps.defers?.(s?.live)) continue;
       const row = rowFor(w, s);
       if (!row) {
         // Nothing can see it. That is not a failure or a finished turn, only unknown.
         const live = s?.live && s.live.lifecycle !== 'ended' && s.live.lifecycle !== 'error';
         if (!live && BUSY_EXECUTIONS.has(w.execution) && w.certainty !== 'unknown' && now() - w.executionAt > UNSEEN_GRACE_MS) {
-          record(workId, { type: 'certainty', workerId, certainty: 'unknown' });
+          record(workId, { type: 'certainty', workerId, certainty: 'unknown' }, undefined, { via: 'observed' });
         }
         continue;
       }
@@ -162,17 +166,33 @@ export function createWorkService(deps: WorkServiceDeps) {
       const activity = Math.max(row.turnStartedAt ?? 0, row.lastActivityAt ?? 0);
       // A finished worker (its worktree gone) can do no more work.
       const newer = activity > w.executionAt && (w.worktree === undefined || deps.pathExists(w.worktree));
+      // A row can lag the end of the turn that reported: that turn is not new work.
+      const sameTurn = w.execution === 'reported' && row.turnStartedAt !== undefined && row.turnStartedAt <= w.executionAt;
+      // Mid-turn under an earlier daemon, no session to ask and no sign of life
+      // since: it may have died with the turn open. Unknown, not a finished turn.
+      const live = s?.live !== undefined && s.live.lifecycle !== 'ended' && s.live.lifecycle !== 'error';
+      if (!live && !working && BUSY_EXECUTIONS.has(w.execution) && (row.status === 'ended' || (w.executionAt < bootedAt && activity < bootedAt))) {
+        // Just launched or sent to: the row may not have caught up.
+        if (now() - w.executionAt < UNSEEN_GRACE_MS && w.executionAt >= bootedAt) continue;
+        if (w.certainty !== 'unknown') record(workId, { type: 'certainty', workerId, certainty: 'unknown' }, undefined, { via: 'observed' });
+        continue;
+      }
       if (working) {
-        if (newer) turnStarted(workId, workerId, activity);
-        else if (!BUSY_EXECUTIONS.has(w.execution) || w.execution === 'launching') turnStarted(workId, workerId);
+        if (sameTurn) continue;
+        if (newer) turnStarted(workId, workerId, activity, 'observed');
+        else if (!BUSY_EXECUTIONS.has(w.execution) || w.execution === 'launching') turnStarted(workId, workerId, now(), 'observed');
       } else {
-        if (newer) turnStarted(workId, workerId, activity);
+        if (newer && !sameTurn) turnStarted(workId, workerId, activity, 'observed');
         // Just sent, and the session has not moved since: its row has not caught up yet.
         else if (BUSY_EXECUTIONS.has(w.execution) && row.status !== 'ended' && activity < w.executionAt && now() - w.executionAt < UNSEEN_GRACE_MS) continue;
-        if (BUSY_EXECUTIONS.has(worker().execution)) record(workId, { type: 'execution', workerId, signal: 'turn-ended' });
+        const backgroundTasks = s?.live?.backgroundTasks ?? 0;
+        // Idle is not done while background work runs, and saying "running" again changes nothing.
+        if (BUSY_EXECUTIONS.has(worker().execution) && !(backgroundTasks > 0 && worker().execution === 'running')) {
+          record(workId, { type: 'execution', workerId, signal: 'turn-ended', backgroundTasks }, undefined, { via: 'observed' });
+        }
       }
       w = worker();
-      if (w.certainty === 'unknown') record(workId, { type: 'certainty', workerId, certainty: 'exact' });
+      if (w.certainty === 'unknown') record(workId, { type: 'certainty', workerId, certainty: 'exact' }, undefined, { via: 'observed' });
     }
   };
 
@@ -274,6 +294,22 @@ export function createWorkService(deps: WorkServiceDeps) {
     },
 
     projectRef: deps.projectRef,
+
+    /** The worker's own completion report (`aw work report`): a claim, never proof. The same request twice is one. */
+    report(workId: string, workerId: string, summary: string, requestId: string = randomUUID()): { outcome: 'applied' | 'unchanged' | 'refused'; message: string } {
+      const held = store.get(workId)?.workers.find((w) => w.workerId === workerId);
+      if (held && !BUSY_EXECUTIONS.has(held.execution)) {
+        // Its turn is running but not on record yet: record it first, or the report would read as the turn over.
+        const s = sessionFor(held);
+        const status = rowFor(held, s)?.status;
+        if (s?.live?.lifecycle === 'running' || status === 'busy' || status === 'stuck' || status === 'blocked') turnStarted(workId, workerId);
+      }
+      const result = record(workId, { type: 'report', workerId, summary }, { kind: 'worker', workerId }, { sourceKey: requestId, via: 'report' });
+      if (result.outcome === 'applied') return { outcome: 'applied', message: 'Reported.' };
+      if (result.outcome === 'refused') return { outcome: 'refused', message: result.reason };
+      if (result.outcome === 'missing') return { outcome: 'refused', message: 'Its work record is gone.' };
+      return { outcome: 'unchanged', message: 'Already reported.' };
+    },
 
     /** Newest first. `all`: closed items too. */
     list(filter: { ownerAgentId?: string; all?: boolean } = {}): WorkItemView[] {

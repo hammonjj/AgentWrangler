@@ -103,7 +103,7 @@ export interface ChildConversations {
   rowInfo(provider: string, sessionId: string): ChildRowInfo | undefined;
   isChild(provider: string, sessionId: string): boolean;
   /** The resume instructions of a child, or undefined for any other session. */
-  resumeInstructions(origin: unknown): string | undefined;
+  resumeInstructions(origin: unknown, provider: 'claude' | 'codex'): string | undefined;
   /** An agent's children that are not finished (their worktree still exists), newest first. */
   list(agentId: string): AgentChildView[];
   /** The agent's workers whose worktree is gone, from the records, newest first. */
@@ -117,6 +117,8 @@ export interface ChildConversations {
   done(entry: ChildEntry, discard: boolean): Promise<{ outcome: 'done' | 'refused'; message: string }>;
   /** Put a child that has no work record (started before #242) on a work item of its agent's. */
   link(entry: ChildEntry, workId: string): Promise<{ outcome: 'linked' | 'refused'; message: string }>;
+  /** The work record a child's own conversation is (#243), for its report; undefined for any other session. */
+  workerOf(origin: { provider: string; sessionId: string }): { workId: string; ownerAgentId: string; workerId: string } | undefined;
   /** Settle what an earlier daemon left half-started. Removes nothing. */
   reconcile(): void;
   /**
@@ -318,7 +320,7 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
         throw error;
       }
       const origin = childOrigin({ agentId: agent.id, childId: plan.slug, parent: { provider: caller.provider, sessionId: caller.sessionId }, worktree: plan.path, branch: plan.branch, repo: root.root, workItemId: item.id, workerId: id });
-      const instructions = childInstructions(origin, agent.name);
+      const instructions = childInstructions(origin, agent.name, provider);
       let handle: SessionHandle;
       try {
         handle = await deps.sessions.launch(
@@ -384,9 +386,9 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
 
     isChild: (_provider, sessionId) => parseChildOrigin(originOfSession(sessionId)) !== undefined,
 
-    resumeInstructions(origin) {
+    resumeInstructions(origin, provider) {
       const o = parseChildOrigin(origin);
-      return o ? childInstructions(o, deps.agents.get(o.agentId)?.name) : undefined;
+      return o ? childInstructions(o, deps.agents.get(o.agentId)?.name, provider) : undefined;
     },
 
     list(agentId) {
@@ -523,6 +525,13 @@ export function createChildConversations(deps: ChildConversationDeps): ChildConv
       }
       await work.refresh(workId);
       return { outcome: 'linked', message: `Linked ${o.childId} to work ${workId}.` };
+    },
+
+    workerOf(origin) {
+      const o = parseChildOrigin(originOfSession(origin.sessionId));
+      const found = o && recordOf(o);
+      if (!found || found.worker.provider !== origin.provider) return undefined;
+      return { workId: found.item.id, ownerAgentId: found.item.ownerAgentId, workerId: found.worker.workerId };
     },
 
     reconcile: () => work.reconcile((w) => inFlight.has(w.workerId)),

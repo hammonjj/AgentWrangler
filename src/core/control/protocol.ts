@@ -58,10 +58,10 @@ export const RPC_AMBIGUOUS = -32005;
 /** The session exists, but not in a way that allows this (e.g. `send` to one AW does not run). */
 export const RPC_UNSUPPORTED = -32006;
 
-export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'work.create', 'work.list', 'work.read', 'work.update', 'work.link', 'job.create', 'read', 'park', 'offer'] as const;
+export const CONTROL_METHODS = ['hello', 'status', 'sessions', 'session', 'subscribe', 'send', 'stop', 'projects', 'task.propose', 'delegate', 'tasks', 'agent.propose', 'rename', 'web.link', 'web.pair', 'web.devices', 'web.devices.revoke', 'missions', 'mission', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.list', 'child.send', 'child.read', 'child.stop', 'child.done', 'work.create', 'work.list', 'work.read', 'work.update', 'work.link', 'work.report', 'job.create', 'read', 'park', 'offer'] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 /** Methods that change something. Logged by the core (method and session, never content). */
-export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'work.create', 'work.update', 'work.link', 'job.create', 'read', 'park', 'offer'];
+export const MUTATING_CONTROL_METHODS: readonly ControlMethod[] = ['send', 'stop', 'task.propose', 'delegate', 'agent.propose', 'rename', 'mission.act', 'mission.cancel', 'mission.remove', 'child.spawn', 'child.send', 'child.stop', 'child.done', 'work.create', 'work.update', 'work.link', 'work.report', 'job.create', 'read', 'park', 'offer'];
 /** The longest prompt `child.spawn` and text `child.send` accept. */
 export const MAX_CHILD_TEXT_CHARS = 50_000;
 /** The longest objective `task.propose` and `delegate` accept. An outcome, not a document. */
@@ -659,6 +659,21 @@ export interface ControlWorkUpdateParams extends ControlWorkRefParams {
 /** `child`: a child id, session id or prefix, or key, of a child that has no work record yet. */
 export interface ControlWorkLinkParams extends ControlWorkRefParams {
   child: string;
+}
+
+/** `work.report` (#243): a child conversation's own completion report. `origin` is required. */
+export interface ControlWorkReportParams {
+  origin: { provider: 'claude' | 'codex'; sessionId: string };
+  summary: string;
+  /** The command's own id: sent twice, recorded once. */
+  requestId?: string;
+}
+
+export interface ControlWorkReportResult {
+  outcome: 'applied' | 'unchanged' | 'refused';
+  message: string;
+  workId: string;
+  workerId: string;
 }
 
 export interface ControlWorkDetail {

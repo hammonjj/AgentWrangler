@@ -112,6 +112,8 @@ export interface Worker {
    * daemon restart, so reconcile reads from here.
    */
   watermark?: string;
+  /** When it last reported itself finished; `execution` says `reported` once that turn ends. */
+  reportedAt?: number;
   /** Source time of the newest signal applied to each axis; older ones are stale. */
   executionAt: number;
   certaintyAt: number;
@@ -271,6 +273,7 @@ function parseWorker(raw: unknown): Worker | undefined {
     certainty: execution ? (oneOf(CERTAINTIES, w.certainty) ?? 'unknown') : 'unknown',
     integration: oneOf(INTEGRATIONS, w.integration) ?? (branch ? 'pending' : 'none'),
     ...opt('watermark', str(w.watermark)),
+    ...(typeof w.reportedAt === 'number' ? { reportedAt: w.reportedAt } : {}),
     executionAt: num(w.executionAt),
     certaintyAt: num(w.certaintyAt),
     integrationAt: num(w.integrationAt),

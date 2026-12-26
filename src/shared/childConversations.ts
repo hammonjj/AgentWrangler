@@ -153,11 +153,19 @@ export function withChildGuidance(existing: string): string {
   return existing.includes(CHILD_CONVERSATION_GUIDANCE) ? existing : `${existing}\n\n${CHILD_CONVERSATION_GUIDANCE}`;
 }
 
-/** What a child is told at launch and on every resume. */
-export function childInstructions(o: Pick<ChildOrigin, 'worktree' | 'branch'>, agentName: string | undefined): string {
+/**
+ * What a child is told at launch and on every resume. A Codex child's sandbox
+ * cannot connect to the control socket, so `aw work report` fails there: its
+ * final reply is its report (#243).
+ */
+export function childInstructions(o: Pick<ChildOrigin, 'worktree' | 'branch'>, agentName: string | undefined, provider: 'claude' | 'codex'): string {
+  const done =
+    provider === 'codex'
+      ? 'When you are done, say in your final reply what you changed and how you checked it: that reply is your report. Do not run `aw work report`; your sandbox cannot reach Agent Wrangler.'
+      : 'When you are done, run `aw work report "<what you changed and how you checked it>"` once, then say the same plainly in your last reply.';
   return [
     `You are a child conversation started by ${agentName ? `the durable agent "${agentName}"` : 'a durable agent'} in Agent Wrangler, working in your own git worktree (${o.worktree}) on the branch ${o.branch}.`,
-    'Commit your work on this branch. Do not merge it into main and do not push: the agent that started you reviews and merges it. When you are done, say so plainly in your last reply, with what you changed and how you checked it.',
+    `Commit your work on this branch. Do not merge it into main and do not push: the agent that started you reviews and merges it. ${done}`,
     'You cannot start child conversations of your own, and aw delegate is not for you: ask the agent that started you instead. Project and repository instructions (CLAUDE.md, AGENTS.md) still apply.',
   ].join('\n');
 }

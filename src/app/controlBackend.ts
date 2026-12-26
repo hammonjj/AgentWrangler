@@ -28,6 +28,7 @@ import {
   type ControlWebDevice,
   type ControlWebPairResult,
   type ControlWorkParams,
+  type ControlChildReadResult,
 } from '../core/control/protocol';
 import type { WebDevice, WebDeviceStore } from '../core/web/devices';
 import { ControlError, type ControlBackend, type ControlSubscription } from '../core/control/server';
@@ -37,7 +38,7 @@ import type { AgentWranglerApp } from './createApp';
 import { randomUUID } from 'node:crypto';
 import type { WorkItem } from '../shared/workItems';
 import type { WorkActor } from '../shared/workEvents';
-import { agentContext, ownerContext, sessionRef, type AccessGate, type ActionName, type RequestContext, type ResourceRef } from '../core/access';
+import { agentContext, ownerContext, workerContext, sessionRef, type AccessGate, type ActionName, type RequestContext, type ResourceRef } from '../core/access';
 import type { ChildEntry } from './childConversations';
 import { matchStray } from '../core/session/strayHosts';
 import type { AgentMissionAct } from '../shared/orchestration/missionGrant';
@@ -544,16 +545,18 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       const handle = entry.live && app.sessions.list().includes(entry.live) ? entry.live : undefined;
       const snap = handle?.snapshot();
       const last = params.last ?? 20;
-      const blocks = snap ? snap.blocks.slice(-last) : [];
       const row = app.store.get(entry.key) ?? handle?.liveSession;
       const pending = row ? pendingOf(row, handle) : undefined;
-      return {
+      const result = (all: ControlChildReadResult['blocks'], cut: boolean): ControlChildReadResult => ({
         child: app.children.view(entry),
         ...(handle ? { lifecycle: lifecycleOf(handle) } : {}),
-        blocks,
-        truncated: snap ? snap.truncated || blocks.length < snap.blocks.length : false,
+        blocks: all.slice(-last),
+        truncated: cut || all.length > last,
         ...(pending ? { pending } : {}),
-      };
+      });
+      // Not run here just now: what it said is in its transcript or rollout.
+      if (!snap && app.childHistory) return app.childHistory(entry).then((h) => result(h.blocks, h.truncated));
+      return result(snap?.blocks ?? [], snap?.truncated ?? false);
     },
 
     async childStop(params) {
@@ -635,6 +638,15 @@ export function createControlBackend(app: AgentWranglerApp, deps: ControlBackend
       if (caller.agentId) admitChild(caller.agentId, 'child.read', { kind: 'session', id: found.key, ...(found.entry ? { agentId: found.entry.origin.agentId } : {}) });
       if (!found.entry) throw new ControlError(RPC_UNSUPPORTED, `"${params.child}" is not a child conversation`);
       return app.children.link(found.entry, item.id);
+    },
+
+    // The child speaking for itself (#243): its own principal, on its own worker only.
+    workReport(params) {
+      const worker = app.children.workerOf(params.origin);
+      if (!worker) throw new ControlError(RPC_UNAUTHORIZED, 'Only a child conversation with a work record reports, from its own shell.');
+      admitWork(workerContext(worker.workerId), 'work.report', { kind: 'work', id: worker.workerId });
+      const r = app.work.report(worker.workId, worker.workerId, params.summary, params.requestId);
+      return { ...r, workId: worker.workId, workerId: worker.workerId };
     },
 
     // Always OFF: `save` never enables, and no control method does. The user turns it on in Jobs.

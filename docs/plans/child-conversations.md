@@ -34,6 +34,4 @@ on them.
 
 ## Not done here
 
-- Reading an idle child's transcript when Agent Wrangler does not run it: `aw child read` shows
-  recent blocks from the live handle only, and says so otherwise.
 - Per-child model or effort: children use the launcher's defaults.

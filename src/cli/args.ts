@@ -107,6 +107,7 @@ export type Command =
   | { kind: 'workShow'; ref: string; json: boolean }
   | { kind: 'workUpdate'; ref: string; change: WorkChange; json: boolean }
   | { kind: 'workLink'; ref: string; child: string; json: boolean }
+  | { kind: 'workReport'; summary: string; json: boolean }
   /**
    * `aw job add`: create a scheduled job. It is created OFF; only the user turns it
    * on, in Jobs. `prompt` undefined: read stdin. `folder` undefined: the current directory.
@@ -200,6 +201,7 @@ Usage:
                             --close accepted|abandoned, --version <n>,
                             --merged <workerId> --commit <sha> (a merge git cannot see by itself)
   aw work link <id> <child>  put an older child, which has no work record, on a work item
+  aw work report "<text>"   from a child conversation: say the work is done, and how it was checked
   aw job add <name…> --at HH:MM --prompt "<text>"   create a scheduled job. It is created OFF:
                             you review and turn it on in Jobs (#/jobs); nothing runs before
       --days <days>         daily, weekdays (default), weekends, or a list: mon,wed,fri
@@ -660,12 +662,13 @@ const WORK_OPTIONS: Record<string, Record<string, boolean>> = {
   show: { '--json': false },
   update: { '--state': true, '--verification': true, '--close': true, '--criteria': true, '--evidence': true, '--passed': false, '--failed': false, '--commit': true, '--worker': true, '--discard': true, '--merged': true, '--version': true, '--json': false },
   link: { '--json': false },
+  report: { '--json': false },
 };
 
 /** `aw work create|list|show|update|link …` (#242). `--` ends the options. */
 export function parseWork(tail: readonly string[]): Command | { error: string } {
   const [action, ...rest] = tail;
-  const usage = 'aw work: create, list, show, update or link? (aw help)';
+  const usage = 'aw work: create, list, show, update, link or report? (aw help)';
   if (action === '--help' || action === '-h' || action === 'help') return { kind: 'help' };
   if (action === undefined || !Object.hasOwn(WORK_OPTIONS, action)) return { error: usage };
   const words: string[] = [];
@@ -707,6 +710,10 @@ export function parseWork(tail: readonly string[]): Command | { error: string } 
   if (action === 'list') {
     if (words.length > 0) return { error: `aw work list: unexpected "${words[0]}"` };
     return { kind: 'workList', all: flags.has('--all'), json };
+  }
+  if (action === 'report') {
+    const summary = words.join(' ').trim();
+    return summary ? { kind: 'workReport', summary, json } : { error: 'aw work report: say what you did and how you checked it.' };
   }
   const [ref, second, extra] = words;
   if (!ref) return { error: `aw work ${action}: which work? Give its id (aw work list shows them).` };
