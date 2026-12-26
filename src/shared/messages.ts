@@ -20,6 +20,7 @@ import type { MissionOp, MissionsSnapshot } from './orchestration/missionView';
 import type { UsageState } from './usage';
 import type { AgentMemoryPaneView, DurableAgentInput, DurableAgentView } from './durableAgents';
 import type { MemoryOp } from './agentMemory';
+import type { ProjectView } from './projectViews';
 import type { JobInput, JobView } from './scheduledJobs';
 import type { SweepItem } from './prSweep';
 import type { SkillView } from './skills';
@@ -79,6 +80,8 @@ export type HostToDashboard =
       missions?: MissionsSnapshot;
       /** The Agents view (#179): every durable agent, most recently used first. */
       agents?: DurableAgentView[];
+      /** The project rail (#240): projects, their agents and the daemon's counts. */
+      workspaces?: ProjectView[];
       /** The Jobs view (#166): every scheduled job, with its run history. */
       jobs?: JobView[];
       /** The `inbox.*` settings (#205): whether the Inbox is the default route, and when sessions park. */
@@ -234,6 +237,8 @@ export type DashboardToHost =
   | { type: 'pauseAll'; pause: boolean }
   /** An agent row (#179): show its continuing conversation. Starts nothing; the first message does. */
   | { type: 'openAgent'; id: string }
+  /** The project rail (#240): which agent this project opens from now on. */
+  | { type: 'projectDefaultAgent'; projectId: string; id: string }
   /** The agent form: create (`id` absent) or edit. Answered with `agentSaved`. */
   | { type: 'saveAgent'; id?: string; agent: DurableAgentInput; requestId: string }
   /** Forget an agent. Its sessions stay, unassigned. The host confirms first. */

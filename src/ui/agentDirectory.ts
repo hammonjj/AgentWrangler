@@ -9,6 +9,7 @@ import type { Disposable } from '../core/events';
 import type { ImageAttachment } from '../shared/conversation';
 import type { AgentMemoryPaneView, DurableAgentView } from '../shared/durableAgents';
 import type { AgentSession } from '../shared/model';
+import type { ProjectView } from '../shared/projectViews';
 import type { ChildRowInfo } from '../shared/childConversations';
 
 export interface AgentDirectory {
@@ -37,6 +38,10 @@ export interface AgentDirectory {
   /** Give a session to an agent, or (`agentId` absent) take it off the one that has it (#181). */
   assign(sessionKey: string, agentId: string | undefined): { error?: string };
   onDidChange(listener: () => void): Disposable;
+  /** The projects the agents belong to, with the daemon's counts (#240). */
+  projects?(): ProjectView[];
+  /** Store which agent a project opens (#240). */
+  setDefaultAgent?(projectId: string, agentId: string): { error?: string };
 }
 
 export interface AgentConversations {

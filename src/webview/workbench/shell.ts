@@ -19,6 +19,7 @@
  */
 
 import {
+  NEEDS_TABLE_CLASS,
   SPLIT_MIN_VIEWPORT_PX,
   backRoute,
   formatRoute,
@@ -31,6 +32,7 @@ import {
   routerStep,
   shellTableView,
   surfaceFor,
+  workspaceCover,
   type AppRoute,
   type HomeRoute,
   type RouterEffect,
@@ -47,6 +49,8 @@ import {
   onInbox,
   onOpenRoute,
   onTableViewShown,
+  onProjects,
+  announceWorkspaceSelection,
   pageMounter,
   requestTableView,
   type PageKind,
@@ -66,6 +70,7 @@ import {
 } from '../../shared/phoneShell';
 import { trackViewport } from '../common/phone';
 import { mountConnectPage } from './connectPage';
+import { createWorkspaceFrame } from './workspaceCover';
 import { createModalHost } from './modalHost';
 import { showToast } from './toastHost';
 import { noteOpenCause } from '../common/attentionCause';
@@ -155,6 +160,26 @@ function actionsMenu(dashboard: ReturnType<typeof paneApi>): HTMLElement {
   return menu;
 }
 
+/** The project route last on screen (#240): where the *Projects* link goes back to. */
+const LAST_PROJECT_KEY = 'aw.project.last';
+
+function rememberedProject(): AppRoute {
+  try {
+    const route = parseRoute(localStorage.getItem(LAST_PROJECT_KEY) ?? '');
+    return route.kind === 'projects' ? route : { kind: 'projects' };
+  } catch {
+    return { kind: 'projects' };
+  }
+}
+
+function rememberProject(route: AppRoute): void {
+  try {
+    localStorage.setItem(LAST_PROJECT_KEY, formatRoute(route));
+  } catch {
+    // Not remembered: the link opens the list.
+  }
+}
+
 export function startAppShell(opts: { browser: boolean }): void {
   const wb = document.getElementById('wb') as HTMLElement;
   let router: ((input: RouterInput) => void) | undefined;
@@ -225,6 +250,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   // Agents are the configured identities, All sessions the running conversations (#179),
   // and the Inbox those same conversations grouped by what you have to do (#205).
   const links = {
+    projects: link(rememberedProject(), 'Projects'),
     agents: link({ kind: 'agents' }, 'Agents'),
     inbox: link({ kind: 'inbox' }, 'Inbox'),
     sessions: link({ kind: 'sessions' }, 'All sessions'),
@@ -320,8 +346,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   morePanel.className = 'aw-more';
   morePanel.setAttribute('role', 'menu');
   morePanel.hidden = true;
-  const moreLinks: Partial<Record<'skills' | 'preferences', HTMLAnchorElement>> = {};
-  for (const kind of ['skills', 'preferences'] as const) {
+  const moreLinks: Partial<Record<'projects' | 'skills' | 'preferences', HTMLAnchorElement>> = {};
+  for (const kind of ['projects', 'skills', 'preferences'] as const) {
     const a = document.createElement('a');
     a.className = 'aw-more-item';
     a.setAttribute('role', 'menuitem');
@@ -354,6 +380,9 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   convTitle?.setAttribute('role', 'heading');
   convTitle?.setAttribute('aria-level', '2');
   if (convTitle) convTitle.tabIndex = -1;
+
+  const drawCover = createWorkspaceFrame(wb);
+  let selected = '';
 
   // ---- state ----
   let state: RouterState = initialRouterState();
@@ -394,6 +423,10 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       case 'tableView':
         requestTableView(effect.view);
         return;
+      case 'openAgent':
+        // Exactly what its row in Agents does: the host points this tab's conversation there.
+        dashboard.post({ type: 'openAgent', id: effect.id });
+        return;
     }
   }
 
@@ -402,6 +435,25 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     const surface = surfaceFor(route, layout());
     for (const s of SURFACES) document.body.classList.toggle(`aw-surface-${s}`, s === surface);
     page.hidden = surface !== 'page';
+
+    // The project workspace (#240): the table pane narrows to the rail, and the conversation is
+    // covered until it is the selected agent's.
+    const railShown = route.kind === 'projects' || (route.kind === 'conversation' && state.tableView === 'projects');
+    document.body.classList.toggle('aw-rail', railShown);
+    const cover = workspaceCover(state);
+    drawCover(cover);
+    document.body.classList.toggle(NEEDS_TABLE_CLASS, !!cover && route.kind === 'projects' && !!route.agentId);
+    if (route.kind === 'projects') {
+      const selection = { ...(route.projectId ? { projectId: route.projectId } : {}), ...(route.agentId ? { agentId: route.agentId } : {}) };
+      if (formatRoute(route) !== selected) {
+        selected = formatRoute(route);
+        announceWorkspaceSelection(selection);
+        if (route.projectId) {
+          rememberProject(route);
+          links.projects.href = selected;
+        }
+      }
+    }
 
     const title = routeTitle(route);
     heading.textContent = title;
@@ -420,7 +472,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       route.kind === 'pair'
         ? 'preferences'
         : route.kind === 'conversation'
-          ? state.tableView === 'agents' || state.tableView === 'inbox' || state.tableView === 'jobs' || state.tableView === 'skills' || state.tableView === 'missions'
+          ? state.tableView === 'projects' || state.tableView === 'agents' || state.tableView === 'inbox' || state.tableView === 'jobs' || state.tableView === 'skills' || state.tableView === 'missions'
             ? state.tableView
             : 'sessions'
           : route.kind;
@@ -485,6 +537,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   function focusHeading(): void {
     const route = state.route;
     let target: HTMLElement | null = heading;
+    // Walking the rail by keyboard keeps its place while the conversation beside it changes.
+    if (route.kind === 'projects' && layout() === 'split' && document.activeElement?.closest('.pj')) return;
     if (route.kind === 'preferences' || route.kind === 'connect' || route.kind === 'pair') target = pageTitle;
     else if (route.kind === 'conversation' && convTitle?.textContent) target = convTitle;
     target.focus();
@@ -597,7 +651,10 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     // On the bare URL, what it opens just changed: show that, and leave the URL bare.
     if (isBareHash(location.hash)) feed({ type: 'home', route: { kind: next } });
   });
-  onConversationShown((a) => feed({ type: 'conversationShown', key: a.key, ...(a.previous ? { previous: a.previous } : {}) }));
+  onConversationShown((a) =>
+    feed({ type: 'conversationShown', key: a.key, ...(a.previous ? { previous: a.previous } : {}), ...(a.agentId ? { agentId: a.agentId } : {}) }),
+  );
+  onProjects((projects) => feed({ type: 'projects', projects }));
   onOpenRoute((route) => feed({ type: 'go', route }));
   return feed;
 }
