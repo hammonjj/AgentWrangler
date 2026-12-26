@@ -313,13 +313,14 @@ export function formatChildSpawn(r: ControlChildSpawnResult): string {
 }
 
 export function formatChildList(r: ControlChildListResult, now: number, width = 100): string {
-  if (r.children.length === 0) return `${safe(r.agent)} has no child conversations. Start one with aw child spawn "<prompt>".`;
+  const limits = r.policy?.length ? `\nYour limits:\n${r.policy.map((l) => `  ${safe(l)}`).join('\n')}` : '';
+  if (r.children.length === 0) return `${safe(r.agent)} has no child conversations. Start one with aw child spawn "<prompt>".${limits}`;
   // Open children, then the newest of those already finished; `aw work list --all` has the rest.
   const done = r.children.filter((c) => c.finished);
   const shown = [...r.children.filter((c) => !c.finished), ...done.slice(0, MAX_FINISHED_CHILDREN)];
   const rows = shown.map((c) => [c.childId, childStatus(c), c.provider, c.lastActivityAt ? ago(c.lastActivityAt, now) : '—', c.workId ?? '—', c.branch, c.title ?? '']);
   const more = done.length > MAX_FINISHED_CHILDREN ? `\n${done.length - MAX_FINISHED_CHILDREN} more finished: aw work list --all` : '';
-  return `${table(['ID', 'STATUS', 'HARNESS', 'ACTIVE', 'WORK', 'BRANCH', 'TITLE'], rows, width)}${more}`;
+  return `${table(['ID', 'STATUS', 'HARNESS', 'ACTIVE', 'WORK', 'BRANCH', 'TITLE'], rows, width)}${more}${limits}`;
 }
 
 export function formatWorkList(r: ControlWorkListResult, now: number, width = 100): string {

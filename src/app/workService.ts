@@ -21,6 +21,7 @@ import type { SessionExecutors } from '../core/session/sessionExecutors';
 import type { SessionRegistry } from '../core/session/sessionRegistry';
 import type { SessionStore } from '../core/sessionStore';
 import type { WorkEventVia, WorkStore } from '../core/workStore';
+import { DISCARD_REFUSAL } from '../shared/agentPolicy';
 import { parseChildOrigin, type ChildOrigin } from '../shared/childConversations';
 import { sessionKeyOf } from '../shared/durableAgents';
 import type { AgentSession } from '../shared/model';
@@ -51,6 +52,8 @@ export interface WorkServiceDeps {
   pathExists(path: string): boolean;
   projectRef(dir: string | undefined): ProjectRef;
   git?: GitExec;
+  /** Whether an agent's policy lets it record work as thrown away (#249). Absent: it may not. */
+  mayDiscard?(agentId: string): boolean;
   /** Whether turns are being captured instead (`WorkCapture.defers`). Absent: read them off the row. */
   defers?(live: SessionHandle | undefined): boolean;
   now?: () => number;
@@ -331,6 +334,11 @@ export function createWorkService(deps: WorkServiceDeps) {
     async update(workId: string, update: WorkUpdate, actor: WorkActor): Promise<WorkUpdateResult | undefined> {
       const seen = store.get(workId);
       if (!seen) return undefined;
+      // Recording work as thrown away is the user's, unless the agent's policy says otherwise (#249).
+      if (actor.kind === 'agent' && update.discard && deps.mayDiscard?.(actor.agentId) !== true) {
+        deps.log(`policy: refused a discard on work ${workId} for durable agent ${actor.agentId}`);
+        return { outcome: 'refused', message: DISCARD_REFUSAL, work: detail(seen) };
+      }
       // Everything slow first. From the version check to the write nothing else can run.
       const found = await gather(workId);
       let proof: { workerId: string; sha: string; into: string } | undefined;

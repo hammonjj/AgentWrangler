@@ -703,6 +703,8 @@ export interface ControlWorkLinkResult {
 export interface ControlChildListResult {
   agent: string;
   children: ControlChildView[];
+  /** The agent's limits in force (#249), one line each. */
+  policy?: string[];
 }
 
 /** `child.send|read|stop|done`: `ref` is a child id (its slug), a session id or prefix, or a key. */

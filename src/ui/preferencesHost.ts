@@ -27,6 +27,7 @@ import { tierListMessage, type TierListDraftEntry, type TierRename } from '../sh
 import {
   isSettingActionId,
   missionGrantChange,
+  agentPolicyChange,
   modelPolicyChange,
   modelPriceChange,
   type ModelPriceChange,
@@ -42,6 +43,7 @@ import {
 } from '../shared/preferences';
 import { SETTINGS } from '../shared/settings';
 import { QUICK_REPLIES_KEY, quickRepliesChange, quickRepliesOf } from '../shared/replyShortcuts';
+import type { AgentPolicyValues, AgentPolicyView } from '../shared/agentPolicy';
 import type { MissionGrantAgentView } from '../shared/orchestration/missionGrant';
 import type { PaneChannel } from './paneChannel';
 
@@ -73,6 +75,12 @@ export interface PreferencesBackend {
    * Agent mission control: every durable agent's grant, off by default. The
    * host authorises `mission.grant` before calling `set`; this only does it.
    */
+  /** What each durable agent may do on its own (#249). The host authorises `agent.policy` before calling `set`. */
+  agentPolicies?: {
+    list(): AgentPolicyView[];
+    set(agentId: string, values: AgentPolicyValues, revision: number): { ok: true } | { ok: false; error: string };
+    onDidChange(listener: () => void): Disposable;
+  };
   missionGrants?: {
     list(): MissionGrantAgentView[];
     set(agentId: string, enabled: boolean): { ok: true } | { ok: false; error: string };
@@ -141,6 +149,10 @@ export function preferencesRequest(m: PreferencesToHost): AccessRequest {
       const change = missionGrantChange(m);
       return { action: 'mission.grant', resource: change ? { kind: 'agent', id: change.agentId } : undefined };
     }
+    case 'agentPolicy': {
+      const { agentId } = agentPolicyChange(m);
+      return { action: 'agent.policy', resource: agentId ? { kind: 'agent', id: agentId } : undefined };
+    }
     case 'quickReplies':
       return { action: 'settings.write', resource: setting(QUICK_REPLIES_KEY) };
     default: {
@@ -176,6 +188,12 @@ export class PreferencesHost implements Disposable {
     if (backend.status) this.subs.push(backend.status.onDidChange(() => this.pushStatus()));
     if (backend.webDevices) this.subs.push(backend.webDevices.onDidChange(() => this.pushWebDevices()));
     if (backend.missionGrants) this.subs.push(backend.missionGrants.onDidChange(() => this.pushMissionGrants()));
+    if (backend.agentPolicies) this.subs.push(backend.agentPolicies.onDidChange(() => this.pushAgentPolicies()));
+  }
+
+  private pushAgentPolicies(error?: string): void {
+    if (!this.active || !this.backend.agentPolicies) return;
+    this.post({ type: 'agentPolicies', agents: this.backend.agentPolicies.list(), ...(error ? { error } : {}) });
   }
 
   private pushMissionGrants(error?: string): void {
@@ -208,6 +226,19 @@ export class PreferencesHost implements Disposable {
       this.pushWebDevices();
       this.pushOrchestration();
       this.pushMissionGrants();
+      this.pushAgentPolicies();
+      return;
+    }
+    if (message.type === 'agentPolicy') {
+      const change = agentPolicyChange(message);
+      const r = !backend.agentPolicies
+        ? undefined
+        : 'error' in change
+          ? { ok: false as const, error: change.error }
+          : backend.agentPolicies.set(change.agentId, change.values, change.revision);
+      if (!r?.ok) backend.log(`preferences: refused an agent policy change${r ? `: ${r.error}` : ''}`);
+      // A successful change was pushed by onDidChange; a refusal is pushed here, with why.
+      if (r && !r.ok) this.pushAgentPolicies(r.error);
       return;
     }
     if (message.type === 'quickReplies') {

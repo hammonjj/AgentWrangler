@@ -27,6 +27,7 @@ import { EFFORT_LEVELS, type EffortLevel, type ExecutionPolicy } from './orchest
 import { PRICE_FIELDS, type PriceField, type StoredPrice } from './orchestration/modelPrices';
 import type { TierListDraftEntry, TierRename } from './orchestration/tierListSave';
 import type { OPEN_TAB_MESSAGE, OrchestrationTabTarget } from './orchestration/orchestrationTabs';
+import { checkPolicyValues, type AgentPolicyValues, type AgentPolicyView } from './agentPolicy';
 import type { MissionGrantAgentView } from './orchestration/missionGrant';
 import type { QuickReply } from './replyShortcuts';
 
@@ -66,6 +67,8 @@ export type PreferencesToHost =
   | { type: 'revokeWebDevice'; id: string }
   /** Turn one durable agent's mission grant on or off (agent mission control). Off by default. */
   | { type: 'missionGrant'; agentId: string; enabled: boolean }
+  /** One durable agent's policy (#249), whole. `revision`: the one the form was filled from. */
+  | { type: 'agentPolicy'; agentId: string; policy: AgentPolicyValues; revision: number }
   /**
    * The pinned reply chips (#231), whole, in order. `'default'` puts the shipped ones back.
    * Checked by `quickRepliesChange`: one bad entry refuses the write.
@@ -80,6 +83,15 @@ export function missionGrantChange(message: unknown): { agentId: string; enabled
   if (m.type !== 'missionGrant' || typeof m.agentId !== 'string' || m.agentId.length === 0 || m.agentId.length > 64) return undefined;
   if (typeof m.enabled !== 'boolean') return undefined;
   return { agentId: m.agentId, enabled: m.enabled };
+}
+
+/** An `agentPolicy` message's change, or why not. Nothing is clamped or filled in. */
+export function agentPolicyChange(message: unknown): { agentId: string; values: AgentPolicyValues; revision: number } | { agentId?: string; error: string } {
+  const m = (message && typeof message === 'object' ? message : {}) as { type?: unknown; agentId?: unknown; policy?: unknown; revision?: unknown };
+  const agentId = typeof m.agentId === 'string' && m.agentId.length > 0 && m.agentId.length <= 64 ? m.agentId : undefined;
+  if (m.type !== 'agentPolicy' || !agentId || !Number.isInteger(m.revision)) return { ...(agentId ? { agentId } : {}), error: 'That is not a policy change.' };
+  const checked = checkPolicyValues(m.policy);
+  return 'error' in checked ? { agentId, error: checked.error } : { agentId, values: checked.values, revision: m.revision as number };
 }
 
 /** One browser device in Preferences → Browser (#137). Never a credential. */
@@ -261,6 +273,8 @@ export type HostToPreferences =
   | { type: 'webDevices'; devices: WebDeviceView[] }
   /** Every durable agent and whether its mission grant is on, whenever one changes. `error`: the last change was refused. */
   | { type: 'missionGrants'; agents: MissionGrantAgentView[]; error?: string }
+  /** Every durable agent's policy (#249), whenever one changes. `error`: the last change was refused. */
+  | { type: 'agentPolicies'; agents: AgentPolicyView[]; error?: string }
   /** The pinned reply chips (#231) as stored, whenever they change. `error`: the last write was refused. */
   | { type: 'quickReplies'; replies: QuickReply[]; error?: string }
   /**

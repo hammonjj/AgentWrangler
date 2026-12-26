@@ -65,6 +65,8 @@ export interface DurableAgentDeps {
   globalDir: () => string;
   /** Child conversations (#198): listed under their agent, never assignable to one. */
   children?: Pick<ChildConversations, 'list' | 'isChild' | 'resumeInstructions' | 'rowInfo'>;
+  /** The agent's limits, as its conversation is told them (#249). */
+  policyInstructions?(agentId: string): string;
   log: (line: string) => void;
   /** Where each project's default agent is stored; given, the directory also lists projects (#240). */
   storage?: KeyValueStorage;
@@ -116,8 +118,14 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
   const instructionsFor = (agent: DurableAgent): string => {
     const file = readInstructionsFile(agent);
     if ('error' in file) throw new Error(file.error);
-    // Durable agents hand work off through child conversations (#198), not `aw delegate`.
-    return withChildGuidance(agentInstructions(agent, file.text));
+    return withLimits(agent, file.text);
+  };
+
+  /** Durable agents hand work off through child conversations (#198), not `aw delegate`, within their policy (#249). */
+  const withLimits = (agent: DurableAgent, fileText: string | undefined): string => {
+    const text = withChildGuidance(agentInstructions(agent, fileText));
+    const limits = deps.policyInstructions?.(agent.id);
+    return limits ? `${text}\n\n${limits}` : text;
   };
 
   /**
@@ -343,7 +351,7 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       if ('error' in file) throw new Error(`${file.error} Your draft was kept.`);
       starting.add(id);
       try {
-        const instructions = withChildGuidance(agentInstructions(agent, file.text));
+        const instructions = withLimits(agent, file.text);
         const handle = await sessions.launch(
           launchDefaults.request(agent.provider, cwd, {
             ...(agent.model ? { model: agent.model } : {}),

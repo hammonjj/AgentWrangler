@@ -382,10 +382,32 @@ control method yet. #243 adds `work.report`.
 change. A change to any contract file in this document's first table is its own small commit, so
 the others can take it early. #240 can start against `projectViews` with no work items.
 
+## 12. Agent policy (#249)
+
+`shared/agentPolicy.ts` (rules), `core/agentPolicyStore.ts` (`agentWrangler.agentPolicies`, by agent
+id, with a revision), changed only from Preferences as `agent.policy` (owner only). Admitted in
+`childConversations.ts`: a spawn before anything is created, and a message that would start an idle
+child. Over a limit is refused with the reason and not queued; running work is never stopped.
+
+| Setting | Default | How far it holds |
+|---|---|---|
+| May start child conversations | yes | `aw child spawn` and `send` |
+| Workers busy at once | 2 | same; counts launching, running, blocked and rate-limited workers |
+| Retries per work item | 2 | spawns filed on that item (`--work`), by `retryOf` chain or failed workers. A respawn without `--work` is a new item and is not counted |
+| Start nothing new at plan usage | 90% | the provider's reported usage; not checked when there is no reading. A pause of all agents refuses too |
+| Finished branches | ask the user | **instruction only** |
+| May discard unmerged work | no | `aw child done --discard`, `aw work update --discard` |
+| Model and effort for children | app default | applied at spawn |
+
+Not enforceable: a conversation's shell can merge, push, delete worktrees, start another CLI, use the
+owner's `aw` commands (`aw send`, `aw delegate`) or edit Agent Wrangler's files. A provider's own
+subagents are not workers and are not counted. A conversation hears a changed merge rule at its next
+launch or resume, or from `aw child list`.
+
 ## Deliberately left out
 
 - Persistence, control methods, CLI, UI and any change to how children run.
-- Autonomy, budget, concurrency and merge policy (#249).
+- Token or money budgets: only the provider's plan usage is read.
 - Which events wake an agent, batching, cooldowns, follow-through (#247).
 - Client freshness states and stamp comparison (#241), deltas (#246).
 - Worker steering and cancel commands (#252): they are actions; their results are the events here.
