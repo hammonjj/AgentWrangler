@@ -55,11 +55,27 @@ function store(key: string, value: string): void {
 export interface WorkPanel {
   /** Whether the route on screen has a project's work beside it. */
   setRoute(shown: boolean): void;
+  /**
+   * Whether the browser's history entry has the work open over the panes (#254): the shell keeps
+   * that there, so Back closes it.
+   */
+  setSheet(open: boolean): void;
   /** Lying over the panes, so the table must keep being sent. */
   covering(): boolean;
 }
 
-export function createWorkPanel(workbench: HTMLElement, changed: () => void): WorkPanel | undefined {
+export interface WorkPanelDeps {
+  /** The panel's layout changed by itself: repaint. */
+  changed(): void;
+  /** Open or close it over the panes: the shell writes history, then calls `setSheet`. */
+  requestOpen(open: boolean): void;
+  /** The selected project's label and counts, for the phone's *Work* tab. */
+  label(text: string, project: PanelState['project']): void;
+  /** Closed with the focus inside it, and the bar's button is not on screen. */
+  returnFocus(): void;
+}
+
+export function createWorkPanel(workbench: HTMLElement, deps: WorkPanelDeps): WorkPanel | undefined {
   const aside = workbench.querySelector<HTMLElement>('#wbWork');
   if (!aside) return undefined;
   const dashboard = paneApi('dashboard');
@@ -85,6 +101,7 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
   let projects: readonly NonNullable<PanelState['project']>[] = [];
   let routeShown = false;
   let overlay = false;
+  let wanted = false;
   let overlayOpen = false;
   let collapsed = stored(COLLAPSED_KEY) === '1';
   let width = Number(stored(WIDTH_KEY)) || DEFAULT_WIDTH;
@@ -145,11 +162,21 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
     opener.setAttribute('aria-expanded', String(overlay && overlayOpen));
     close.textContent = overlay ? 'Close' : 'Hide ›';
     close.setAttribute('aria-label', overlay ? 'Close the work panel' : 'Collapse the work panel');
-    // What the overlay covers takes no typing or clicks.
-    for (const id of ['wbTable', 'wbConv']) {
+    // What the overlay covers takes no typing or clicks; on one pane that is the top bar too.
+    const covered = shown && overlay && overlayOpen;
+    const whole = document.body.classList.contains('aw-surface-table') || document.body.classList.contains('aw-surface-conversation');
+    for (const id of ['wbTable', 'wbConv', 'awBar']) {
       const pane = document.getElementById(id);
-      if (pane) pane.inert = shown && overlay && overlayOpen;
+      if (pane) pane.inert = covered && (id !== 'awBar' || whole);
     }
+  }
+
+  /** Open over the panes: wanted by the history entry, and there is something to open. */
+  function syncOverlay(): boolean {
+    const next = wanted && overlay && routeShown && !!state.projectId;
+    if (next === overlayOpen) return false;
+    overlayOpen = next;
+    return true;
   }
 
   function clampWidth(px: number): number {
@@ -162,6 +189,7 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
     state.project = projects.find((p) => p.id === state.projectId);
     opener.textContent = openerLabel(state.project);
     strip.textContent = openerLabel(state.project);
+    deps.label(openerLabel(state.project), state.project);
     if (!visible()) return;
     heading.textContent = state.project ? `Work · ${state.project.label}` : 'Work';
     counts.textContent = state.project ? countsText(state.project) : '';
@@ -366,14 +394,16 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
     if (focus && was) focusKey(`worker:${was}`);
   }
 
-  function setOverlayOpen(next: boolean): void {
-    if (next === overlayOpen) return;
-    overlayOpen = next;
+  /** After `syncOverlay` changed it: lay out, draw, and move the focus. */
+  function showOverlay(): void {
+    const had = aside!.contains(document.activeElement);
     layout();
     render();
-    changed();
-    if (next) close.focus();
-    else if (!opener.hidden) opener.focus();
+    if (overlayOpen) close.focus();
+    else if (had) {
+      if (opener.offsetParent) opener.focus();
+      else deps.returnFocus();
+    }
   }
 
   function setCollapsed(next: boolean): void {
@@ -384,8 +414,8 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
     (next ? strip : close).focus();
   }
 
-  opener.addEventListener('click', () => setOverlayOpen(!overlayOpen));
-  close.addEventListener('click', () => (overlay ? setOverlayOpen(false) : setCollapsed(true)));
+  opener.addEventListener('click', () => deps.requestOpen(!overlayOpen));
+  close.addEventListener('click', () => (overlay ? deps.requestOpen(false) : setCollapsed(true)));
   strip.addEventListener('click', () => setCollapsed(false));
 
   body.addEventListener('click', (e) => {
@@ -458,7 +488,7 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
       render();
     } else if (state.inspected) leaveInspector();
     else if (state.reviewing) leaveReview();
-    else if (overlay) setOverlayOpen(false);
+    else if (overlay) deps.requestOpen(false);
     else return;
     e.preventDefault();
   });
@@ -506,13 +536,12 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
     // Only when an open overlay goes away: the first measure runs while the
     // shell is still building, before there is anything to repaint.
     const wasOpen = overlayOpen;
-    if (next !== overlay) {
-      overlay = next;
-      overlayOpen = false;
-    }
+    const crossed = next !== overlay;
+    overlay = next;
+    syncOverlay();
     layout();
     render();
-    if (wasOpen && !overlayOpen) changed();
+    if (wasOpen !== overlayOpen || (crossed && wanted)) deps.changed();
   };
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(measure).observe(workbench);
 
@@ -580,7 +609,7 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
       leaveInspector(false);
       body.scrollTop = 0;
     }
-    if (overlayOpen) setOverlayOpen(false);
+    syncOverlay();
     layout();
     render();
   });
@@ -595,9 +624,14 @@ export function createWorkPanel(workbench: HTMLElement, changed: () => void): Wo
     setRoute(shown) {
       if (shown === routeShown) return;
       routeShown = shown;
-      if (!shown) overlayOpen = false;
+      syncOverlay();
       layout();
       render();
+    },
+    setSheet(next) {
+      wanted = next;
+      if (syncOverlay()) showOverlay();
+      else layout();
     },
     covering: () => routeShown && overlay && overlayOpen,
   };

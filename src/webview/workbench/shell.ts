@@ -59,13 +59,18 @@ import { rememberHome, rememberedHome } from '../common/homeRoute';
 import { onNoticeTap, takeStartupTap } from '../common/noticeTap';
 import { requestInboxReveal } from '../common/shellBus';
 import {
+  PHONE_MENU_ROUTES,
   PHONE_TABS,
+  chatTarget,
   currentPhoneTab,
   escGoesBack,
   inboxTabLabel,
+  isChatRoute,
   isNoticeEcho,
   noticeLanding,
   phoneTabsShown,
+  workTabName,
+  workTarget,
   type PhoneTab,
 } from '../../shared/phoneShell';
 import { trackViewport } from '../common/phone';
@@ -80,10 +85,18 @@ import type { PaneVia } from '../../shared/attention';
 
 const SURFACES: ShellSurface[] = ['split', 'table', 'conversation', 'page'];
 
-/** `history.state` as the shell writes it: how many of its own entries are behind this one. */
+/**
+ * `history.state` as the shell writes it: how many of its own entries are behind this one, and
+ * whether the project's work lies over the screen on it (#254), so Back closes it.
+ */
 interface HistoryMark {
   awDepth: number;
+  awSheet?: 'work';
+  /** The address *Work* was opened from. */
+  awFrom?: string;
 }
+
+const sheetOpen = (): boolean => (history.state as Partial<HistoryMark> | null)?.awSheet === 'work';
 
 function depthOf(state: unknown): number | undefined {
   const d = (state as Partial<HistoryMark> | null)?.awDepth;
@@ -132,7 +145,18 @@ function actionsMenu(dashboard: ReturnType<typeof paneApi>): HTMLElement {
   const list = document.createElement('div');
   list.className = 'aw-actions-list';
   list.setAttribute('role', 'menu');
-  const item = (label: string, title: string, run: () => void) => {
+  // On a phone this is the header's menu: the routes the bottom bar has no tab for (#254).
+  for (const kind of PHONE_MENU_ROUTES) {
+    const a = document.createElement('a');
+    a.className = 'aw-actions-item aw-actions-link';
+    a.href = formatRoute({ kind });
+    a.textContent = routeTitle({ kind });
+    a.dataset.route = kind;
+    a.setAttribute('role', 'menuitem');
+    a.addEventListener('click', () => (menu.open = false));
+    list.appendChild(a);
+  }
+  const item =(label: string, title: string, run: () => void) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'aw-actions-item';
@@ -160,6 +184,18 @@ function actionsMenu(dashboard: ReturnType<typeof paneApi>): HTMLElement {
     summary.focus();
   });
   return menu;
+}
+
+/** The conversation last on screen, for the phone's *Chat* tab (#254). */
+const LAST_CHAT_KEY = 'aw.chat.last';
+
+function rememberedChat(): AppRoute | undefined {
+  try {
+    const hash = localStorage.getItem(LAST_CHAT_KEY);
+    return hash ? parseRoute(hash) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The project route last on screen (#240): where the *Projects* link goes back to. */
@@ -274,7 +310,11 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   newBtn.type = 'button';
   newBtn.id = 'awNew';
   newBtn.className = 'aw-bar-new';
-  newBtn.textContent = '+ New';
+  // On the narrowest phones only the + is drawn; the label stays for a screen reader.
+  const newWord = document.createElement('span');
+  newWord.className = 'aw-bar-new-word';
+  newWord.textContent = ' New';
+  newBtn.append('+', newWord);
   newBtn.title = 'Start a conversation';
   newBtn.setAttribute('aria-label', 'Start a new conversation');
   newBtn.addEventListener('click', () => document.querySelector<HTMLButtonElement>('#bar #new')?.click());
@@ -292,7 +332,17 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     newToggle.setAttribute('aria-expanded', String(open));
     if (open) document.querySelector<HTMLElement>('#bar #proj')?.focus();
   });
-  bar.append(back, heading, nav, newBtn, newToggle, actionsMenu(dashboard));
+  const menu = actionsMenu(dashboard);
+  const menuSummary = menu.querySelector('summary')!;
+  const menuWord = document.createElement('span');
+  menuWord.className = 'aw-actions-word';
+  menuWord.textContent = 'Actions';
+  const menuIcon = document.createElement('span');
+  menuIcon.className = 'aw-actions-icon';
+  menuIcon.setAttribute('aria-hidden', 'true');
+  menuIcon.textContent = '☰';
+  menuSummary.replaceChildren(menuWord, menuIcon);
+  bar.append(back, heading, nav, newBtn, newToggle, menu);
   // First in the document, above the table's launcher: the first tab stop and
   // the first thing a screen reader meets.
   document.body.prepend(bar);
@@ -312,69 +362,41 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   page.append(pageTitle, pageBody);
   wb.after(page);
 
-  // ---- the phone's bottom bar (#212, §6.1): Inbox · N, All, Agents, More ----
+  // ---- the phone's bottom bar (#254): Chat, Work, Inbox · N, Projects ----
   // Built always; the stylesheet shows it only one pane at a time under a finger, where it
-  // takes the place of the route links in the top bar.
+  // takes the place of the route links in the top bar. The routes it has no tab for are in the
+  // header's menu.
   const tabs = document.createElement('nav');
   tabs.id = 'awTabs';
   tabs.className = 'aw-tabs';
   tabs.setAttribute('aria-label', 'Sections');
-  const tabLinks = {} as Record<Exclude<PhoneTab, 'more'>, HTMLAnchorElement>;
-  const moreBtn = document.createElement('button');
-  const morePanel = document.createElement('div');
-  for (const tab of PHONE_TABS) {
-    if (tab === 'more') {
-      moreBtn.type = 'button';
-      moreBtn.className = 'aw-tab';
-      moreBtn.dataset.tab = 'more';
-      moreBtn.textContent = 'More';
-      moreBtn.setAttribute('aria-haspopup', 'menu');
-      moreBtn.setAttribute('aria-expanded', 'false');
-      moreBtn.setAttribute('aria-controls', 'awMore');
-      tabs.appendChild(moreBtn);
-      continue;
-    }
-    const a = document.createElement('a');
-    a.className = 'aw-tab';
-    a.dataset.tab = tab;
-    a.href = formatRoute({ kind: tab });
-    a.textContent = tab === 'inbox' ? inboxTabLabel(0) : tab === 'sessions' ? 'All' : tab === 'jobs' ? 'Jobs' : 'Agents';
-    if (tab === 'sessions') a.setAttribute('aria-label', 'All sessions');
-    tabLinks[tab] = a;
-    tabs.appendChild(a);
-  }
-  // *More*: the routes the bar has no tab for, in a menu above it.
-  morePanel.id = 'awMore';
-  morePanel.className = 'aw-more';
-  morePanel.setAttribute('role', 'menu');
-  morePanel.hidden = true;
-  const moreLinks: Partial<Record<'projects' | 'skills' | 'preferences', HTMLAnchorElement>> = {};
-  for (const kind of ['projects', 'skills', 'preferences'] as const) {
-    const a = document.createElement('a');
-    a.className = 'aw-more-item';
-    a.setAttribute('role', 'menuitem');
-    a.href = formatRoute({ kind });
-    a.textContent = routeTitle({ kind });
-    a.addEventListener('click', () => setMore(false));
-    moreLinks[kind] = a;
-    morePanel.appendChild(a);
-  }
-  tabs.appendChild(morePanel);
-  const setMore = (open: boolean) => {
-    morePanel.hidden = !open;
-    moreBtn.setAttribute('aria-expanded', String(open));
+  const workBtn = document.createElement('button');
+  workBtn.type = 'button';
+  workBtn.textContent = 'Work';
+  workBtn.setAttribute('aria-controls', 'wbWork');
+  workBtn.setAttribute('aria-expanded', 'false');
+  const tabLinks = {
+    chat: document.createElement('a'),
+    inbox: document.createElement('a'),
+    projects: document.createElement('a'),
   };
-  moreBtn.addEventListener('click', () => setMore(morePanel.hidden));
-  document.addEventListener('click', (e) => {
-    if (!morePanel.hidden && !tabs.contains(e.target as Node)) setMore(false);
-  });
-  tabs.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || morePanel.hidden) return;
-    e.preventDefault();
-    setMore(false);
-    moreBtn.focus();
-  });
+  tabLinks.chat.textContent = 'Chat';
+  tabLinks.inbox.textContent = inboxTabLabel(0);
+  tabLinks.inbox.href = formatRoute({ kind: 'inbox' });
+  tabLinks.projects.textContent = 'Projects';
+  tabLinks.projects.href = formatRoute({ kind: 'projects' });
+  const tabNodes: Record<PhoneTab, HTMLElement> = { ...tabLinks, work: workBtn };
+  for (const tab of PHONE_TABS) {
+    tabNodes[tab].className = 'aw-tab';
+    tabNodes[tab].dataset.tab = tab;
+    tabs.appendChild(tabNodes[tab]);
+  }
   page.after(tabs);
+  // How tall the bar is now (0 while hidden): the work over the panes stops above it.
+  if (typeof ResizeObserver !== 'undefined') {
+    // Border box: the notification banner's reserve is padding, which the content box leaves out.
+    new ResizeObserver(() => document.documentElement.style.setProperty('--aw-tabs-h', `${tabs.offsetHeight}px`)).observe(tabs, { box: 'border-box' });
+  }
 
   // The conversation's title is its heading: what focus lands on when a
   // conversation is opened. The pane fills in its text; the shell gives it the role.
@@ -385,9 +407,21 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
 
   const drawCover = createWorkspaceFrame(wb);
   // The work panel (#248). Opened over the panes, it keeps the table coming (`paint`).
-  const workPanel = createWorkPanel(wb, () => paint());
+  const workPanel = createWorkPanel(wb, {
+    changed: () => paint(),
+    requestOpen: (open) => (open ? openWork() : closeWork()),
+    label: (text, project) => {
+      workBtn.textContent = text;
+      workBtn.setAttribute('aria-label', workTabName(project?.counts));
+    },
+    returnFocus: () => workBtn.focus(),
+  });
   installInspectSeam();
   let selected = '';
+  let lastChat = rememberedChat();
+  /** Where each table screen was scrolled to on a phone, where the page itself scrolls. */
+  const scrolls = new Map<string, number>();
+  let scrollKey: string | undefined;
 
   // ---- state ----
   let state: RouterState = initialRouterState();
@@ -399,8 +433,39 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   let openVia: PaneVia = 'other';
   const wide = window.matchMedia(`(min-width: ${SPLIT_MIN_VIEWPORT_PX}px)`);
   const layout = () => layoutFor(wide.matches ? SPLIT_MIN_VIEWPORT_PX : 0);
+  const coarse = window.matchMedia('(pointer: coarse)');
+  /** One pane at a time under a finger: the layout with the bottom bar. */
+  const phone = () => layout() === 'single' && coarse.matches;
+  const currentRail = () => state.route.kind === 'projects' || (state.route.kind === 'conversation' && state.tableView === 'projects');
+
+  // ---- the project's work over the screen (#254) ----
+
+  function openWork(): void {
+    if (sheetOpen()) return;
+    const from = formatRoute(state.route);
+    const target = workTarget(state.route, currentRail() && selected.startsWith('#/p/'), rememberedProject());
+    if (!target) {
+      feed({ type: 'go', route: { kind: 'projects' } });
+      showToast('Choose a project to see its work.');
+      return;
+    }
+    // One entry, whatever it takes to get there: Back returns to where Work was opened from.
+    history.pushState({ awDepth: ++depth, awSheet: 'work', awFrom: from } satisfies HistoryMark, '', formatRoute(target));
+    feed({ type: 'hash', route: target });
+  }
+
+  function closeWork(): void {
+    if (!sheetOpen()) return;
+    if (depth > 0) history.back();
+    else {
+      history.replaceState({ awDepth: depth } satisfies HistoryMark, '');
+      paint();
+    }
+  }
 
   function feed(input: RouterInput): void {
+    // Before anything redraws: where the table screen being left was scrolled to.
+    if (scrollKey) scrolls.set(scrollKey, document.body.scrollTop);
     const step = routerStep(state, input);
     state = step.state;
     let focus = false;
@@ -417,7 +482,8 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       case 'history': {
         const url = formatRoute(effect.route);
         if (effect.mode === 'push') history.pushState({ awDepth: ++depth } satisfies HistoryMark, '', url);
-        else history.replaceState({ awDepth: depth } satisfies HistoryMark, '', url);
+        // A link rewritten in place (a project's default agent) keeps the work open on it.
+        else history.replaceState({ ...(history.state as Partial<HistoryMark> | null), awDepth: depth } satisfies HistoryMark, '', url);
         return;
       }
       case 'showConversation':
@@ -440,15 +506,16 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     const surface = surfaceFor(route, layout());
     for (const s of SURFACES) document.body.classList.toggle(`aw-surface-${s}`, s === surface);
     page.hidden = surface !== 'page';
+    const onPhone = phone();
+    document.body.classList.toggle('aw-phone', onPhone);
 
     // The project workspace (#240): the table pane narrows to the rail, and the conversation is
     // covered until it is the selected agent's.
-    const railShown = route.kind === 'projects' || (route.kind === 'conversation' && state.tableView === 'projects');
+    const railShown = currentRail();
     document.body.classList.toggle('aw-rail', railShown);
     const cover = workspaceCover(state);
     drawCover(cover);
     workPanel?.setRoute(route.kind === 'projects' ? !!route.projectId : route.kind === 'conversation' && railShown);
-    document.body.classList.toggle(NEEDS_TABLE_CLASS, (!!cover && route.kind === 'projects' && !!route.agentId) || !!workPanel?.covering());
     if (route.kind === 'projects') {
       const selection = { ...(route.projectId ? { projectId: route.projectId } : {}), ...(route.agentId ? { agentId: route.agentId } : {}) };
       if (formatRoute(route) !== selected) {
@@ -460,14 +527,27 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
         }
       }
     }
+    // After the selection: what the panel opens on.
+    workPanel?.setSheet(sheetOpen());
+    // A phone's bottom bar is on screen with a conversation too, so its count and the work stay
+    // current there: the table keeps being sent.
+    document.body.classList.toggle(
+      NEEDS_TABLE_CLASS,
+      (!!cover && route.kind === 'projects' && !!route.agentId) || !!workPanel?.covering() || (onPhone && surface === 'conversation'),
+    );
+    if (isChatRoute(route) && !sheetOpen()) rememberChat(route);
 
-    const title = routeTitle(route);
-    heading.textContent = title;
+    // On a phone a project's chat is headed by the project, which switches it (#254).
+    const project = onPhone && route.kind === 'projects' && route.agentId ? state.projects?.find((p) => p.id === route.projectId) : undefined;
+    const title = project?.label ?? routeTitle(route);
+    drawHeading(title, !!project);
     document.title = tabTitle(title, attention);
 
     // Back only where the table is out of sight: a lone conversation, or a page.
     const target = surface === 'conversation' || surface === 'page' ? backRoute(route, state.tableView) : undefined;
-    back.hidden = !target;
+    back.hidden = !target || !!project;
+    menuSummary.toggleAttribute('aria-label', onPhone);
+    if (onPhone) menuSummary.setAttribute('aria-label', 'Menu');
     if (target) {
       back.textContent = `‹ ${routeTitle(target)}`;
       back.setAttribute('aria-label', `Back to ${routeTitle(target)}`);
@@ -487,22 +567,70 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
       else a.removeAttribute('aria-current');
     }
 
-    // The phone's bottom bar (#212): on the table screens, not under a conversation's composer.
-    tabs.hidden = !phoneTabsShown(surface);
-    if (tabs.hidden) setMore(false);
-    const tab = currentPhoneTab(route, state.tableView);
-    for (const [kind, a] of Object.entries(tabLinks)) {
-      if (kind === tab) a.setAttribute('aria-current', 'page');
-      else a.removeAttribute('aria-current');
-    }
-    moreBtn.classList.toggle('current', tab === 'more');
-    for (const [kind, a] of Object.entries(moreLinks)) {
-      if (kind === current) a.setAttribute('aria-current', 'page');
+    for (const a of menu.querySelectorAll<HTMLAnchorElement>('a.aw-actions-link')) {
+      if (a.dataset.route === current) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     }
 
+    // The phone's bottom bar (#254).
+    tabs.hidden = !phoneTabsShown(surface);
+    const workOpen = !!workPanel?.covering();
+    const tab = currentPhoneTab(route, workOpen);
+    for (const [kind, node] of Object.entries(tabNodes)) {
+      if (kind === tab) node.setAttribute('aria-current', 'page');
+      else node.removeAttribute('aria-current');
+    }
+    workBtn.setAttribute('aria-expanded', String(workOpen));
+    tabLinks.chat.href = formatRoute(chatTarget(lastChat, rememberedProject()));
+
     if (route.kind === 'preferences' || route.kind === 'connect' || route.kind === 'pair') showPage(route.kind);
     else pageShown = undefined; // drawn afresh next time it is opened
+
+    // A phone's table screens scroll the page itself: each comes back where it was left.
+    const nextKey = onPhone && surface === 'table' ? formatRoute(route) : undefined;
+    if (nextKey !== scrollKey) {
+      scrollKey = nextKey;
+      if (nextKey) restoreScroll(nextKey);
+    }
+  }
+
+  /** Again after a frame or two: the table may draw its rows only once it is on screen. */
+  function restoreScroll(key: string, tries = 5): void {
+    const top = scrolls.get(key) ?? 0;
+    document.body.scrollTop = top;
+    if (tries > 0 && document.body.scrollTop < top) requestAnimationFrame(() => scrollKey === key && restoreScroll(key, tries - 1));
+  }
+
+  function rememberChat(route: AppRoute): void {
+    lastChat = route;
+    try {
+      localStorage.setItem(LAST_CHAT_KEY, formatRoute(route));
+    } catch {
+      // Not remembered: the tab opens the last project.
+    }
+  }
+
+  let drawnHeading = '';
+  /** The bar's heading; a project's is a link to the project list. Redrawn only when it changes, so focus stays. */
+  function drawHeading(title: string, switcher: boolean): void {
+    const signature = `${switcher}|${title}`;
+    if (signature === drawnHeading) return;
+    drawnHeading = signature;
+    if (!switcher) {
+      heading.textContent = title;
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = formatRoute({ kind: 'projects' });
+    a.className = 'aw-bar-switch';
+    a.setAttribute('aria-label', `${title}. Switch project`);
+    const name = document.createElement('span');
+    name.textContent = title;
+    const mark = document.createElement('span');
+    mark.setAttribute('aria-hidden', 'true');
+    mark.textContent = '▾';
+    a.append(name, mark);
+    heading.replaceChildren(a);
   }
 
   let pageShown: PageKind | undefined;
@@ -542,12 +670,15 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
 
   function focusHeading(): void {
     const route = state.route;
+    // The work over the screen has the focus; what is under it takes none.
+    if (workPanel?.covering()) return;
     let target: HTMLElement | null = heading;
     // Walking the rail by keyboard keeps its place while the conversation beside it changes.
     if (route.kind === 'projects' && layout() === 'split' && document.activeElement?.closest('.pj')) return;
     if (route.kind === 'preferences' || route.kind === 'connect' || route.kind === 'pair') target = pageTitle;
-    else if (route.kind === 'conversation' && convTitle?.textContent) target = convTitle;
-    target.focus();
+    else if (route.kind === 'conversation' && convTitle?.textContent && convTitle.offsetParent) target = convTitle;
+    // A table screen put back where it was is not scrolled up to its heading.
+    target.focus({ preventScroll: !!scrollKey && !!scrolls.get(scrollKey) });
   }
 
   back.addEventListener('click', () => {
@@ -556,6 +687,26 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     // The previous entry is one of ours: going back is what Back means.
     if (depth > 0) history.back();
     else feed({ type: 'go', route: target, replace: true });
+  });
+
+  // ---- the bottom bar's own moves (#254) ----
+
+  // *Inbox* and *Projects* are plain links; *Chat* may only have to close the work over it.
+  tabLinks.chat.addEventListener('click', (e) => {
+    e.preventDefault();
+    const to = chatTarget(lastChat, rememberedProject());
+    if (sheetOpen() && formatRoute(to) === formatRoute(state.route)) {
+      if ((history.state as Partial<HistoryMark>).awFrom === formatRoute(to)) return closeWork();
+      history.replaceState({ awDepth: depth } satisfies HistoryMark, '');
+      paint();
+    } else feed({ type: 'go', route: to });
+  });
+  workBtn.addEventListener('click', openWork);
+  // Between two entries of one address (the work opened or closed) no `hashchange` fires.
+  window.addEventListener('popstate', () => {
+    if (location.hash !== formatRoute(state.route)) return;
+    depth = depthOf(history.state) ?? depth;
+    paint();
   });
 
   // ---- a tapped notification (#212, W4) ----
@@ -601,6 +752,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     openVia = 'other';
   });
   wide.addEventListener('change', () => paint());
+  coarse.addEventListener('change', () => paint());
 
   if (depthOf(history.state) === undefined) history.replaceState({ awDepth: depth } satisfies HistoryMark, '');
   let startRoute = parseRoute(location.hash, home);
@@ -626,7 +778,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
     const active = document.activeElement;
     const typing = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement || (active instanceof HTMLElement && active.isContentEditable);
     const dialog = document.querySelector('dialog[open], .aw-modal-layer:not([hidden]), [role="dialog"], #findbar.open, [aria-haspopup][aria-expanded="true"], details[open]') !== null;
-    if (!escGoesBack(surface, typing, dialog) || back.hidden) return;
+    if (!escGoesBack(surface, typing, dialog) || !backRoute(state.route, state.tableView)) return;
     e.preventDefault();
     back.click();
   });

@@ -1048,7 +1048,10 @@ body.aw-surface-page #bar {
  */
 #awTabs,
 #awBar .aw-bar-new,
-#awBar .aw-bar-newopts {
+#awBar .aw-bar-newopts,
+/* The menu's routes and its icon are the phone's (#254); elsewhere the bar has its links. */
+#awBar .aw-actions-link,
+#awBar .aw-actions-icon {
   display: none;
 }
 
@@ -1104,6 +1107,7 @@ body.aw-surface-page #bar {
   /* The page's bottom inset (home indicator, notification banner) moves into the bar, so the bar
      sits on the screen's edge and nothing scrolls through a gap beneath it. */
   body.aw-web.aw-surface-table:not(.aw-kbd),
+  body.aw-web.aw-surface-conversation:not(.aw-kbd),
   body.aw-web.aw-surface-page:not(.aw-kbd) {
     padding-bottom: 0;
   }
@@ -1127,7 +1131,8 @@ body.aw-surface-page #bar {
   #awTabs .aw-tab {
     flex: 1 1 0;
     min-width: 0;
-    min-height: 52px;
+    /* In `em` as well, so large text grows the bar with its words. */
+    min-height: max(48px, 3.2em);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1143,49 +1148,68 @@ body.aw-surface-page #bar {
     text-overflow: ellipsis;
     cursor: pointer;
   }
-  #awTabs .aw-tab[aria-current='page'],
-  #awTabs .aw-tab.current {
+  #awTabs .aw-tab[aria-current='page'] {
     color: var(--vscode-foreground);
     font-weight: 700;
+    box-shadow: inset 0 2px 0 var(--vscode-focusBorder);
   }
   #awTabs .aw-tab:focus-visible {
     outline: 2px solid var(--vscode-focusBorder);
     outline-offset: -2px;
   }
-  /* More's menu opens above the bar, at its right edge. */
-  #awTabs .aw-more {
-    position: absolute;
-    right: max(8px, env(safe-area-inset-right));
-    bottom: calc(100% + 6px);
-    display: flex;
-    flex-direction: column;
-    min-width: 200px;
-    padding: 4px;
-    border: 1px solid var(--vscode-widget-border);
-    border-radius: 8px;
-    background: var(--vscode-editorWidget-background);
-    box-shadow: 0 2px 8px var(--vscode-widget-shadow);
-  }
-  #awTabs .aw-more[hidden],
-  #awTabs .aw-more-item[hidden] {
+  /* The work is over the screen from the tab instead: the bar's button would crowd the title. */
+  body.aw-web #awBar .aw-bar-work {
     display: none;
   }
-  #awTabs .aw-more-item {
+  /* One row: Back or the project, + New, the menu. */
+  #awBar {
+    flex-wrap: nowrap;
+  }
+  #awBar .aw-bar-back {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  #awBar .aw-bar-switch {
     display: flex;
     align-items: center;
+    gap: 4px;
     min-height: 44px;
-    padding: 0 12px;
-    border-radius: 4px;
-    color: var(--vscode-foreground);
+    color: inherit;
     text-decoration: none;
   }
-  #awTabs .aw-more-item[aria-current='page'] {
+  #awBar .aw-bar-switch > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* The header's menu: the routes the bar has no tab for, then the actions. */
+  #awBar .aw-actions-word {
+    display: none;
+  }
+  #awBar .aw-actions-icon {
+    display: inline;
+    font-size: 20px;
+  }
+  #awBar .aw-actions > summary {
+    justify-content: center;
+    min-width: 44px;
+    padding: 0;
+  }
+  #awBar .aw-actions-list {
+    z-index: 40;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+  #awBar .aw-actions-link {
+    display: flex;
+    align-items: center;
+    text-decoration: none;
+  }
+  #awBar .aw-actions-link[aria-current='page'] {
     font-weight: 700;
   }
-  #awTabs .aw-more-item:hover,
-  #awTabs .aw-more-item:focus-visible {
-    background: var(--vscode-list-hoverBackground);
-    outline: none;
+  #awBar .aw-actions-link:last-of-type {
+    border-bottom: 1px solid var(--vscode-widget-border);
+    border-radius: 0;
   }
   /* The bar replaces the route links at the top. */
   #awBar .aw-nav {
@@ -1250,7 +1274,22 @@ body.aw-surface-page #bar {
     z-index: 40;
   }
   /* The undo toast sits above the bottom bar, not on it. */
-  body.aw-surface-table #awDock > .aw-undo {
+  body.aw-surface-table #awDock > .aw-undo,
+  body.aw-surface-conversation #awDock > .aw-undo {
     margin-bottom: 56px;
+  }
+  /* Nor a toast. */
+  body.aw-web:not(.aw-kbd) #awDock > #awToasts:not(:empty) {
+    margin-bottom: 56px;
+  }
+}
+
+/* The narrowest phones: + New is just +, so the project's name has room. */
+@media (max-width: 359px) and (pointer: coarse) {
+  #awBar .aw-bar-new-word {
+    display: none;
+  }
+  body.aw-web #awBar .aw-bar-new {
+    min-width: 44px;
   }
 }

@@ -42,6 +42,10 @@ export function createAgentHeader(root: HTMLElement, actions: AgentHeaderActions
   let queued = 0;
   let open = false;
   let drawn = '';
+  /** The shell's phone layout (`aw-phone`): a one-row header. */
+  const onPhone = () => document.body.classList.contains('aw-phone');
+  // A rotation changes which header this is; the shell sets the class on the same event.
+  window.addEventListener('resize', () => requestAnimationFrame(() => render()));
 
   function button(key: string, label: string, title: string, run: () => void, className = 'hdrbtn'): HTMLButtonElement {
     const b = el('button', className, label);
@@ -86,6 +90,17 @@ export function createAgentHeader(root: HTMLElement, actions: AgentHeaderActions
     manage.href = '#/agents';
     manage.dataset.fk = 'manage';
     panel.append(manage);
+    if (onPhone()) {
+      // What the phone's one-row header has no room for (#254).
+      if (h.wake && !wakeText(h.wake)) panel.append(wakeRow(h, h.wake));
+      panel.append(
+        button('find', 'Find in conversation', 'Search this conversation', () => {
+          open = false;
+          render();
+          document.getElementById('findtoggle')?.click();
+        }),
+      );
+    }
     return panel;
   }
 
@@ -126,7 +141,7 @@ export function createAgentHeader(root: HTMLElement, actions: AgentHeaderActions
     const state = availabilityText(h, live, queued);
     const work = workSummary(h.project, state.tone === 'busy');
     // Ages are left out of the signature: they are read when the panel is drawn.
-    const signature = JSON.stringify([h, state, work, open]);
+    const signature = JSON.stringify([h, state, work, open, onPhone()]);
     if (signature === drawn) return;
     drawn = signature;
     const focused = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.fk : undefined;
@@ -156,7 +171,8 @@ export function createAgentHeader(root: HTMLElement, actions: AgentHeaderActions
     if (work) sub.append(el('span', `agh-work${work.needsYou ? ' asks' : ''}`, work.text));
 
     root.replaceChildren(top, sub);
-    if (h.wake) root.append(wakeRow(h, h.wake));
+    // On a phone the row is only for what needs saying or doing; the switch is in History.
+    if (h.wake && (!onPhone() || wakeText(h.wake))) root.append(wakeRow(h, h.wake));
     if (h.shown === 'earlier') {
       const earlier = el('div', 'agh-earlier');
       earlier.append(el('span', undefined, 'Sending here continues this one, not the current conversation.'));

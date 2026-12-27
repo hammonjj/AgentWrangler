@@ -257,7 +257,7 @@ cap), fed by the new count.
 |---|---|
 | ≥ 720px | As drawn: three-line rows, evidence line, inline ask actions in a row |
 | 300–719px (`#app.narrow`) | Evidence line hidden (its facts go in the row tooltip and the handoff card). Summary wraps to two lines. Filter chips scroll sideways. The handoff card's three columns stack (`#convApp.narrow`, added from a ResizeObserver like the table's) |
-| Phone (one pane at a time, `.touch`) | `reference/03-inbox-phone.png`: Inbox first, conversation second with *‹ Back*. Ask buttons split the row 50/50 at 44px. Bottom bar: Inbox · N, All, Agents, More. Swipe right marks reviewed, swipe left snoozes, each with an undo toast, and every swipe action also exists in the long-press menu. The keyboard strip is hidden. The composer stays above the on-screen keyboard |
+| Phone (one pane at a time, `.touch`) | `reference/03-inbox-phone.png`: Inbox first, conversation second with *‹ Back*. Ask buttons split the row 50/50 at 44px. Bottom bar: Chat, Work, Inbox · N, Projects (#254; was Inbox · N, All, Agents, More). Swipe right marks reviewed, swipe left snoozes, each with an undo toast, and every swipe action also exists in the long-press menu. The keyboard strip is hidden. The composer stays above the on-screen keyboard |
 
 At 300px nothing is clipped: title, age, dot and chip always show, and the title ellipsises
 first.
