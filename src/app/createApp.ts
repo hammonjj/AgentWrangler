@@ -184,13 +184,13 @@ import { JsonStore } from '../core/jsonStore';
 import { createWorkCapture } from './workCapture';
 import { createAgentWake } from './agentWake';
 import { resumeHeadless, type ResumeResult } from './headlessResume';
-import { readReceipt } from './wakeReceipts';
-import { DispatchStore, keepCorruptDispatches } from '../core/dispatchStore';
+import { readLastMode, readReceipt } from './wakeReceipts';
+import { DispatchStore, recoverDispatches } from '../core/dispatchStore';
 import { createWorkLogs } from './workLogs';
 import type { ChildEntry } from './childConversations';
 import { DurableAgentStore } from '../core/durableAgentStore';
 import { createJobDirectory, createScheduledJobs } from './scheduledJobs';
-import { runSessionKey, type AdmissionState } from '../shared/scheduledJobs';
+import { admissionRefusal, runSessionKey, type AdmissionState } from '../shared/scheduledJobs';
 import { AgentPolicyStore } from '../core/agentPolicyStore';
 import { policyInstructions, type AgentPolicyValues, type AgentPolicyView } from '../shared/agentPolicy';
 import { createAgentPolicySettings } from './agentPolicies';
@@ -2184,10 +2184,12 @@ export function createApp(host: HostServices): AgentWranglerApp {
   // worker's session id current (a resume or compaction changes Claude's).
   // Telling each agent what its workers did (#247); decides nothing until the records are caught up.
   const dispatchFile = path.join(host.dataDir, 'agent-dispatches.json');
-  const dispatchesLost = keepCorruptDispatches(dispatchFile, log);
+  const dispatchesUsable = recoverDispatches(dispatchFile, log);
   const wake = createAgentWake({
     store: new DispatchStore(new JsonStore(dispatchFile)),
-    storeLost: dispatchesLost,
+    unusable: !dispatchesUsable,
+    admission: (agentId, provider) =>
+      admissionRefusal({ maxWindowPercent: agentPolicies.get(agentId).usageLimitPercent }, admissionState(provider), Date.now()),
     journal: workJournal,
     agents: {
       get: (id) => durableAgentStore.get(id),
@@ -2791,14 +2793,13 @@ export function createApp(host: HostServices): AgentWranglerApp {
         exists: (dir) => fs.existsSync(dir),
         claudeSessionsInUse: async () => (await readProcessEntries(sessionsDir())).filter((e) => isPidAlive(e.pid)).map((e) => e.sessionId),
         hostHolds: (id) => !!hostSupervisor.heldBy(id) && !runners.owns(id),
-        resumeClaude: async (record) => {
-          admit();
-          return runners.resume({ cwd: record.cwd, resume: record.sessionId, ...claudeLaunch(record, record.sessionId), origin: record.origin });
+        transcriptMode: async (record) => {
+          const file = await workLogs.file('claude', record.sessionId, record.cwd);
+          return file ? readLastMode(file) : undefined;
         },
-        resumeCodex: async (record, row) => {
+        resumeClaude: async (record, permissionMode) => {
           admit();
-          const history = await codexHistory(row?.transcriptPath);
-          return codexRunners.resume(record.sessionId, record.cwd, history.blocks, record.launch.model, codexResumeLaunch(record.sessionId));
+          return runners.resume({ cwd: record.cwd, resume: record.sessionId, ...claudeLaunch(record, record.sessionId), permissionMode, origin: record.origin });
         },
       },
       ref,

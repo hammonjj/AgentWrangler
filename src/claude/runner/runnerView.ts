@@ -17,7 +17,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { Disposable } from '../../core/events';
+import { Emitter, type Disposable } from '../../core/events';
+import { strictest } from '../../shared/permissionModes';
 import type { CommandOutcome, SendOptions, SessionHandle, SessionLifecycle } from '../../core/session/sessionHandle';
 import type { LaunchPolicy } from '../../shared/launchPolicy';
 import { SessionViewBase } from '../../core/session/sessionView';
@@ -291,6 +292,15 @@ export class RunnerView extends SessionViewBase implements SessionHandle {
 
   // ---- reading ----
 
+  private modeSetEmitter = new Emitter<PermissionModeName>();
+  /** The user changed the permission mode here: recorded so a resume keeps it (#247). */
+  readonly onModeSet = (listener: (mode: PermissionModeName) => void): Disposable => this.modeSetEmitter.event(listener);
+
+  /** Started or resumed, nothing sent yet: the CLI says `starting` until the first message. */
+  get awaitingFirstMessage(): boolean {
+    return this.lifecycle === 'starting' && !this.everSent && this.pending.size === 0 && this.exec.snapshot().state === 'starting';
+  }
+
   get pendingQuestion(): Extract<ConvBlock, { kind: 'question' }> | undefined {
     return [...this.blocks].reverse().find(
       (block): block is Extract<ConvBlock, { kind: 'question' }> => block.kind === 'question' && block.state === 'pending',
@@ -440,6 +450,7 @@ export class RunnerView extends SessionViewBase implements SessionHandle {
     try {
       await this.exec.control({ op: 'setPermissionMode', mode });
       this.setComposer({ permissionMode: mode });
+      this.modeSetEmitter.fire(mode);
       return 'applied';
     } catch (err) {
       this.deps.log(`runner setPermissionMode failed: ${String(err)}`);
@@ -540,7 +551,8 @@ export class RunnerView extends SessionViewBase implements SessionHandle {
     const old = this.exec;
     const launch = {
       sessionId: this.sessionId,
-      permissionMode: this.composer.permissionMode,
+      // Replayed messages can leave the composer behind the host: never widen on a move.
+      permissionMode: strictest(this.composer.permissionMode, old.snapshot().controls?.permissionMode ?? this.composer.permissionMode),
       model: this.composer.model,
       effort: this.composer.effort,
       policy: this.policy,

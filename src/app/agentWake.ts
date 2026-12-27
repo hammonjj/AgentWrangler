@@ -49,8 +49,10 @@ import type { Receipt } from './wakeReceipts';
 
 export interface AgentWakeDeps {
   store: DispatchStore;
-  /** The dispatch file could not be read: what is waiting may already have been sent. */
-  storeLost?: boolean;
+  /** The dispatch file is unreadable and could not be replaced: send nothing. */
+  unusable?: boolean;
+  /** Why automatic work may not start now (#249): fleet paused, or plan usage over the agent's limit. */
+  admission(agentId: string, provider: 'claude' | 'codex'): string | undefined;
   journal: Pick<WorkJournal, 'pending' | 'ack' | 'onDidChange'>;
   agents: { get(id: string): DurableAgent | undefined; list: readonly DurableAgent[]; onDidChange(listener: () => void): Disposable };
   work: { get(id: string): WorkItem | undefined };
@@ -90,6 +92,8 @@ interface Waiting {
 const HOUR = 60 * 60_000;
 /** Between two looks at a conversation that is not running here. */
 const RESUME_CHECK_MS = 30_000;
+/** Between two looks while a pause or a usage limit holds it. */
+const ADMISSION_CHECK_MS = 60_000;
 /**
  * Between two reads of a transcript while nothing about its session has changed.
  * It is read in full, so a long turn or an old unconfirmed send is not reread on
@@ -132,13 +136,28 @@ export function createAgentWake(deps: AgentWakeDeps) {
     return deps.journal.pending({ ownerAgentId: agentId }).filter((e) => !carried.has(e.id) && itemOf(e)?.closeout.status !== 'closed');
   }
 
+  /** Why this agent's follow-up is switched off, if it is. */
+  const offBy = (agentId: string, state: WakeState): 'off' | 'settings-lost' | undefined => {
+    if (deps.unusable) return 'settings-lost';
+    if (state.off.includes(agentId)) return 'off';
+    const agent = deps.agents.get(agentId);
+    return state.lostAt !== undefined && !state.released.includes(agentId) && (agent?.createdAt ?? 0) <= state.lostAt ? 'settings-lost' : undefined;
+  };
+
   const viewOf = (agentId: string, state: WakeState = store.read()): WakeView => {
     const unconfirmed = state.dispatches.filter((d) => d.agentId === agentId && d.state === 'unknown').reduce((n, d) => n + d.eventIds.length, 0);
     const waiting = untold(agentId, state).length;
     const held = waits.get(agentId);
-    const enabled = !state.off.includes(agentId);
-    const hold = !enabled ? 'off' : held?.hold;
+    const off = offBy(agentId, state);
+    const enabled = !off;
+    const hold = off ?? held?.hold;
     return { enabled, waiting, unconfirmed, ...(waiting && hold ? { hold } : {}), ...(waiting && held?.detail && enabled ? { detail: held.detail } : {}) };
+  };
+
+  /** Pause all and usage limits hold a wake as they hold any automatic start. */
+  const refusedNow = (agentId: string, provider: 'claude' | 'codex'): Waiting | undefined => {
+    const why = deps.admission(agentId, provider);
+    return why ? { hold: 'admission', detail: why, until: now() + ADMISSION_CHECK_MS } : undefined;
   };
 
   function announce(): void {
@@ -239,7 +258,7 @@ export function createAgentWake(deps: AgentWakeDeps) {
   // ---- deciding ----
 
   /** Which of the untold entries may be sent now, or when to look again. */
-  function batch(entries: JournalEntry[]): { send: JournalEntry[] } | Waiting {
+  function batch(entries: JournalEntry[], baselineAt: number): { send: JournalEntry[] } | Waiting {
     const t = now();
     let until: number | undefined;
     let hold: WakeHold = 'batching';
@@ -260,9 +279,12 @@ export function createAgentWake(deps: AgentWakeDeps) {
       }
       ready.push(e);
       // A limit is nothing the agent can act on: it goes along with other news.
-      if (e.kind !== 'rate-limit' && t - e.at <= MAX_WAKE_AGE_MS) triggers.push(e);
+      if (e.kind !== 'rate-limit' && e.at > baselineAt && t - e.at <= MAX_WAKE_AGE_MS) triggers.push(e);
     }
-    if (triggers.length === 0) return until === undefined ? {} : { hold, until };
+    if (triggers.length === 0) {
+      if (until !== undefined) return { hold, until };
+      return entries.every((e) => e.at <= baselineAt) ? { hold: 'from-before' } : {};
+    }
     const newest = Math.max(...triggers.map((e) => e.at));
     const oldest = Math.min(...triggers.map((e) => e.at));
     const at = Math.min(newest + BATCH_QUIET_MS, oldest + BATCH_MAX_MS);
@@ -287,14 +309,14 @@ export function createAgentWake(deps: AgentWakeDeps) {
   }
 
   /** Why a running conversation cannot take a message this instant. */
-  function liveHold(handle: SessionHandle, key: string, resumed: boolean): Waiting | undefined {
+  function liveHold(handle: SessionHandle, key: string): Waiting | undefined {
     const row = deps.row(key);
     if (handle.lifecycle === 'unreachable' || handle.lifecycle === 'connecting') return { hold: 'host-unreachable' };
     if (!handle.canSend) return { hold: 'read-only' };
     // Before "busy": a turn stopped on a prompt is waiting for the user, not working.
     if (handle.pendingQuestion || handle.pendingPlan || handle.blocks.some((b) => b.kind === 'permission' && b.state === 'pending') || row?.status === 'blocked') return { hold: 'asking' };
-    const starting = resumed && handle.lifecycle === 'starting';
-    if ((!starting && handle.lifecycle !== 'idle') || handle.composer.busy) return { hold: 'busy' };
+    // A conversation resumed and never sent anything says `starting` until its first message.
+    if ((!handle.awaitingFirstMessage && handle.lifecycle !== 'idle') || handle.composer.busy) return { hold: 'busy' };
     if (handle.composer.queued) return { hold: 'queued' };
     if (handle.rateLimit) return { hold: 'rate-limited' };
     if (row?.paused) return { hold: 'paused' };
@@ -319,7 +341,8 @@ export function createAgentWake(deps: AgentWakeDeps) {
       for (const d of mine) if (d.state === 'pending') signal(d.id, 'drop');
       return undefined;
     }
-    if (state.off.includes(agentId)) return { hold: 'off' };
+    const off = offBy(agentId, state);
+    if (off) return { hold: off };
     if ('hold' in target) return { hold: target.hold };
     if (mine.some((d) => d.state === 'sending' || d.state === 'accepted')) return { hold: 'busy' };
     const refused = mine.find((d) => d.state === 'pending');
@@ -328,7 +351,7 @@ export function createAgentWake(deps: AgentWakeDeps) {
       const at = refused.updatedAt + RETRY_BACKOFF_MS * 2 ** (refused.attempts - 1);
       if (now() < at) return { hold: 'send-failed', until: at };
     }
-    const chosen = batch(entries);
+    const chosen = batch(entries, state.baselineAt ?? now());
     if (!('send' in chosen)) return chosen.hold ? chosen : undefined;
     const bounded = bounds(agentId, state);
     if (bounded) return bounded;
@@ -336,11 +359,14 @@ export function createAgentWake(deps: AgentWakeDeps) {
     const ref = target.ref;
     const key = sessionKeyOf(ref);
     if (deps.adopting(key)) return { hold: 'busy' };
+    // Before anything is resumed, and again before the send.
+    const refusal = refusedNow(agentId, ref.provider);
+    if (refusal) return refusal;
     const linkedAt = agent!.current!.linkedAt;
     let handle = liveHandle(ref);
     let resumed = false;
     if (handle) {
-      const why = liveHold(handle, key, false);
+      const why = liveHold(handle, key);
       if (why) return why;
     } else {
       const failed = resumeFailures.get(agentId);
@@ -376,11 +402,11 @@ export function createAgentWake(deps: AgentWakeDeps) {
     // Everything above may have waited: check again, then send with no gap.
     const fresh = deps.agents.get(agentId);
     const still = dispatchTarget(fresh);
-    if (!('ref' in still) || store.read().off.includes(agentId)) return { hold: 'busy', until: now() + DEBOUNCE_MS };
+    if (!('ref' in still) || offBy(agentId, store.read())) return { hold: 'busy', until: now() + DEBOUNCE_MS };
     const moved = still.ref.sessionId !== ref.sessionId || fresh!.current!.linkedAt !== linkedAt;
     // A resume may have linked a new id for the same conversation; anything else moved the agent on.
     if (moved && !(resumed && handle.sessionId === still.ref.sessionId)) return { hold: 'busy', until: now() + DEBOUNCE_MS };
-    const why = liveHold(handle, sessionKeyOf(still.ref), resumed);
+    const why = liveHold(handle, sessionKeyOf(still.ref)) ?? refusedNow(agentId, still.ref.provider);
     if (why) return why;
     if (!deps.admit(sessionKeyOf(still.ref))) return { hold: 'not-permitted' };
     const current = untold(agentId, store.read());
@@ -532,6 +558,20 @@ export function createAgentWake(deps: AgentWakeDeps) {
 
     /** Watch from the start; decide nothing until `start`. */
     attach(): void {
+      // A lost record: everything waiting may already have been sent. Marked
+      // now, before anything else can add to the journal or restart.
+      const lost = store.read();
+      if (!deps.unusable && lost.lostAt !== undefined && !lost.marked) {
+        store.update((s) => {
+          const byAgent = new Map<string, string[]>();
+          for (const e of deps.journal.pending()) byAgent.set(e.ownerAgentId, [...(byAgent.get(e.ownerAgentId) ?? []), e.id]);
+          for (const [agentId, eventIds] of byAgent) {
+            s.dispatches.push({ id: randomUUID(), agentId, messageId: randomUUID(), eventIds, workIds: [], state: 'unknown', attempts: 0, createdAt: now(), updatedAt: now() });
+          }
+          s.marked = true;
+          s.baselineAt = s.lostAt;
+        });
+      }
       subs.push(
         deps.sessions.onDidChange(() => {
           sync();
@@ -552,18 +592,11 @@ export function createAgentWake(deps: AgentWakeDeps) {
 
     /** Once hosts are adopted and the work records are caught up. */
     async start(): Promise<void> {
-      if (started || disposed) return;
+      if (started || disposed || deps.unusable) return;
+      // The first run ever draws the line: what was already waiting stays put.
+      if (store.read().baselineAt === undefined) store.update((s) => void (s.baselineAt = now()));
       // A send in flight when the daemon stopped may or may not have gone.
       for (const d of store.read().dispatches) if (d.state === 'sending') signal(d.id, 'send-ambiguous');
-      if (deps.storeLost) {
-        store.update((s) => {
-          for (const e of deps.journal.pending()) {
-            let d = s.dispatches.find((x) => x.agentId === e.ownerAgentId && x.state === 'unknown' && x.attempts === 0);
-            if (!d) s.dispatches.push((d = { id: randomUUID(), agentId: e.ownerAgentId, messageId: randomUUID(), eventIds: [], workIds: [], state: 'unknown', attempts: 0, createdAt: now(), updatedAt: now() }));
-            d.eventIds.push(e.id);
-          }
-        });
-      }
       // A crash between the receipt and the acknowledgement.
       deps.journal.ack(store.read().dispatches.filter((d) => d.state === 'received' || d.state === 'consumed').flatMap((d) => d.eventIds));
       started = true;
@@ -577,11 +610,13 @@ export function createAgentWake(deps: AgentWakeDeps) {
 
     /** The user's own controls. The caller has authorised it. */
     control(agentId: string, op: WakeOp): void {
-      if (!deps.agents.get(agentId)) return;
+      if (!deps.agents.get(agentId) || deps.unusable) return;
       const given: string[] = [];
       store.update((s) => {
-        if (op === 'off' &&!s.off.includes(agentId)) s.off.push(agentId);
+        if (op === 'off' && !s.off.includes(agentId)) s.off.push(agentId);
+        if (op === 'off') s.released = s.released.filter((id) => id !== agentId);
         if (op === 'on') s.off = s.off.filter((id) => id !== agentId);
+        if (op === 'on' && s.lostAt !== undefined && !s.released.includes(agentId)) s.released.push(agentId);
         if (op === 'resume' || op === 'retry') delete s.chain[agentId];
         if (op === 'retry' || op === 'dismiss') {
           for (const d of s.dispatches) {

@@ -13,6 +13,7 @@
  */
 import { classifyOnStartup, showsInterrupted, type HostOutcome, type StartupResult } from './recovery';
 import { parseLaunchPolicy, type LaunchPolicy } from '../../shared/launchPolicy';
+import { isStricter } from '../../shared/permissionModes';
 import type { SessionProvider } from './sessionHandle';
 
 /** The slice of a key-value store this needs. `JsonStore` and a test double both fit. */
@@ -34,6 +35,11 @@ export interface LaunchOptionsRecord {
   /** What AW asked for. */
   model?: string;
   permissionMode?: string;
+  /**
+   * `permissionMode` follows the running session, so it is the last one it had
+   * (#247). Absent: it is only what was asked for at some launch.
+   */
+  permissionModeCurrent?: boolean;
   effort?: string;
   /**
    * What the agent says it applied, when it says. The CLI can silently
@@ -183,6 +189,22 @@ export class SessionRegistry {
     });
   }
 
+  /**
+   * The permission mode a running session is in now. `seen` is one reported by
+   * a session this process adopted, whose replayed messages can be old: it is
+   * only taken when stricter than what is recorded.
+   */
+  noteMode(sessionId: string, mode: string, how: 'set' | 'seen'): void {
+    const r = this.get(sessionId);
+    if (!r) return;
+    if (how === 'set') {
+      if (r.launch.permissionMode === mode && r.launch.permissionModeCurrent) return;
+      this.patch(sessionId, { launch: { ...r.launch, permissionMode: mode, permissionModeCurrent: true } });
+    } else if (isStricter(mode, r.launch.permissionMode ?? 'bypassPermissions')) {
+      this.patch(sessionId, { launch: { ...r.launch, permissionMode: mode } });
+    }
+  }
+
   /** Record what the agent says it applied, as distinct from what was asked for. */
   noteApplied(sessionId: string, applied: { model?: string; effort?: string }): void {
     const r = this.get(sessionId);
@@ -264,7 +286,7 @@ export class SessionRegistry {
 
 /** The part of the registry an executor writes to. */
 export type ExecutorRegistry = Pick<SessionRegistry, 'live' | 'touch' | 'setState' | 'isInterrupted'> &
-  Partial<Pick<SessionRegistry, 'forget' | 'get'>>;
+  Partial<Pick<SessionRegistry, 'forget' | 'get' | 'noteMode'>>;
 
 /**
  * The policy a resume runs under: the one it names, else the one recorded for

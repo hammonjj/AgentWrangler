@@ -68,6 +68,10 @@ export const WAKE_HOLDS = [
   'resume-failed',
   'send-failed',
   'not-permitted',
+  'admission',
+  'from-before',
+  'settings-lost',
+  'not-open-here',
 ] as const;
 export type WakeHold = (typeof WAKE_HOLDS)[number];
 
@@ -96,6 +100,10 @@ const HOLD_TEXT: Record<WakeHold, string> = {
   'resume-failed': 'the conversation could not be resumed',
   'send-failed': 'the update could not be handed over',
   'not-permitted': 'sending was not permitted',
+  admission: 'automatic work is held back',
+  'from-before': 'they arrived before automatic follow-up started',
+  'settings-lost': 'the follow-up record could not be read; turn follow-up on to carry on',
+  'not-open-here': 'this Codex conversation is not open here; send it a message',
 };
 
 /** What a conversation's header says about updates waiting for its agent. */

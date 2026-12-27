@@ -32,7 +32,11 @@ export function claudeReceipt(lines: string[], messageId: string): Receipt {
   const at = lines.findIndex((l) => {
     if (!l.includes(messageId)) return false;
     const o = parse(l);
-    return o?.type === 'user' && o.uuid === messageId && o.isSidechain !== true;
+    if (!o || o.isSidechain === true) return false;
+    // A message the CLI queued into a running turn is recorded as an attachment
+    // naming it, not as a prompt line of its own.
+    if (o.type === 'attachment') return o.attachment?.type === 'queued_command' && o.attachment.source_uuid === messageId;
+    return o.type === 'user' && o.uuid === messageId;
   });
   if (at < 0) return NOT_SEEN;
   const turns = claudeTurns(lines.slice(at));
@@ -62,6 +66,25 @@ export function codexReceipt(lines: string[], messageId: string): Receipt {
     }
   }
   return { received, ended: false };
+}
+
+/** The permission mode on the last prompt in a Claude transcript, and when. */
+export async function readLastMode(file: string): Promise<{ mode: string; at: number } | undefined> {
+  let last: { mode: string; at: number } | undefined;
+  try {
+    await fs.promises.access(file, fs.constants.R_OK);
+    const input = fs.createReadStream(file, 'utf8');
+    for await (const line of readline.createInterface({ input, crlfDelay: Infinity })) {
+      if (!line.includes('"permissionMode"')) continue;
+      const o = parse(line);
+      if (o?.type !== 'user' || o.isSidechain === true || typeof o.permissionMode !== 'string') continue;
+      const at = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN;
+      if (Number.isFinite(at)) last = { mode: o.permissionMode, at };
+    }
+  } catch {
+    return undefined;
+  }
+  return last;
 }
 
 /**

@@ -30,6 +30,17 @@ export interface WakeState {
   wakes: { agentId: string; at: number }[];
   /** Follow-ups in a row since the user last said something. */
   chain: Record<string, number>;
+  /** When the dispatcher first ran. Nothing older wakes anyone by itself. */
+  baselineAt?: number;
+  /**
+   * When an unreadable file was replaced. Opt-outs and counts went with it, so
+   * every agent that existed then is held until the user turns it on.
+   */
+  lostAt?: number;
+  /** What was waiting at `lostAt` has been marked as possibly sent. */
+  marked?: boolean;
+  /** Agents the user turned on again since `lostAt`. */
+  released: string[];
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
@@ -50,36 +61,58 @@ export function parseWakeState(raw: unknown): WakeState {
     off: strings(r.off),
     wakes: Array.isArray(r.wakes) ? (r.wakes as WakeState['wakes']).filter((w) => w && typeof w.agentId === 'string' && typeof w.at === 'number') : [],
     chain: r.chain && typeof r.chain === 'object' ? Object.fromEntries(Object.entries(r.chain).filter((e): e is [string, number] => typeof e[1] === 'number')) : {},
+    ...(typeof r.baselineAt === 'number' ? { baselineAt: r.baselineAt } : {}),
+    ...(typeof r.lostAt === 'number' ? { lostAt: r.lostAt } : {}),
+    ...(r.marked === true ? { marked: true } : {}),
+    released: strings(r.released),
   };
 }
 
+const isObject = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Whether the file holds a state that can be trusted whole. */
+function readable(text: string): boolean {
+  try {
+    const doc = JSON.parse(text) as Record<string, unknown>;
+    if (!isObject(doc)) return false;
+    const held = doc[DISPATCH_KEY] as Record<string, unknown> | undefined;
+    if (held === undefined) return true;
+    if (!isObject(held) || !Array.isArray(held.dispatches)) return false;
+    return (['off', 'wakes', 'released'] as const).every((k) => held[k] === undefined || Array.isArray(held[k])) && (held.chain === undefined || isObject(held.chain));
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Whether the file is there and cannot be read. It is kept aside, and the caller
- * must then treat everything waiting as possibly sent already. Call before
- * opening the storage.
+ * Call before opening the storage. An unreadable file is copied aside and
+ * replaced, in one rename, by a state that says it was lost, so that fact is
+ * on disk before anything else happens. False when that cannot be done: the
+ * caller must then send nothing.
  */
-export function keepCorruptDispatches(file: string, log: (line: string) => void, now: () => number = Date.now): boolean {
+export function recoverDispatches(file: string, log: (line: string) => void, now: () => number = Date.now): boolean {
   let text: string;
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    log(`agent wake: ${file} could not be read: ${String(error)}`);
+    return false;
   }
+  if (readable(text)) return true;
+  const at = now();
+  const aside = `${file}.corrupt-${at}`;
   try {
-    const doc = JSON.parse(text) as Record<string, { dispatches?: unknown } | undefined> | null;
-    const held = doc?.[DISPATCH_KEY];
-    if (doc && typeof doc === 'object' && (held === undefined || Array.isArray(held.dispatches))) return false;
-  } catch {
-    // Not JSON.
-  }
-  const aside = `${file}.corrupt-${now()}`;
-  try {
-    fs.renameSync(file, aside);
-    log(`agent wake: ${file} could not be read; kept as ${aside}`);
+    fs.copyFileSync(file, aside);
+    const next = `${file}.next`;
+    fs.writeFileSync(next, JSON.stringify({ [DISPATCH_KEY]: { dispatches: [], off: [], wakes: [], chain: {}, released: [], lostAt: at } }), { mode: 0o600 });
+    fs.renameSync(next, file);
+    log(`agent wake: ${file} could not be read; kept as ${aside}, and follow-up is held until turned on again`);
+    return true;
   } catch (error) {
-    log(`agent wake: ${file} could not be read, nor set aside: ${String(error)}`);
+    log(`agent wake: ${file} could not be read, nor replaced: ${String(error)}`);
+    return false;
   }
-  return true;
 }
 
 export class DispatchStore {

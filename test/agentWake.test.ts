@@ -8,12 +8,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAgentWake, type AgentWake, type AgentWakeDeps } from '../src/app/agentWake';
-import { resumeHeadless, type HeadlessResumeDeps } from '../src/app/headlessResume';
-import { claudeReceipt, codexReceipt, readReceipt } from '../src/app/wakeReceipts';
+import { resumeHeadless, unattendedMode, type HeadlessResumeDeps } from '../src/app/headlessResume';
+import { claudeReceipt, codexReceipt, readLastMode, readReceipt } from '../src/app/wakeReceipts';
 import { createWorkService } from '../src/app/workService';
 import { RunnerView, type ClaudeExecution } from '../src/claude/runner/runnerView';
 import { CodexRunner } from '../src/codex/runner';
-import { DispatchStore, keepCorruptDispatches } from '../src/core/dispatchStore';
+import { DispatchStore, recoverDispatches } from '../src/core/dispatchStore';
 import { DurableAgentStore } from '../src/core/durableAgentStore';
 import { JsonStore } from '../src/core/jsonStore';
 import type { SessionHandle } from '../src/core/session/sessionHandle';
@@ -25,6 +25,7 @@ import {
   BATCH_QUIET_MS,
   MAX_WAKE_CHAIN,
   MAX_WAKES_PER_HOUR,
+  MAX_WAKE_AGE_MS,
   MAX_WAKE_MESSAGE,
   RECEIPT_GRACE_MS,
   USER_QUIET_MS,
@@ -194,6 +195,7 @@ function daemon(provider: Provider, parent: Parent | undefined, over: Partial<Ag
     onRows: () => ({ dispose() {} }),
     adopting: () => state.adopting,
     resume: async () => ({ hold: 'not-ours' }),
+    admission: () => undefined,
     receipt: (_ref, id) => (fs.existsSync(transcript()) ? readReceipt(transcript(), provider, id) : Promise.resolve({ received: false, ended: false })),
     claudeMayHold: async () => state.mayHold,
     admit: () => true,
@@ -461,6 +463,52 @@ describe.each(['claude', 'codex'] as const)('a %s agent', (provider) => {
     expect(d.view().hold).toBe('rate-cap');
   });
 
+  it('a pause or a usage limit holds it, visibly, and it goes once lifted', async () => {
+    let refusal: string | undefined = 'the fleet is paused';
+    const asked: string[] = [];
+    const { p, d } = await idle({ admission: (agentId, on) => (asked.push(`${agentId}:${on}`), refusal) });
+    d.finish('one');
+    await d.after(SETTLE);
+    for (let i = 0; i < 3; i++) await d.after(60 * 60_000);
+    expect(p.sent).toHaveLength(0);
+    expect(d.dispatches()).toEqual([]);
+    expect(d.view()).toMatchObject({ waiting: 1, hold: 'admission', detail: 'the fleet is paused' });
+    expect(asked[0]).toBe(`agent-a:${provider}`);
+    refusal = undefined;
+    await d.after(60_001);
+    expect(p.sent).toHaveLength(1);
+  });
+
+  it('what was waiting before the dispatcher first ran never wakes it, but goes with later news', async () => {
+    const p = make();
+    const d = daemon(provider, p);
+    d.finish('old', { report: 'old synthetic result' });
+    await d.wake.start();
+    await d.after(SETTLE);
+    for (let i = 0; i < 3; i++) await d.after(60 * 60_000);
+    expect(p.sent).toHaveLength(0);
+    expect(d.view()).toMatchObject({ waiting: 1, hold: 'from-before' });
+
+    // The line is drawn once: a restart keeps it, and what arrived while down still wakes.
+    d.wake.dispose();
+    const down = daemon(provider, p);
+    clock += 1000;
+    down.finish('while-down', { report: 'new synthetic result' });
+    clock += 1000;
+    await down.wake.start();
+    await down.after(SETTLE);
+    expect(p.sent).toHaveLength(1);
+    expect(p.sent[0].text).toContain('old synthetic result');
+    expect(p.sent[0].text).toContain('new synthetic result');
+  });
+
+  it('news older than the limit wakes nobody', async () => {
+    const { p, d } = await idle();
+    d.finish('one');
+    await d.after(MAX_WAKE_AGE_MS + 1);
+    expect(p.sent).toHaveLength(0);
+  });
+
   it('lets the user answer a worker’s prompt before telling the agent about it', async () => {
     const { p, d } = await idle();
     const made = d.work.create('agent-a', { objective: 'synthetic', createKey: 'k' });
@@ -564,6 +612,71 @@ describe('a conversation that is not running', () => {
     expect(p.sent).toHaveLength(1);
   });
 
+  it('is not even resumed while paused or over a limit', async () => {
+    let resumes = 0;
+    const d = daemon('claude', undefined, { admission: () => 'usage is at 95% (limit 90%)', resume: async () => (resumes++, { hold: 'not-ours' }) });
+    await d.wake.start();
+    d.finish('one');
+    await d.after(SETTLE);
+    await d.after(60 * 60_000);
+    expect(resumes).toBe(0);
+    expect(d.view()).toMatchObject({ hold: 'admission', waiting: 1 });
+  });
+
+  it('is held if paused while it was being resumed', async () => {
+    const p = claudeParent();
+    let refusal: string | undefined;
+    const d = daemon('claude', undefined, {
+      admission: () => refusal,
+      resume: async () => {
+        refusal = 'the fleet is paused';
+        d.handles.push(p.handle);
+        return { handle: p.handle };
+      },
+    });
+    await d.wake.start();
+    d.finish('one');
+    await d.after(SETTLE);
+    expect(p.sent).toHaveLength(0);
+    expect(d.view().hold).toBe('admission');
+  });
+
+  it('resumed and never sent anything, it is ready, not busy', async () => {
+    let state: HostSnapshot['state'] = 'starting';
+    const sent: string[] = [];
+    const exec: ClaudeExecution = {
+      cwd: '/Users/test/proj',
+      startedAt: 1,
+      snapshot: () => ({ state, latest: {}, pendingAsks: [] }) as never,
+      subscribe: () => ({ dispose() {} }),
+      start: () => undefined,
+      send: (m: any) => (sent.push(m.message.content), { accepted: true, duplicate: false } as never),
+      respondAsk: () => 'applied' as never,
+      control: async () => undefined,
+      end: async () => undefined,
+      onLink: () => ({ dispose() {} }),
+    };
+    const view = new RunnerView({ cwd: exec.cwd, resume: 'sess-1' }, { exec, log: () => undefined });
+    expect(view.lifecycle).toBe('starting');
+    expect(view.awaitingFirstMessage).toBe(true);
+    const d = daemon('claude', undefined, { resume: async () => (d.handles.push(view), { handle: view }) });
+    await d.wake.start();
+    d.finish('one');
+    await d.after(SETTLE);
+    expect(sent).toHaveLength(1);
+    expect(view.awaitingFirstMessage).toBe(false);
+  });
+
+  it('a Codex thread that is not open here is left for the user', async () => {
+    const d = daemon('codex', undefined, {
+      resume: (ref) => resumeHeadless(headless({ record: () => stored({ provider: 'codex', sessionId: ref.sessionId }) }), ref, `codex:${ref.sessionId}`),
+    });
+    await d.wake.start();
+    d.finish('one');
+    await d.after(SETTLE);
+    expect(d.view()).toMatchObject({ hold: 'not-open-here', waiting: 1 });
+  });
+
   it('a failing resume is tried a few times, then waits for the user', async () => {
     let resumes = 0;
     const d = daemon('claude', undefined, { resume: async () => (resumes++, { hold: 'resume-failed', detail: 'synthetic' }) });
@@ -576,27 +689,60 @@ describe('a conversation that is not running', () => {
   });
 });
 
+const stored = (over: Partial<SessionRecord> = {}) =>
+  ({ sessionId: 'sess-1', provider: 'claude', cwd: '/Users/test/proj', state: 'ended', launch: {}, updatedAt: 1000, stateChangedAt: 1000, ...over }) as SessionRecord;
+
+function headless(over: Partial<HeadlessResumeDeps>): HeadlessResumeDeps {
+  return {
+    record: () => stored(),
+    row: () => undefined,
+    exists: () => true,
+    claudeSessionsInUse: async () => [],
+    hostHolds: () => false,
+    transcriptMode: async () => undefined,
+    resumeClaude: async () => ({}) as SessionHandle,
+    ...over,
+  };
+}
+
 describe('headless resume fails closed', () => {
-  const record = (over: Partial<SessionRecord> = {}) => ({ sessionId: 'sess-1', provider: 'claude', cwd: '/Users/test/proj', state: 'ended', launch: {}, ...over }) as SessionRecord;
+  const record = stored;
   const run = async (over: Partial<HeadlessResumeDeps>, provider: Provider = 'claude') => {
     let resumed = 0;
-    const handle = {} as SessionHandle;
     const result = await resumeHeadless(
-      {
-        record: () => record({ provider }),
-        row: () => undefined,
-        exists: () => true,
-        claudeSessionsInUse: async () => [],
-        hostHolds: () => false,
-        resumeClaude: async () => (resumed++, handle),
-        resumeCodex: async () => (resumed++, handle),
-        ...over,
-      },
+      headless({ record: () => record({ provider }), resumeClaude: async () => (resumed++, {} as SessionHandle), ...over }),
       { provider, sessionId: 'sess-1' },
       `${provider}:sess-1`,
     );
     return { hold: 'hold' in result ? result.hold : undefined, resumed };
   };
+
+  it('runs in the last known mode, the strictest when none is known', () => {
+    const current = (permissionMode: string) => record({ launch: { permissionMode, permissionModeCurrent: true } });
+    expect(unattendedMode(current('bypassPermissions'), undefined)).toBe('bypassPermissions');
+    expect(unattendedMode(current('default'), undefined)).toBe('default');
+    // Only what was asked for at launch: it may have been changed since.
+    expect(unattendedMode(record({ launch: { permissionMode: 'bypassPermissions' } }), undefined)).toBe('plan');
+    expect(unattendedMode(current('something-new'), undefined)).toBe('plan');
+    // A later prompt elsewhere can only tighten; an earlier one says nothing.
+    expect(unattendedMode(current('bypassPermissions'), { mode: 'default', at: 2000 })).toBe('default');
+    expect(unattendedMode(current('default'), { mode: 'bypassPermissions', at: 2000 })).toBe('default');
+    expect(unattendedMode(current('bypassPermissions'), { mode: 'plan', at: 500 })).toBe('bypassPermissions');
+  });
+
+  it('resumes with that mode', async () => {
+    const modes: string[] = [];
+    await run({ record: () => record({ launch: { permissionMode: 'acceptEdits', permissionModeCurrent: true } }), resumeClaude: async (_r, mode) => (modes.push(mode), {} as SessionHandle) });
+    await run({ resumeClaude: async (_r, mode) => (modes.push(mode), {} as SessionHandle) });
+    expect(modes).toEqual(['acceptEdits', 'plan']);
+  });
+
+  it('reads the mode on the last prompt', async () => {
+    line({ type: 'user', uuid: 'a', permissionMode: 'bypassPermissions', timestamp: '2026-01-01T00:00:00Z' });
+    line({ type: 'user', uuid: 'b', permissionMode: 'default', timestamp: '2026-01-02T00:00:00Z' });
+    line({ type: 'user', uuid: 'c', isSidechain: true, permissionMode: 'bypassPermissions', timestamp: '2026-01-03T00:00:00Z' });
+    expect(await readLastMode(transcript())).toEqual({ mode: 'default', at: Date.parse('2026-01-02T00:00:00Z') });
+  });
 
   it('resumes only what Agent Wrangler ran and nothing else holds', async () => {
     expect(await run({})).toEqual({ hold: undefined, resumed: 1 });
@@ -610,13 +756,16 @@ describe('headless resume fails closed', () => {
     expect(await run({ exists: () => false })).toEqual({ hold: 'folder-gone', resumed: 0 });
   });
 
-  it('a Codex thread open in another app is left alone', async () => {
-    expect(await run({ row: () => ({ status: 'busy' }) as AgentSession }, 'codex')).toEqual({ hold: 'elsewhere', resumed: 0 });
+  it('never resumes a Codex thread, which another app may have open', async () => {
+    expect(await run({}, 'codex')).toEqual({ hold: 'not-open-here', resumed: 0 });
+    expect(await run({ row: () => ({ status: 'waiting' }) as AgentSession }, 'codex')).toEqual({ hold: 'not-open-here', resumed: 0 });
+  });
+
+  it('a writer it did not see keeps it waiting', async () => {
     const refused = async () => {
       throw new Error('thread already has an active writer');
     };
-    expect(await run({ resumeCodex: refused }, 'codex')).toEqual({ hold: 'elsewhere', resumed: 0 });
-    expect(await run({}, 'codex')).toEqual({ hold: undefined, resumed: 1 });
+    expect(await run({ resumeClaude: refused })).toEqual({ hold: 'elsewhere', resumed: 0 });
   });
 });
 
@@ -629,6 +778,17 @@ describe('receipts', () => {
     expect(claudeReceipt(jsonl(user, { type: 'assistant', uuid: 'a', message: { stop_reason: 'end_turn', content: [] } }), 'm1')).toMatchObject({ received: true, ended: true });
     // Quoting the id is not receiving it.
     expect(claudeReceipt(jsonl({ type: 'user', uuid: 'other', message: { content: 'm1' } }), 'm1').received).toBe(false);
+  });
+
+  it('Claude: a message queued into a running turn is recorded as an attachment', async () => {
+    const queued = { type: 'attachment', uuid: 'x', attachment: { type: 'queued_command', source_uuid: 'm1', commandMode: 'prompt' } };
+    expect(claudeReceipt(jsonl(queued), 'm1')).toEqual({ received: true, ended: false });
+    const done = { type: 'assistant', uuid: 'a', message: { stop_reason: 'end_turn', content: [] } };
+    expect(claudeReceipt(jsonl(queued, done), 'm1')).toMatchObject({ received: true, ended: true });
+    // Only queued is not yet read.
+    expect(claudeReceipt(jsonl({ type: 'queue-operation', operation: 'enqueue', content: 'm1' }), 'm1').received).toBe(false);
+    line(queued);
+    expect((await readReceipt(transcript(), 'claude', 'm1'))?.received).toBe(true);
   });
 
   it('Codex: item_completed with the client id, not the response item', () => {
@@ -667,15 +827,60 @@ describe('the message', () => {
 });
 
 describe('a dispatch file that cannot be read', () => {
-  it('is kept aside, and nothing waiting is sent without the user asking', async () => {
-    fs.writeFileSync(dispatchFile(), 'not json');
-    expect(keepCorruptDispatches(dispatchFile(), () => undefined)).toBe(true);
+  const corrupt = (text = 'not json') => {
+    fs.writeFileSync(dispatchFile(), text);
+    expect(recoverDispatches(dispatchFile(), () => undefined, () => clock)).toBe(true);
+    expect(fs.readdirSync(root).filter((f) => f.includes('.corrupt-'))).toHaveLength(1);
+  };
+
+  it('has the loss and the unconfirmed marks on disk before anything can restart', async () => {
     const p = claudeParent();
-    const d = daemon('claude', p, { storeLost: true });
-    d.finish('one');
+    const before = daemon('claude', p);
+    before.finish('one');
+    before.wake.dispose();
+    corrupt();
+    // Stopped before `start`: the marks are already written.
+    const crashed = daemon('claude', p);
+    expect(crashed.dispatches()).toMatchObject([{ state: 'unknown' }]);
+    crashed.wake.dispose();
+
+    expect(recoverDispatches(dispatchFile(), () => undefined, () => clock)).toBe(true);
+    const d = daemon('claude', p);
     await d.wake.start();
     await d.after(60 * 60_000);
     expect(p.sent).toHaveLength(0);
-    expect(d.view()).toMatchObject({ unconfirmed: 1 });
+    expect(d.view()).toMatchObject({ unconfirmed: 1, enabled: false });
+  });
+
+  it('holds new results too, since opt-outs and caps went with it, until turned on', async () => {
+    const p = claudeParent();
+    const before = daemon('claude', p);
+    before.wake.control('agent-a', 'off');
+    before.wake.dispose();
+    corrupt(JSON.stringify({ 'agentWrangler.agentWake': { dispatches: [], off: 'agent-a' } }));
+    const d = daemon('claude', p);
+    await d.wake.start();
+    clock += 1000;
+    d.finish('one');
+    await d.after(SETTLE);
+    await d.after(60 * 60_000);
+    expect(p.sent).toHaveLength(0);
+    expect(d.view()).toMatchObject({ enabled: false, waiting: 1, hold: 'settings-lost' });
+    d.wake.control('agent-a', 'on');
+    await d.after(1000);
+    expect(p.sent).toHaveLength(1);
+  });
+
+  it('sends nothing when it cannot be replaced', async () => {
+    fs.mkdirSync(dispatchFile());
+    expect(recoverDispatches(dispatchFile(), () => undefined)).toBe(false);
+    fs.rmdirSync(dispatchFile());
+    const p = claudeParent();
+    const d = daemon('claude', p, { unusable: true });
+    await d.wake.start();
+    d.finish('one');
+    await d.after(SETTLE);
+    expect(p.sent).toHaveLength(0);
+    expect(d.view()).toMatchObject({ enabled: false, hold: 'settings-lost' });
   });
 });

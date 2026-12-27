@@ -194,7 +194,8 @@ export function fakeQuery({ prompt, options }: { prompt: AsyncIterable<SDKUserMe
       const content = (msg as { message?: { content?: unknown } }).message?.content;
       const text = typeof content === 'string' ? content : JSON.stringify(content ?? '');
       if (turn++ === 0) {
-        push({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake', permissionMode: 'default' });
+        // As the CLI does: the mode it was started in.
+        push({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake', permissionMode: options.permissionMode ?? 'default' });
         sim = readSimDirective(text)?.attempt;
       }
       // A scripted attempt (the simulated harness, #30): the scenario decides
