@@ -1089,6 +1089,19 @@ export function originOf(env: Record<string, string | undefined>): { provider: '
 }
 
 /**
+ * What to say when Codex's sandbox refused the control socket (#261): it does,
+ * read-only and workspace-write alike, unless the command is approved to run
+ * outside it. `undefined`: not that, so the error stands as it is.
+ */
+export function codexSandboxRefusal(cmd: Command, env: Record<string, string | undefined>, errorCode: string | undefined): string | undefined {
+  if (errorCode !== 'EPERM' || !env.CODEX_SANDBOX) return undefined;
+  const blocked = "aw: Codex's sandbox blocks the connection to Agent Wrangler.";
+  // A Codex child's report is its final reply (#243): nothing to approve.
+  if (cmd.kind === 'workReport') return `${blocked} Do not send this report: say what you did and how you checked it in your final reply, which is your report.`;
+  return `${blocked} Run this aw command again, in a command of its own, with sandbox_permissions "require_escalated" and a justification; the user then approves it. If your approval policy is never, or the user declines, do not work around it: tell them you cannot reach Agent Wrangler from this conversation, and that with approval_policy = "on-request" in ~/.codex/config.toml a new conversation can ask them.`;
+}
+
+/**
  * Whether this looks like a shell an agent is running, and which one.
  *
  * `send` and `stop` refuse there. A prompt injected into one agent should not

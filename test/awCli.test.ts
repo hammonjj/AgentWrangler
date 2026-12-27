@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { agentEnvironment, agentShellRefusal, harnessOf, originOf, parseArgs } from '../src/cli/args';
+import { agentEnvironment, agentShellRefusal, codexSandboxRefusal, harnessOf, originOf, parseArgs, type Command } from '../src/cli/args';
 import { AttachRenderer, ATTACH_BACKLOG, renderBlock } from '../src/cli/attach';
 import {
   ago,
@@ -71,6 +71,28 @@ describe('parseArgs', () => {
     expect(parseArgs(['session'])).toHaveProperty('error');
     expect(parseArgs(['stop', '1a2b', '--now'])).toEqual({ error: 'aw stop: unknown option --now' });
     expect(parseArgs(['frobnicate'])).toHaveProperty('error');
+  });
+});
+
+describe('codexSandboxRefusal', () => {
+  const env = { CODEX_SANDBOX: 'seatbelt', CODEX_THREAD_ID: 't-1' };
+  const of = (...argv: string[]) => parseArgs(argv) as Command;
+
+  it('says why and what to do when the sandbox refused the socket', () => {
+    const why = codexSandboxRefusal(of('child', 'list'), env, 'EPERM');
+    expect(why).toContain('require_escalated');
+    expect(why).toContain('approval_policy = "on-request"');
+  });
+
+  it('does not ask a child to leave the sandbox to report', () => {
+    const why = codexSandboxRefusal(of('work', 'report', 'done it'), env, 'EPERM');
+    expect(why).toContain('your final reply');
+    expect(why).not.toContain('require_escalated');
+  });
+
+  it('leaves every other error alone', () => {
+    expect(codexSandboxRefusal(of('child', 'list'), {}, 'EPERM')).toBeUndefined();
+    expect(codexSandboxRefusal(of('child', 'list'), env, 'EACCES')).toBeUndefined();
   });
 });
 

@@ -1026,6 +1026,13 @@ cleans up itself. No proposal, Accept or Finish step. The design and its rules a
   polling; when told what happened, it checks a child's report before calling anything done. A
   running conversation picks up changed guidance when it is next resumed. Other conversations keep
   the delegation guidance for now (missions go in #199).
+- **A Codex agent and its sandbox** (#261). Agent Wrangler sends an agent's Codex conversation no
+  sandbox or approval policy, so your `~/.codex/config.toml` decides. Measured on app-server
+  0.169.0-alpha.11.1: under `read-only` and `workspace-write` (the default for a trusted folder,
+  with `on-request` approvals) `aw` cannot connect (`EPERM`). The agent is told to ask to run each
+  `aw` command outside the sandbox, which shows the usual approval card for that one command. With
+  `approval_policy = "never"` the request is refused without a card, and the agent and `aw` say so.
+  Nothing is allowed for you: no network or socket access is added and no Codex rule is written.
 - **Limits** (#249), per agent, under Preferences → Agents and status → Agent policies. By default an
   agent may have two children working at once and two retries on one work item, starts nothing new at
   90% of the plan window or while agents are paused, asks you before anything is merged, and may not

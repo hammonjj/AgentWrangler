@@ -74,7 +74,7 @@ import { execFile } from 'node:child_process';
 import * as path from 'node:path';
 import { GLOBAL_PROJECT_DIR } from '../shared/model';
 import { snoozeUntilFor } from '../shared/readState';
-import { agentEnvironment, agentShellRefusal, originOf, parseArgs, USAGE, type Command } from './args';
+import { agentEnvironment, agentShellRefusal, codexSandboxRefusal, originOf, parseArgs, USAGE, type Command } from './args';
 import { ATTACH_BACKLOG, AttachRenderer } from './attach';
 import { ControlClient } from './client';
 import {
@@ -147,7 +147,15 @@ async function run(argv: string[]): Promise<number> {
   // Read from the data folder: no daemon or browser needed.
   if (cmd.kind === 'metrics') return metricsCommand(cmd, dirs.userDataDir);
   if (cmd.kind === 'doctor') return doctorCommand(cmd, dirs);
-  const client = await ControlClient.connect(dirs, { build: BUILD_ID });
+  let client: ControlClient | undefined;
+  try {
+    client = await ControlClient.connect(dirs, { build: BUILD_ID });
+  } catch (error) {
+    const why = codexSandboxRefusal(cmd, process.env, (error as NodeJS.ErrnoException).code);
+    if (!why) throw error;
+    process.stderr.write(`${why}\n`);
+    return 3;
+  }
   if (!client) return offline(cmd, dirs.userDataDir, dirs.runDir);
   if (client.hello.build !== BUILD_ID && BUILD_ID !== 'dev') {
     process.stderr.write(`note: the running core is build ${client.hello.build} and this aw is ${BUILD_ID}; run aw daemon start to move it onto this build.\n`);
