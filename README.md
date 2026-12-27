@@ -997,8 +997,9 @@ cleans up itself. No proposal, Accept or Finish step. The design and its rules a
   `authorize()`, which refuses any other session, so a request that does not come through the CLI
   is refused too. A child cannot spawn children of its own (one level), and is never the agent's
   own conversation: it cannot be assigned to an agent.
-- **Merging.** The agent merges the child's branch to `main` itself, as CLAUDE.md says. The child
-  is told to commit on its branch and leave merging to the agent.
+- **Merging.** The child is told to commit on its branch and leave merging to the agent. What the
+  agent may then do is its merge limit (below; by default it asks you first) and the repository's
+  instructions.
 - **Cleanup.** `aw child done <id>` checks the branch is merged into the repository's default
   branch and the worktree is clean, stops the child, removes the worktree (never with `--force`),
   deletes the merged branch, and finishes the child (it leaves its agent's list once its worktree is gone). It refuses on a dirty or unmerged tree, or a
@@ -1019,8 +1020,12 @@ cleans up itself. No proposal, Accept or Finish step. The design and its rules a
   cannot (its sandbox does not reach Agent Wrangler) and says so in its final reply. A turn that
   ends without a report is only *idle*, and is kept for the agent's attention with the start of
   that reply. A report is a claim, not verification, and takes effect when its turn ends.
-- **Guidance.** Durable agents are told how to use `aw child` instead of `aw delegate`. Other
-  conversations keep the delegation guidance for now (missions go in #199).
+- **Guidance** (#251). Durable agents are told how to use `aw child` instead of `aw delegate`, on
+  both harnesses at launch and every resume: discussion starts no work; for work you ask for, the
+  agent spawns children with self-contained prompts, says what it started and ends its turn without
+  polling; when told what happened, it checks a child's report before calling anything done. A
+  running conversation picks up changed guidance when it is next resumed. Other conversations keep
+  the delegation guidance for now (missions go in #199).
 - **Limits** (#249), per agent, under Preferences → Agents and status → Agent policies. By default an
   agent may have two children working at once and two retries on one work item, starts nothing new at
   90% of the plan window or while agents are paused, asks you before anything is merged, and may not

@@ -308,7 +308,7 @@ export function formatChildSpawn(r: ControlChildSpawnResult): string {
     ...(r.workId ? [`  work:     ${safe(r.workId)}`] : []),
     ...(r.note ? ['', safe(r.note)] : []),
     '',
-    `Follow it with aw child read ${safe(c.childId)}. When it is finished, merge ${safe(c.branch)} to main yourself, then run aw child done ${safe(c.childId)}.`,
+    `Do not wait or poll for it: end your turn, and you are messaged when it finishes, fails or asks. Once ${safe(c.branch)} is merged, as your limits allow (aw child list), run aw child done ${safe(c.childId)}.`,
   ].join('\n');
 }
 

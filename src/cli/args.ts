@@ -187,7 +187,7 @@ Usage:
   aw child read <id> [--last N]  a child's newest messages (default 20)
   aw child send <id> <text…>     message a child ("-" reads stdin); an idle one resumes
   aw child stop <id> [--force]   stop a child's process (--force: even mid-turn)
-  aw child done <id> [--discard] once you merged its branch: remove its worktree and finish
+  aw child done <id> [--discard] once its branch is merged: remove its worktree and finish
                             it. Refuses while its branch is unmerged or its tree is dirty
                             (--discard: throw that work away; an unmerged branch is kept)
       --work <id>           the work item it is for (default: one of its own)

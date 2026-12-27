@@ -203,7 +203,7 @@ export function wakeMessage(entries: readonly WakeEntry[], items: readonly WorkI
     const line = `${n + 1}. work ${e.workId}, worker ${oneLine(e.childId ?? e.workerId, fence)} ${what(e)}${e.certainty === 'unknown' ? ' (state uncertain)' : ''}.`;
     const quoted = e.summary ? `\n${fence}\n${untrusted(e.summary, fence)}\n${fence}` : '';
     // The fact survives even when its text does not fit.
-    const block = line.length + quoted.length <= room ? line + quoted : `${line} (text left out; aw work read ${e.workId})`;
+    const block = line.length + quoted.length <= room ? line + quoted : `${line} (text left out; aw work show ${e.workId})`;
     room -= block.length;
     blocks.push(block);
   }
