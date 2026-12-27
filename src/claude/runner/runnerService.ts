@@ -86,7 +86,11 @@ export class RunnerService implements SessionExecutor, Disposable {
       beforeResume: this.deps.beforeResume,
     });
     const place = this.deps.locate?.(opts.cwd) ?? {};
-    this.track(session, (id) =>
+    let first: string | undefined;
+    this.track(session, (id) => {
+      // A `/clear` later: the new id has the mode the session is in by then.
+      const permissionMode = first === undefined ? opts.permissionMode : session.composer.permissionMode;
+      first ??= id;
       this.deps.registry?.live({
         sessionId: id,
         provider: 'claude',
@@ -94,10 +98,10 @@ export class RunnerService implements SessionExecutor, Disposable {
         repoRoot: place.repoRoot,
         worktree: place.worktree,
         branchAtStart: place.branch,
-        launch: { model: opts.model, permissionMode: opts.permissionMode, effort: opts.effort, binary, policy: opts.policy },
+        launch: { model: opts.model, permissionMode, ...(permissionMode ? { permissionModeCurrent: true } : {}), effort: opts.effort, binary, policy: opts.policy },
         origin: opts.origin,
-      }),
-    );
+      });
+    });
     this.deps.log(`runner started in ${opts.cwd}${opts.resume ? ` (resuming ${opts.resume})` : ''} in a session host`);
     if (opts.initialPrompt) void session.send(opts.initialPrompt);
     return session;
@@ -136,7 +140,8 @@ export class RunnerService implements SessionExecutor, Disposable {
     const origin = record?.origin ?? manifest.origin;
     this.track(session, (id) => {
       if (id.toLowerCase() === adoptedId) return;
-      const { applied: _applied, ...launch } = record?.launch ?? {};
+      // As the old id's record stands now: the mode may have changed since adoption.
+      const { applied: _applied, ...launch } = (this.deps.registry?.get?.(adoptedId) ?? record)?.launch ?? {};
       this.deps.registry?.live({
         sessionId: id,
         provider: 'claude',
@@ -148,7 +153,7 @@ export class RunnerService implements SessionExecutor, Disposable {
         launch: { ...launch, ...(session.policy ? { policy: session.policy } : {}) },
         origin,
       });
-    });
+    }, 'seen');
     this.deps.log(`adopted session ${manifest.sessionId} from host ${manifest.hostId}`);
     return session;
   }
@@ -179,7 +184,13 @@ export class RunnerService implements SessionExecutor, Disposable {
     for (const s of due) {
       this.deps.log(`session ${s.sessionId ?? '(no id yet)'}: never sent a message in ${Math.round((now - s.startedAt) / 60_000)} min; ending its host`);
     }
-    await Promise.allSettled(due.map((s) => this.end(s)));
+    await Promise.allSettled(
+      due.map(async (s) => {
+        await this.end(s);
+        // Parked, not closed by the user: an agent's update may resume it (#247).
+        if (s.sessionId) this.deps.registry?.setState(s.sessionId, 'stopped', IDLE_PARKED);
+      }),
+    );
     return due.map((s) => s.sessionId ?? '');
   }
 
@@ -275,8 +286,19 @@ export class RunnerService implements SessionExecutor, Disposable {
 
   // ---- internals ----
 
-  private track(session: RunnerView, record?: (id: string) => void): void {
+  private track(session: RunnerView, record?: (id: string) => void, modes: 'set' | 'seen' = 'set'): void {
     this.sessions.add(session);
+    // The registry keeps the mode the session is in, so a resume never widens it (#247).
+    let mode = session.composer.permissionMode;
+    const note = (next: PermissionModeName, how: 'set' | 'seen') => {
+      if (session.sessionId) this.deps.registry?.noteMode?.(session.sessionId, next, how);
+    };
+    session.onComposer((composer) => {
+      if (composer.permissionMode === mode) return;
+      mode = composer.permissionMode;
+      note(mode, modes);
+    });
+    session.onModeSet((next) => note(next, 'set'));
     // The id is unknown until the CLI's first init (unless the launch chose
     // one), and ownership answers change the moment it arrives. A new id mid-
     // life is `/clear`: the old conversation ended here and a new one began.

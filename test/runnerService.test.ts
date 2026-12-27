@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RunnerService } from '../src/claude/runner/runnerService';
+import { IDLE_PARKED } from '../src/core/session/recovery';
 import { SessionRegistry } from '../src/core/session/sessionRegistry';
 import type { QueryFn } from '../src/claude/runner/claudeSdkSession';
 import { inProcessHosts } from '../src/sessionHost/inProcessHosts';
@@ -175,6 +176,37 @@ describe('RunnerService and the session registry', () => {
     expect(registry.get('s1')?.state).toBe('stopped');
     expect(registry.get('s2')?.state).toBe('live');
     expect(['ending', 'ended']).toContain(unused.lifecycle);
+  });
+
+  it('parks a never-used session it ends, so it does not read as closed by the user (#247)', async () => {
+    const { registry, service } = make();
+    const unused = service.start({ cwd: '/Users/test/proj', sessionId: 's1' });
+    service.end = async () => registry.setState('s1', 'stopped');
+    await service.reapNeverStarted(60_000, unused.startedAt + 60_000);
+    expect(registry.get('s1')).toMatchObject({ state: 'stopped', endedReason: IDLE_PARKED });
+    service.dispose();
+  });
+
+  it('records the mode the session is in, so a resume does not widen it (#247)', async () => {
+    const { registry, service } = make();
+    const session = service.start({ cwd: '/Users/test/proj', sessionId: 's1', permissionMode: 'bypassPermissions' });
+    expect(registry.get('s1')?.launch).toMatchObject({ permissionMode: 'bypassPermissions', permissionModeCurrent: true });
+    expect(await session.setPermissionMode('default')).toBe('applied');
+    expect(registry.get('s1')?.launch).toMatchObject({ permissionMode: 'default', permissionModeCurrent: true });
+    expect(await session.setPermissionMode('acceptEdits')).toBe('applied');
+    expect(registry.get('s1')?.launch.permissionMode).toBe('acceptEdits');
+    service.dispose();
+  });
+
+  it('takes a mode an adopted session replays only when it is stricter (#247)', () => {
+    const registry = new SessionRegistry(memento());
+    registry.live({ sessionId: 's1', provider: 'claude', cwd: '/Users/test/proj', launch: { permissionMode: 'default', permissionModeCurrent: true } });
+    registry.noteMode('s1', 'bypassPermissions', 'seen');
+    expect(registry.get('s1')?.launch.permissionMode).toBe('default');
+    registry.noteMode('s1', 'plan', 'seen');
+    expect(registry.get('s1')?.launch.permissionMode).toBe('plan');
+    registry.noteMode('s1', 'bypassPermissions', 'set');
+    expect(registry.get('s1')?.launch.permissionMode).toBe('bypassPermissions');
   });
 
   it('Quit and Stop All Agents ends every session and keeps it live, so the next start offers it back', async () => {

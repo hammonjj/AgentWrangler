@@ -31,6 +31,8 @@ import { CONVERSATION_DELEGATION_INSTRUCTIONS } from '../shared/conversationDele
 import { conversationAvailability } from '../shared/projectViews';
 import { withChildGuidance } from '../shared/childConversations';
 import type { ChildConversations } from './childConversations';
+import type { AgentWake } from './agentWake';
+import type { WakeOp } from '../shared/agentWake';
 import {
   agentDraftKey,
   agentIdOfDraftKey,
@@ -77,6 +79,8 @@ export interface DurableAgentDeps {
   workPanel?: WorkPanelSource;
   /** A session was assigned to an agent or taken off one, by hand (#201's attention records). */
   assigned?(sessionKey: string, assigned: boolean): void;
+  /** What is waiting to be told to each agent (#247), for its conversation's header. */
+  wake?: Pick<AgentWake, 'view' | 'control' | 'onDidChange'>;
 }
 
 export interface DurableAgents {
@@ -409,10 +413,15 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
         shown: current ? 'current' : 'earlier',
         ...(view.currentKey ? { currentKey: view.currentKey } : {}),
         ...(project ? { project: { label: project.label, agents: project.agents.length, counts: project.counts } } : {}),
+        ...(deps.wake ? { wake: deps.wake.view(agent.id) } : {}),
         history: view.history.slice(0, HEADER_HISTORY),
       };
     },
-    onDidChange: (listener) => agents.onDidChange(listener),
+    ...(deps.wake ? { wake: (id: string, op: WakeOp) => deps.wake!.control(id, op) } : {}),
+    onDidChange: (listener) => {
+      const list = [agents.onDidChange(listener), ...(deps.wake ? [deps.wake.onDidChange(listener)] : [])];
+      return { dispose: () => list.forEach((s) => s.dispose()) };
+    },
   };
 
   return {

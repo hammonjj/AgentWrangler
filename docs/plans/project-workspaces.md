@@ -274,6 +274,34 @@ never resent automatically.
 
 Events are never lost by holding: the items and their decisions stay visible to the user.
 
+### 7a. The dispatcher (#247)
+
+`app/agentWake.ts` reads the journal (§5a) and sends one batched message to the agent's current
+conversation. Nothing polls: it moves on journal, session, row and agent changes, and one timer for
+the next moment a wait ends. Dispatches, opt-outs and counts are in `agent-dispatches.json`
+(`core/dispatchStore.ts`). One that cannot be read is copied aside and replaced by a state saying so:
+everything then waiting is marked unconfirmed, on disk, before anything else happens, and every
+agent that existed is held until its follow-up is turned on again, since opt-outs and caps went with
+the file. If it cannot be replaced, nothing is sent. On its first run the dispatcher records the
+time: what was already waiting never wakes anyone, and only goes along with later news.
+
+| What | Rule |
+|---|---|
+| Wakes | `report`, `turn-ended`, `failed`, `ask` (after 60 s unanswered). `rate-limit` only goes along |
+| Waits for | a mid-turn report's turn end (10 min at most); the agent's turn, open prompts, queued messages; 15 s after its turn ends; a paused or rate-limited session |
+| Batch | 10 s quiet, 60 s at most; 10 events; 400 characters of each worker's text; 8,000 in all |
+| Bounds | 2 min between follow-ups; 6 an hour and 20 a day per agent; 30 an hour in all; 8 in a row with nothing from the user; 3 refused sends or failed resumes; news over 7 days old wakes nobody |
+| Admission | every wake, live or resumed, passes what a scheduled job passes (`admissionRefusal`): fleet paused, plan usage, and the agent's own `usageLimitPercent` (#249). Held and shown, sent later |
+| Receipt | Claude: the transcript `uuid`, or a `queued_command` attachment naming it (`source_uuid`). Codex: rollout `item_completed` `client_id`, or still in `thread/queue/list`. Acknowledged in the journal only then |
+| Resent | only when refused, or (Claude) absent from the transcript with no process that could hold it. Codex is never proven absent. Otherwise the user chooses *Send again* or *Dismiss* |
+| Resume | headless (`app/headlessResume.ts`): only a Claude conversation Agent Wrangler ran and nothing else holds; never one the user closed; no dialog, nothing shown, no takeover. A Codex thread with no runner here is never resumed: nothing says whether an idle one is open in VS Code |
+| Mode | the registry follows the session's permission mode. An unattended resume uses the last one known, made stricter by a later prompt in the transcript; `plan` when none is known (records from before this) |
+| Opt-out | per agent, *Follow-up* in the conversation header, which also says why updates are waiting |
+
+Worker text is quoted between random fences, stripped of control characters and `@` mentions, and
+described as unverified claims. The follow-up turn runs with the conversation's own permission
+mode: the framing is not a sandbox.
+
 ## 8. Freshness (#241)
 
 `SyncStamp {epoch, revision}`: a random epoch per daemon process, and a revision that rises with each

@@ -8,6 +8,7 @@
  *
  * Pure: no Node or DOM imports (`src/shared`).
  */
+import type { WakeView } from './agentWake';
 import type { AgentHistoryView } from './durableAgents';
 import type { SessionProvider } from './harness';
 import type { ConversationAvailability, ProjectCounts } from './projectViews';
@@ -25,6 +26,8 @@ export interface AgentHeaderView {
   currentKey?: string;
   /** The project the agent is in; absent for an archived agent, which no project lists. */
   project?: { label: string; agents: number; counts: ProjectCounts };
+  /** Worker updates waiting to be told to the agent, and whether it follows up by itself (#247). */
+  wake?: WakeView;
   /** Earlier conversations, newest first. */
   history: AgentHistoryView[];
 }

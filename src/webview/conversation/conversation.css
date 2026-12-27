@@ -185,6 +185,21 @@ body,
   white-space: nowrap;
 }
 #convApp .agh-work.asks { color: var(--aw-blocked); }
+#convApp .agh-wake {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  font-size: 0.86em;
+  color: var(--vscode-descriptionForeground);
+  min-width: 0;
+}
+#convApp .agh-wake-text {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 #convApp .agh-earlier {
   display: flex;
   flex-wrap: wrap;

@@ -392,6 +392,12 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
     this.emitComposer(this.composer);
   }
 
+  /** What Codex is holding for this thread, asked now: the composer's count can lag (#247). */
+  async heldMessages(): Promise<string[] | undefined> {
+    const result = await this.server.request<any>('thread/queue/list', { threadId: this.threadId }).catch(() => undefined);
+    return Array.isArray(result?.data) ? result.data.map((m: unknown) => JSON.stringify(m)) : undefined;
+  }
+
   async interrupt(): Promise<CommandOutcome> {
     if (!this.activeTurnId) return 'stale';
     await this.server.request('turn/interrupt', { threadId: this.threadId, turnId: this.activeTurnId });

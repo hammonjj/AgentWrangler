@@ -191,6 +191,15 @@ export interface SessionHandle {
   /** The whole text of a block the pane was sent only the start of. */
   fullBlockText(id: string): string | undefined;
 
+  /** Resumed or started and not yet sent anything: `starting` here means ready for the first message. */
+  readonly awaitingFirstMessage?: boolean;
+  /**
+   * Messages the provider is holding to run later (Codex's queue, #258), each
+   * as text containing the sender's message id. Undefined: it would not say.
+   * Absent on a provider that holds none where they can be listed.
+   */
+  heldMessages?(): Promise<string[] | undefined>;
+
   // ---- commands ----
   send(text: string, images?: ImageAttachment[], opts?: SendOptions): Promise<CommandOutcome>;
   interrupt(): Promise<CommandOutcome>;
