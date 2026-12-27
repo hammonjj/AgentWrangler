@@ -19,6 +19,12 @@ on them.
 | Agents page | `DurableAgentView.children` | Unfinished children listed under the agent, each opening its conversation. |
 | Guidance | `CHILD_CONVERSATION_GUIDANCE`, `childInstructions` | Durable agents get the `aw child` guidance instead of the `aw delegate` guidance, at launch and every resume. A child is told its branch, to commit and not merge, and that it cannot spawn, at launch and every resume. |
 
+The agent's guidance is one contract for both harnesses (#251): discussion starts no work;
+a request is spawned with a self-contained prompt and criteria, acknowledged, and the turn
+ends (the wake dispatcher, #247, brings the news, so nothing polls); a report is a claim,
+checked and recorded before anything is called done. It states no merge rule: that is the
+agent's policy (#249) and the repository's instructions. `test/agentDelegation.test.ts` scripts it.
+
 ## Rules
 
 | Rule | Enforced by |

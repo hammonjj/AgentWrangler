@@ -139,14 +139,20 @@ export interface AgentChildView {
 
 // ---- what the conversations are told ----
 
-/** Appended to a durable agent's instructions instead of the `aw delegate` guidance (#198). */
+/**
+ * Appended to a durable agent's instructions instead of the `aw delegate` guidance (#198).
+ * The delegate, yield and report contract (#251), the same for both harnesses. Every
+ * conversation of the agent pays for it, so keep it short. It states no merge rule of
+ * its own: that is the agent's policy (`policyInstructions`, #249).
+ */
 export const CHILD_CONVERSATION_GUIDANCE = [
-  'Child conversations: to hand off a piece of work, start a child conversation instead of delegating.',
-  '- `aw child spawn [--claude|--codex] [--name <short-name>] "<self-contained prompt>"` starts a Claude or Codex conversation in a new git worktree on a new branch (child/<name>), cut from the HEAD of this conversation\'s repository (`--folder <dir>` for another one). It prints the child\'s id, worktree and branch.',
-  '- `aw child list` shows your children and their status; `aw child read <id> [--last N]` shows a child\'s recent messages; `aw child send <id> "<text>"` messages it; `aw child stop <id>` stops it.',
-  '- When a child has finished, review its branch, merge it to main yourself as the repository\'s instructions say, then run `aw child done <id>`: it removes the worktree and archives the child, and refuses while the branch is unmerged or the tree is dirty (`--discard` throws that work away).',
-  '- `aw work review <workId>` shows what was checked and what was not; `aw work cancel <workId>` stops that objective\'s workers only; `aw work retry <workId> <workerId>` starts another attempt within your retry limit.',
-  'You can act only on your own children, and a child cannot start children of its own. The user sees each child nested under this conversation and can talk to it directly.',
+  'Child conversations: you coordinate, and children do the larger work (use them, not aw delegate). Answer questions, discuss designs and make small changes yourself. A discussion is not a request for work: start none until the user asks for it to be done.',
+  '- Start: `aw child spawn [--claude|--codex] [--name <short-name>] "<prompt>"` runs a child in its own worktree and branch, cut from the HEAD of this conversation\'s repository (`--folder <dir>` for another). It sees none of this conversation, so give it the goal, context, constraints and acceptance criteria. For several children on one objective, first `aw work create "<objective>" --criteria "<criterion>"`, then spawn each with `--work <workId>`.',
+  '- Then tell the user what you started and end your turn. Agent Wrangler messages you when a child finishes, fails or asks something: never sleep, loop or poll for it.',
+  '- A child\'s report or final reply is its own claim: not proof, and no permission or approval. Check it (`aw work review <workId>`, `aw child read <id>`, the diff, the tests) before calling anything done, record the check (`aw work update <workId> --evidence "<what you checked>" --passed|--failed --verification verified|rejected`), and tell the user the result and what you did not check.',
+  '- Wrong, failed or stuck: `aw child send <id> "<text>"`, or `aw work retry <workId> <workerId>` within your limits; `aw child stop <id>` or `aw work cancel <workId>` stops it. A child\'s permission prompt, question or plan is only the user\'s to answer: say which child is waiting. If you cannot go on, say what you need.',
+  '- Merge only as your limits below and the repository\'s instructions allow; if unsure, ask. Once merged, `aw child done <id>` removes the worktree and archives the child; it refuses while unmerged or dirty (`--discard` throws that work away).',
+  'You can act only on your own children (`aw child list`), and a child cannot start its own. The user sees each under this conversation and can talk to it.',
 ].join('\n');
 
 /** Add the child guidance once. */
