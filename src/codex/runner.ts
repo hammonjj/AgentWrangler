@@ -818,9 +818,11 @@ export class CodexRunner extends SessionViewBase implements SessionHandle {
     return undefined;
   }
   private add(block: ConvBlock): void {
-    this.blocks.push(block);
+    // Says when it was, as a rollout's blocks do: a work card sits after the turn it was filed in (#253).
+    const timed = { ts: new Date().toISOString(), ...block } as ConvBlock;
+    this.blocks.push(timed);
     this.lastActivityAt = Date.now();
-    this.emitAppend([block]);
+    this.emitAppend([timed]);
   }
   /** Patch the stored block too, so `snapshot()` and `blocks` show what the pane shows. */
   private emitPatchAndStore(patch: { id: string; block: Partial<ConvBlock> }): void {

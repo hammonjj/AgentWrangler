@@ -12,6 +12,7 @@ import type { ImageAttachment } from '../shared/conversation';
 import type { AgentMemoryPaneView, DurableAgentView } from '../shared/durableAgents';
 import type { AgentSession } from '../shared/model';
 import type { ProjectView } from '../shared/projectViews';
+import type { WorkCardsData } from '../shared/workCards';
 import type { WorkerDetail, WorkerDetailPart, WorkPanelData } from '../shared/workPanel';
 import type { ChildRowInfo } from '../shared/childConversations';
 
@@ -65,5 +66,8 @@ export interface AgentConversations {
   headerFor?(key: string): AgentHeaderView | undefined;
   /** The user's controls over worker updates (#247). */
   wake?(agentId: string, op: WakeOp): void;
+  /** The work cards and activity of an agent's conversation (#253), by session key or draft key. */
+  workCardsFor?(key: string): WorkCardsData | undefined;
+  onDidChangeWork?(listener: () => void): Disposable;
   onDidChange(listener: () => void): Disposable;
 }

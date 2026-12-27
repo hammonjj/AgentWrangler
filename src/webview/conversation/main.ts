@@ -60,6 +60,7 @@ import { CONV_NARROW_PX, isNarrowWidth } from '../../shared/phoneLayout';
 import { announceConversation } from '../common/shellBus';
 import { createMemoryStrip } from './agentMemory';
 import { createAgentHeader } from './agentHeader';
+import { createWorkCards } from './workCards';
 import type { AgentHeaderView } from '../../shared/agentHeader';
 import { agentIdOfDraftKey } from '../../shared/durableAgents';
 import { createHandoffCard } from './handoff';
@@ -122,6 +123,7 @@ app.innerHTML = `
 <div id="taskStrip" hidden></div>
 <div id="delegated" class="delegated" hidden></div>
 <div id="agentMemory" hidden></div>
+<div id="workActivity" hidden></div>
 <div id="banner" hidden></div>
 <section id="handoff" class="handoff" aria-label="Handoff: what the last turn did" hidden></section>
 <form id="findbar"><input id="find" type="search" placeholder="Find in conversation" aria-label="Find in conversation"><button>Find</button><button type="button" id="clearfind">Clear</button></form>
@@ -984,6 +986,21 @@ findInput.addEventListener('keydown', (e) => {
   }
 });
 
+// ---- work cards (#253) ----
+
+/** A live overlay between the transcript's nodes; the blocks themselves are never touched. */
+const workCards = createWorkCards({
+  strip: document.getElementById('workActivity')!,
+  blocks: blocksEl,
+  scroller,
+  blockAt: (id) => {
+    const b = blockState.get(id);
+    return b ? { at: blockTime(b), user: b.kind === 'user' } : undefined;
+  },
+  following: () => stick,
+  follow: () => scrollToBottom(),
+});
+
 // ---- list maintenance ----
 
 /** Take a top-level block (and anything nested in it) out of the DOM and the maps; "Load earlier" brings it back. */
@@ -1044,6 +1061,7 @@ function appendBlocks(blocks: ConvBlock[]): void {
     dropBlockNode(first);
   }
   if (!stick && blocksEl.children.length > MAX_BLOCK_NODES_SCROLLED) trimAboveView();
+  workCards.place();
   // An arriving ask is the one block the bottom of the view is the wrong place
   // to land on: a plan or a multi-part question is usually taller than the
   // pane, so scrolling to the end of the conversation means scrolling past the
@@ -1470,6 +1488,8 @@ function setAgentHeader(next: AgentHeaderView | undefined): void {
   // Only for the current conversation does the header speak for the session's own status.
   app.classList.toggle('agent-chat', next?.shown === 'current');
   agentHeader.set(next);
+  // Work filed after an earlier conversation ended has no place in it.
+  workCards.setCurrent(next?.shown !== 'earlier');
   setSendTitle();
   syncTurn();
 }
@@ -3314,6 +3334,7 @@ vscodeApi.onMessage((body) => {
         notch.hidden = !m.more;
         scroller.scrollTop += scroller.scrollHeight - height;
         stick = false;
+        workCards.place();
       }
       break;
     }
@@ -3384,6 +3405,7 @@ vscodeApi.onMessage((body) => {
       nodes.clear();
       blockState.clear();
       expanded.clear();
+      workCards.reset();
       blocksEl.innerHTML = '';
       currentWork = undefined;
       notch.hidden = !m.truncated;
@@ -3467,6 +3489,9 @@ vscodeApi.onMessage((body) => {
       break;
     case 'agentHeader':
       setAgentHeader(m.header);
+      break;
+    case 'workCards':
+      workCards.set(m.data);
       break;
     case 'linked':
       // Beside the transcript, never into it (H1): nothing already drawn is touched.

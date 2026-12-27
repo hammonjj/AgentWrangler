@@ -103,6 +103,8 @@ export interface ConversationShortcuts {
 const PENDING_KEY_LOG_MS = 30_000;
 /** A pane bound to nothing, waiting this long after the first scan, is told its conversation is gone (#244). */
 export const MISSING_KEY_MS = 10_000;
+/** Work record changes this close together reach the pane as one message (#253). */
+export const WORK_CARDS_BATCH_MS = 300;
 
 /**
  * The task strip above the conversation (#34), behind an interface so the pane
@@ -221,7 +223,38 @@ export class ConversationHost {
     // the user every time a task ticks.
     if (this.tasks) this.subs.push(this.tasks.onDidChange(() => this.pushTask()));
     // An agent's memory changing, or this conversation being assigned to one, moves the strip (#180).
-    if (this.agents) this.subs.push(this.agents.onDidChange(() => this.pushMemory()));
+    if (this.agents) {
+      this.subs.push(
+        this.agents.onDidChange(() => {
+          this.pushMemory();
+          this.scheduleWorkCards();
+        }),
+      );
+      const work = this.agents.onDidChangeWork?.(() => this.scheduleWorkCards());
+      if (work) this.subs.push(work);
+    }
+  }
+
+  private lastWorkCards?: string;
+  private workTimer?: ReturnType<typeof setTimeout>;
+  /** A burst of record changes is one message (#253). */
+  private scheduleWorkCards(): void {
+    if (!this.agents?.workCardsFor || this.workTimer) return;
+    this.workTimer = setTimeout(() => {
+      this.workTimer = undefined;
+      this.pushWorkCards();
+    }, WORK_CARDS_BATCH_MS);
+    this.workTimer.unref?.();
+  }
+
+  private pushWorkCards(): void {
+    if (!this.ready) return;
+    const key = this.session?.key;
+    const data = key ? this.agents?.workCardsFor?.(key) : undefined;
+    const sig = data ? JSON.stringify(data) : undefined;
+    if (sig === this.lastWorkCards) return;
+    this.lastWorkCards = sig;
+    this.post({ type: 'workCards', ...(data ? { data } : {}) });
   }
 
   /** The memory of the agent this conversation belongs to, if any. */
@@ -507,6 +540,7 @@ export class ConversationHost {
     // A pane closed mid-recording must not leave the microphone open, or a
     // transcription running for a composer that no longer exists.
     this.cancelDictation();
+    clearTimeout(this.workTimer);
     this.disposeSource();
     for (const s of this.subs) s.dispose();
     this.subs = [];
@@ -617,6 +651,9 @@ export class ConversationHost {
     this.lastMemory = JSON.stringify(memory ?? null);
     this.lastResumes = session.provider === 'codex' ? this.agents?.resumesOnType('codex', session.sessionId) === true : undefined;
     this.post({ type: 'delegationOffer', offer: this.suggestion.offer });
+    // `init` cleared the pane's cards, whatever they were.
+    this.lastWorkCards = undefined;
+    this.pushWorkCards();
     // A fresh pane (or a switch) has drawn no chips yet: send them whatever they were.
     this.lastShortcuts = undefined;
     void this.pushShortcuts();

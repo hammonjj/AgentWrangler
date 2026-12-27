@@ -22,6 +22,7 @@ import type { UsageState } from './usage';
 import type { AgentMemoryPaneView, DurableAgentInput, DurableAgentView } from './durableAgents';
 import type { MemoryOp } from './agentMemory';
 import type { AgentHeaderView } from './agentHeader';
+import type { WorkCardsData } from './workCards';
 import type { ProjectView } from './projectViews';
 import type { WorkerActionResult, WorkerActionSpec, WorkReview } from './workSteering';
 import type { WorkerDetail, WorkerDetailPart, WorkPanelData } from './workPanel';
@@ -336,6 +337,8 @@ export type HostToConversation =
     }
   /** The header changed, or the conversation stopped being an agent's (`header` absent). */
   | { type: 'agentHeader'; header?: AgentHeaderView }
+  /** The agent's work cards and activity (#253); `data` absent: not an agent's conversation. */
+  | { type: 'workCards'; data?: WorkCardsData }
   /** The agent's memory or proposals changed, or the conversation stopped belonging to one (`memory` absent). */
   | { type: 'agentMemory'; memory?: AgentMemoryPaneView }
   /** A memory change from this pane was carried out, or refused (`error`). */

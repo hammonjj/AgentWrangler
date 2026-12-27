@@ -21,6 +21,7 @@ import type { KeyValueStorage } from '../core/keyValueStorage';
 import type { LaunchDefaults } from '../core/launchDefaults';
 import type { WorkStore } from '../core/workStore';
 import type { WorkPanelSource } from './workPanel';
+import type { WorkCardsSource } from './workCards';
 import { createProjectWorkspaces } from './projectWorkspaces';
 import type { SessionExecutors } from '../core/session/sessionExecutors';
 import type { SessionHandle } from '../core/session/sessionHandle';
@@ -77,6 +78,8 @@ export interface DurableAgentDeps {
   workStore?: Pick<WorkStore, 'list' | 'onDidChange'>;
   /** The work panel's projection and inspector (#248). */
   workPanel?: WorkPanelSource;
+  /** The work cards beside an agent's conversation (#253). */
+  workCards?: WorkCardsSource;
   /** A session was assigned to an agent or taken off one, by hand (#201's attention records). */
   assigned?(sessionKey: string, assigned: boolean): void;
   /** What is waiting to be told to each agent (#247), for its conversation's header. */
@@ -418,6 +421,16 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       };
     },
     ...(deps.wake ? { wake: (id: string, op: WakeOp) => deps.wake!.control(id, op) } : {}),
+    ...(deps.workCards
+      ? {
+          workCardsFor(key: string) {
+            const agent = agentOfKey(key);
+            return agent ? deps.workCards!(agent.id, agent.name) : undefined;
+          },
+          // The journal is written before the records announce a change (`WorkStore.onApply`).
+          onDidChangeWork: (listener: () => void) => deps.workStore?.onDidChange(() => listener()) ?? { dispose() {} },
+        }
+      : {}),
     onDidChange: (listener) => {
       const list = [agents.onDidChange(listener), ...(deps.wake ? [deps.wake.onDidChange(listener)] : [])];
       return { dispose: () => list.forEach((s) => s.dispose()) };
