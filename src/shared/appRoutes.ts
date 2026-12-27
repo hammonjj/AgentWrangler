@@ -333,6 +333,13 @@ export function initialRouterState(): RouterState {
   return { route: { kind: 'sessions' } };
 }
 
+/** The conversation pane is showing this agent's current conversation, as last listed. */
+function stillShown(state: RouterState, agentId: string): boolean {
+  if (state.shownAgent !== agentId || !state.shownKey) return false;
+  const agent = state.projects?.flatMap((p) => p.agents).find((a) => a.id === agentId);
+  return !!agent && agent.currentKey === state.shownKey;
+}
+
 /**
  * Go to `route`: say which pane needs pointing where, and write the URL if
  * `history` says to. `focus` moves focus to the new route's heading when the
@@ -348,8 +355,9 @@ function apply(state: RouterState, route: AppRoute, history: 'push' | 'replace' 
   if (route.kind === 'projects') {
     const was = state.route.kind === 'projects' ? state.route.agentId : undefined;
     // Entering an agent's route (a fresh page too, whose route this already is) asks for its
-    // conversation; a repaint of the same one does not.
-    if (route.agentId && (route.agentId !== was || history === 'none')) {
+    // conversation; a repaint of the same one does not. Nor does coming back while the pane still
+    // shows that conversation: asking again would redraw it and lose the reader's place (#254).
+    if (route.agentId && (route.agentId !== was || history === 'none') && !stillShown(state, route.agentId)) {
       effects.push({ type: 'openAgent', id: route.agentId });
       next.navigated = false;
       next.requestedKey = undefined;

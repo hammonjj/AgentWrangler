@@ -500,6 +500,16 @@ done to it now, and four independent outcomes: `failed`, `partial`, `verified`, 
 | Control socket | `work.act {ref, spec, requestId?, expectedVersion?}`, `work.review {ref}` (owner, or the owning agent) |
 | `aw` | `aw work review\|send\|stop\|cancel\|retry\|done` |
 
+## Phone workspace (#254)
+
+| What | Decision |
+|---|---|
+| Bottom bar | Chat / Work / Inbox / Projects, on every one-pane touch screen; hidden while the keyboard is up. Other routes are in the header's ☰ menu |
+| Work | The work panel over the screen, above the bar. It is a `history.state` entry (`awSheet`), not a route, so Back closes it and no link changes |
+| Freshness | A phone's conversation surface now keeps the table subscribed (`aw-needs-table`), so the bar's counts are current. Deltas (#246) keep it small |
+| Place | An agent's conversation is not reopened while the pane still shows it; the transcript and each list keep their scroll |
+| Desktop | Unchanged, except that *Work* opened over a narrow window now closes with Back too |
+
 ## Deliberately left out
 
 - Persistence, control methods, CLI, UI and any change to how children run.

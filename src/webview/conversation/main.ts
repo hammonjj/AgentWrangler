@@ -225,6 +225,23 @@ new ResizeObserver(() => {
   if (!composerWrite.hidden) autoGrow();
 }).observe(app);
 
+// ---- keeping the reader's place while the pane is off screen (#254) ----
+// A phone shows one pane at a time: the transcript is hidden, not gone, and a hidden scroller
+// forgets where it was. What arrives meanwhile is followed only if the reader was at the end.
+let keptTop = 0;
+let shownBefore = false;
+new ResizeObserver(() => {
+  const shown = scroller.clientHeight > 0;
+  if (shown && !shownBefore) {
+    if (stick) scrollToBottom();
+    else scroller.scrollTop = keptTop;
+  }
+  shownBefore = shown;
+}).observe(scroller);
+scroller.addEventListener('scroll', () => {
+  if (scroller.clientHeight > 0 && shownBefore) keptTop = scroller.scrollTop;
+});
+
 /** Block id → its node, so a patch updates in place instead of re-rendering. */
 const nodes = new Map<string, HTMLElement>();
 /** Latest state of each block, since a patch is partial. */

@@ -19,14 +19,19 @@ import {
 } from '../src/shared/inboxSwipe';
 import {
   NOTICE_ECHO_MS,
+  PHONE_MENU_ROUTES,
   PHONE_TABS,
+  chatTarget,
   currentPhoneTab,
   escGoesBack,
   inboxTabLabel,
+  isChatRoute,
   isNoticeEcho,
   noticeLanding,
   phoneTabsShown,
   revealPlan,
+  workTabName,
+  workTarget,
 } from '../src/shared/phoneShell';
 import { inboxGroupOfSession } from '../src/shared/inbox';
 import { readMenuItems, rowMenuSize, ROW_MENU_WIDTH, ROW_MENU_WIDTH_TOUCH, type RowMenuItem } from '../src/shared/rowMenu';
@@ -143,27 +148,58 @@ describe('what a swipe and its undo send', () => {
 });
 
 describe('the bottom bar', () => {
-  it('is Inbox · N, All, Agents, Jobs, More', () => {
-    expect(PHONE_TABS).toEqual(['inbox', 'sessions', 'agents', 'jobs', 'more']);
+  it('is Chat, Work, Inbox · N, Projects', () => {
+    expect(PHONE_TABS).toEqual(['chat', 'work', 'inbox', 'projects']);
     expect(inboxTabLabel(0)).toBe('Inbox');
     expect(inboxTabLabel(5)).toBe('Inbox · 5');
     expect(inboxTabLabel(12)).toBe('Inbox · 12'); // the nav badge's number (inboxBadgeText)
   });
 
-  it('lights the view a conversation came from, and More for the rest', () => {
-    expect(currentPhoneTab({ kind: 'inbox' }, 'inbox')).toBe('inbox');
-    expect(currentPhoneTab({ kind: 'conversation', key: 'claude:a' }, 'inbox')).toBe('inbox');
-    expect(currentPhoneTab({ kind: 'conversation', key: 'claude:a' }, undefined)).toBe('sessions');
-    expect(currentPhoneTab({ kind: 'agents' }, 'agents')).toBe('agents');
-    expect(currentPhoneTab({ kind: 'jobs' }, 'jobs')).toBe('jobs');
-    expect(currentPhoneTab({ kind: 'missions' }, undefined)).toBe('more');
-    expect(currentPhoneTab({ kind: 'preferences' }, 'inbox')).toBe('more');
+  it('keeps every other route reachable from the header menu', () => {
+    expect(PHONE_MENU_ROUTES).toEqual(['sessions', 'agents', 'jobs', 'skills', 'preferences']);
   });
 
-  it('gives a conversation its room', () => {
+  it('lights Chat for any conversation, Work over it, and nothing for a menu route', () => {
+    expect(currentPhoneTab({ kind: 'inbox' }, false)).toBe('inbox');
+    expect(currentPhoneTab({ kind: 'conversation', key: 'claude:a' }, false)).toBe('chat');
+    expect(currentPhoneTab({ kind: 'projects', projectId: 'p', agentId: 'a' }, false)).toBe('chat');
+    expect(currentPhoneTab({ kind: 'projects', projectId: 'p' }, false)).toBe('projects');
+    expect(currentPhoneTab({ kind: 'projects', projectId: 'p', agentId: 'a' }, true)).toBe('work');
+    for (const kind of ['sessions', 'agents', 'jobs', 'skills', 'preferences'] as const) expect(currentPhoneTab({ kind }, false)).toBeUndefined();
+  });
+
+  it('is on every one-pane screen, a conversation included', () => {
     expect(phoneTabsShown('table')).toBe(true);
     expect(phoneTabsShown('page')).toBe(true);
-    expect(phoneTabsShown('conversation')).toBe(false);
+    expect(phoneTabsShown('conversation')).toBe(true);
+    expect(phoneTabsShown('split')).toBe(false);
+  });
+
+  it('Chat goes back to the last conversation, else the last project', () => {
+    const project = { kind: 'projects', projectId: 'p', agentId: 'a' } as const;
+    const worker = { kind: 'conversation', key: 'claude:w' } as const;
+    expect(chatTarget(worker, project)).toEqual(worker);
+    expect(chatTarget(undefined, project)).toEqual(project);
+    expect(chatTarget({ kind: 'inbox' }, project)).toEqual(project);
+    expect(chatTarget(undefined, { kind: 'projects' })).toEqual({ kind: 'projects' });
+    expect(isChatRoute({ kind: 'conversation' })).toBe(false);
+  });
+
+  it('Work lies over a chat that has a project, else goes to the last project', () => {
+    const project = { kind: 'projects', projectId: 'p', agentId: 'a' } as const;
+    const worker = { kind: 'conversation', key: 'claude:w' } as const;
+    expect(workTarget(project, true, { kind: 'projects' })).toEqual(project);
+    expect(workTarget(worker, true, project)).toEqual(worker);
+    expect(workTarget(worker, false, project)).toEqual(project);
+    expect(workTarget({ kind: 'inbox' }, false, project)).toEqual(project);
+    expect(workTarget({ kind: 'projects' }, true, { kind: 'projects' })).toBeUndefined();
+  });
+
+  it('says what the Work number means', () => {
+    expect(workTabName(undefined)).toBe('Work');
+    expect(workTabName({ needsYou: 1, runningWorkers: 3, unknownWorkers: 0 })).toBe('Work, 1 needs you');
+    expect(workTabName({ needsYou: 0, runningWorkers: 1, unknownWorkers: 1 })).toBe('Work, 2 workers running');
+    expect(workTabName({ needsYou: 0, runningWorkers: 0, unknownWorkers: 0 })).toBe('Work');
   });
 });
 

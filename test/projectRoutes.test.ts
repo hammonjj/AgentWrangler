@@ -84,9 +84,27 @@ describe('project routes in the URL (#240)', () => {
     expect(tableShownForClasses(classes('aw-surface-conversation', NEEDS_TABLE_CLASS))).toBe(true);
   });
 
-  it('adds no phone tab: project routes are under More', () => {
-    expect(PHONE_TABS).toEqual(['inbox', 'sessions', 'agents', 'jobs', 'more']);
-    expect(currentPhoneTab(at('p-1', 'a'), 'projects')).toBe('more');
+  it('has a phone tab of its own, and its chat is under Chat (#254)', () => {
+    expect(PHONE_TABS).toContain('projects');
+    expect(currentPhoneTab(at('p-1'), false)).toBe('projects');
+    expect(currentPhoneTab(at('p-1', 'a'), false)).toBe('chat');
+  });
+
+  it('does not reopen the agent whose conversation the pane still shows (#254)', () => {
+    const list: RouterInput = { type: 'projects', projects: [project('p-1', [agent('a', 'claude:1')], 'a')] };
+    const shown = run([
+      { type: 'start', route: at('p-1', 'a') },
+      list,
+      { type: 'conversationShown', key: 'claude:1', agentId: 'a' },
+      { type: 'go', route: { kind: 'inbox' } },
+    ]);
+    expect(opens(run([{ type: 'go', route: at('p-1', 'a') }], shown.state).effects)).toEqual([]);
+    // The agent continues another conversation now: it is asked for.
+    const moved = run([{ type: 'projects', projects: [project('p-1', [agent('a', 'claude:2')], 'a')] }, { type: 'go', route: at('p-1', 'a') }], shown.state);
+    expect(opens(moved.effects)).toEqual([{ type: 'openAgent', id: 'a' }]);
+    // The pane was pointed at something else meanwhile: it is asked for.
+    const elsewhere = run([{ type: 'conversationShown', key: 'claude:other' }, { type: 'go', route: at('p-1', 'a') }], shown.state);
+    expect(opens(elsewhere.effects)).toEqual([{ type: 'openAgent', id: 'a' }]);
   });
 });
 

@@ -6,27 +6,55 @@
  *
  * No Node and no DOM (`src/shared`).
  */
-import type { AppRoute, HomeRoute, ShellLayout, ShellSurface, TableRouteView } from './appRoutes';
+import type { AppRoute, HomeRoute, ShellLayout, ShellSurface } from './appRoutes';
 import type { InboxGroup } from './inbox';
 import { inboxBadgeText } from './tabAttention';
 
 // ---- the bottom bar ----
 
-/** The bottom bar's tabs, left to right (§6.1): Inbox · N, All, Agents, More. */
-export type PhoneTab = 'inbox' | 'sessions' | 'agents' | 'jobs' | 'more';
-export const PHONE_TABS: readonly PhoneTab[] = ['inbox', 'sessions', 'agents', 'jobs', 'more'];
+/** The bottom bar's tabs, left to right (#254): Chat, Work, Inbox · N, Projects. */
+export type PhoneTab = 'chat' | 'work' | 'inbox' | 'projects';
+export const PHONE_TABS: readonly PhoneTab[] = ['chat', 'work', 'inbox', 'projects'];
 
-/** The routes *More* holds: everything the bar has no tab for. */
-export type MoreRoute = 'projects' | 'skills' | 'missions' | 'preferences';
+/** The routes the bar has no tab for, in the header's menu, so they stay reachable (#254). */
+export const PHONE_MENU_ROUTES = ['sessions', 'agents', 'jobs', 'skills', 'preferences'] as const;
 
 /**
- * Which tab is lit for what is on screen. A conversation belongs to the view that opened it,
- * as in the top bar; Jobs, Missions and the pages are under *More*.
+ * Which tab is lit for what is on screen; none for the menu's routes and pages. `workOpen`: the
+ * project's work is over the screen.
  */
-export function currentPhoneTab(route: AppRoute, tableView: TableRouteView | undefined): PhoneTab {
-  const kind = route.kind === 'conversation' ? (tableView ?? 'sessions') : route.kind;
-  if (kind === 'inbox' || kind === 'sessions' || kind === 'agents' || kind === 'jobs') return kind;
-  return 'more';
+export function currentPhoneTab(route: AppRoute, workOpen: boolean): PhoneTab | undefined {
+  if (workOpen) return 'work';
+  if (route.kind === 'conversation') return 'chat';
+  if (route.kind === 'projects') return route.agentId ? 'chat' : 'projects';
+  return route.kind === 'inbox' ? 'inbox' : undefined;
+}
+
+/** A route with a conversation on screen: what *Chat* comes back to. */
+export function isChatRoute(route: AppRoute): boolean {
+  return route.kind === 'conversation' ? !!route.key : route.kind === 'projects' && !!route.agentId;
+}
+
+/** Where *Chat* goes: the conversation last on screen, else the project last open, else the list. */
+export function chatTarget(lastChat: AppRoute | undefined, lastProject: AppRoute): AppRoute {
+  return lastChat && isChatRoute(lastChat) ? lastChat : lastProject;
+}
+
+/**
+ * The route *Work* lies over: the one on screen when it already has a project's work beside it,
+ * else the project last open. Undefined: no project has been chosen yet.
+ */
+export function workTarget(route: AppRoute, projectBeside: boolean, lastProject: AppRoute): AppRoute | undefined {
+  if (projectBeside && (route.kind === 'conversation' || (route.kind === 'projects' && !!route.projectId))) return route;
+  return lastProject.kind === 'projects' && lastProject.projectId ? lastProject : undefined;
+}
+
+/** What a screen reader hears for the *Work* tab, whose label carries only a number. */
+export function workTabName(counts: { needsYou: number; runningWorkers: number; unknownWorkers: number } | undefined): string {
+  if (!counts) return 'Work';
+  if (counts.needsYou) return `Work, ${counts.needsYou} need${counts.needsYou === 1 ? 's' : ''} you`;
+  const busy = counts.runningWorkers + counts.unknownWorkers;
+  return busy ? `Work, ${busy} worker${busy === 1 ? '' : 's'} running` : 'Work';
 }
 
 /** `Inbox · 5`, or `Inbox` with nothing waiting (the count is the tab title's, D1). */
@@ -35,9 +63,12 @@ export function inboxTabLabel(count: number): string {
   return n ? `Inbox · ${n}` : 'Inbox';
 }
 
-/** The bar shows on a table screen only: a conversation needs the room for its composer. */
+/**
+ * The bar is on every one-pane screen, a conversation's too (#254). The stylesheet hides it while
+ * the on-screen keyboard is up: the composer needs the room.
+ */
 export function phoneTabsShown(surface: ShellSurface): boolean {
-  return surface === 'table' || surface === 'page';
+  return surface !== 'split';
 }
 
 // ---- a tapped notification ----

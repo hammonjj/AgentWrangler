@@ -61,15 +61,28 @@
   z-index: 30;
   box-shadow: -4px 0 16px var(--vscode-widget-shadow);
 }
-/* One pane at a time: the whole screen. *Close* goes back; the bottom bar is not changed (#254). */
+/*
+ * One pane at a time: the visible screen above the bottom bar, which stays usable (#254). The
+ * visual viewport's top and height, so a message to a worker is not typed under the keyboard.
+ */
 body.aw-surface-table .aw-work.wp-overlay,
 body.aw-surface-conversation .aw-work.wp-overlay {
   position: fixed;
+  box-sizing: border-box;
+  top: var(--aw-vv-top, 0px);
+  bottom: auto;
+  height: calc(var(--aw-vv-h, 100dvh) - var(--aw-tabs-h, 0px));
   left: 0;
   width: auto;
   border-left: none;
   /* Clear of the freshness badge at the top of the screen. */
   padding-top: calc(env(safe-area-inset-top) + 12px);
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+}
+/* No bottom bar below it: keep clear of the home indicator. */
+body:not(.aw-phone).aw-surface-table .aw-work.wp-overlay,
+body:not(.aw-phone).aw-surface-conversation .aw-work.wp-overlay {
   padding-bottom: env(safe-area-inset-bottom);
 }
 

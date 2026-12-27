@@ -3005,3 +3005,108 @@ body.aw-stale-conversation #convApp .wc-head::after {
   content: 'Not confirmed current';
   color: var(--aw-blocked);
 }
+
+/*
+ * ---- a phone (#254) ----
+ *
+ * `aw-phone` is the shell's: one pane at a time under a finger, with a bar above and a bar below
+ * (320×640 leaves about 500px). What is left goes to the transcript.
+ */
+
+/* The bar says which project and the header which agent: the session's title row goes. *Find* is in
+   the header's History panel. */
+body.aw-phone #convApp:has(> #agentHdr:not([hidden])):not(:has(#convRateLimit:not([hidden]))) > #hdr {
+  display: none;
+}
+/* Any other conversation: status, title and *Find* on one line. */
+body.aw-phone #convApp.narrow:not(:has(#convRateLimit:not([hidden]))) > #hdr { flex-wrap: nowrap; }
+body.aw-phone #convApp.narrow:not(:has(#convRateLimit:not([hidden]))) > #hdr > #ttl {
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.aw-phone #convApp #agentHdr {
+  gap: 0;
+  padding: 4px 8px 2px;
+}
+/* One row: who, whether they can talk, New, History. */
+body.aw-phone #convApp .agh-top {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px 6px;
+}
+body.aw-phone #convApp .agh-grow { display: none; }
+body.aw-phone #convApp .agh-name { grid-area: 1 / 1; }
+body.aw-phone #convApp .agh-state { grid-area: 1 / 2; justify-self: start; max-width: 100%; }
+body.aw-phone #convApp .agh-top [data-fk='new'] { grid-area: 1 / 3; }
+body.aw-phone #convApp .agh-top [data-fk='history'] { grid-area: 1 / 4; }
+body.aw-phone #convApp.touch #agentHdr .hdrbtn { min-height: 44px; }
+body.aw-phone #convApp .agh-history .agh-wake { justify-content: flex-start; }
+/* The decision strip: one line of what is running and waiting. */
+body.aw-phone #convApp .agh-project { display: none; }
+body.aw-phone #convApp .agh-work {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.aw-phone #convApp #agentMemory,
+body.aw-phone #convApp #workActivity {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+/* A finished turn's card folded: its headline and *Mark reviewed* share a row. */
+body.aw-phone #convApp.narrow .handoff.folded {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 2px 8px;
+}
+body.aw-phone #convApp.narrow .handoff.folded > .handoff-head { flex: 1 1 8em; }
+body.aw-phone #convApp.narrow .handoff.folded > .handoff-actions { flex: 0 0 auto; }
+body.aw-phone #convApp.narrow .handoff.folded .handoff-actions > .primary { flex: 0 0 auto; }
+/* An empty composer is one row; with something typed it is the box it always was. */
+body.aw-phone #convApp.narrow #composerInput:has(#msg:placeholder-shown:not(:focus)):has(#attachments[hidden]):has(#dictation[hidden]) {
+  flex-direction: row;
+  align-items: center;
+}
+body.aw-phone #convApp.narrow #composerInput:has(#msg:placeholder-shown:not(:focus)):has(#attachments[hidden]):has(#dictation[hidden]) #composerActions .grow {
+  display: none;
+}
+body.aw-phone #convApp.narrow #composerInput:has(#msg:placeholder-shown:not(:focus)):has(#attachments[hidden]):has(#dictation[hidden]) #msg {
+  flex-basis: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+body.aw-phone #convApp.narrow #composerActions .askbtn { padding: 0 14px; }
+/* With the keyboard up: the agent's row, the transcript and the box. The mode stays in reach by
+   closing the keyboard; a queued message keeps its row. */
+body.aw-phone.aw-kbd #convApp :is(#workActivity, .agh-sub, .agh-wake),
+body.aw-phone.aw-kbd #convApp #composerBar:not(:has(#queued:not([hidden]))) {
+  display: none;
+}
+/* A phone on its side, split or not: too short for the strips above the transcript. */
+@media (max-height: 500px) and (pointer: coarse) {
+  #convApp :is(#agentMemory, #workActivity, #handoff, #taskStrip, #delegated, .agh-sub, .keys),
+  #convApp:has(> #agentHdr:not([hidden])) > #hdr {
+    display: none;
+  }
+  #convApp #agentHdr {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  /* *Find* opens from its button, as on a narrow pane. */
+  #convApp #findbar:not(.open) { display: none; }
+  #convApp #findtoggle { display: inline-flex; align-items: center; justify-content: center; }
+  /* The composer is one row; the mode comes back upright. */
+  #convApp #composerBar:not(:has(#queued:not([hidden]))),
+  #convApp #composerActions .grow { display: none; }
+  #convApp #composer { padding-top: 4px; padding-bottom: 4px; }
+  #convApp #composerInput:has(#attachments[hidden]):has(#dictation[hidden]) {
+    flex-direction: row;
+    align-items: center;
+  }
+  #convApp #composerInput:has(#attachments[hidden]):has(#dictation[hidden]) #msg { flex-basis: 0; }
+}

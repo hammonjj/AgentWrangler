@@ -487,7 +487,9 @@ function flushResumeReports(): void {
 }
 
 function surfaceNow(): ResumeSurface {
-  if (typeof document === 'undefined' || !document.body?.classList || tableShownForClasses(document.body.classList)) return 'table';
+  if (typeof document === 'undefined' || !document.body?.classList) return 'table';
+  // A phone's conversation still has the table sent (#254): the surface is what is on screen.
+  if (!document.body.classList.contains('aw-surface-conversation') && tableShownForClasses(document.body.classList)) return 'table';
   return parseRoute(location.hash).kind === 'conversation' ? 'conversation' : 'other';
 }
 
