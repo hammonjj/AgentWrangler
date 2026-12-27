@@ -155,9 +155,20 @@ export const CHILD_CONVERSATION_GUIDANCE = [
   'You can act only on your own children (`aw child list`), and a child cannot start its own. The user sees each under this conversation and can talk to it.',
 ].join('\n');
 
-/** Add the child guidance once. */
-export function withChildGuidance(existing: string): string {
-  return existing.includes(CHILD_CONVERSATION_GUIDANCE) ? existing : `${existing}\n\n${CHILD_CONVERSATION_GUIDANCE}`;
+/**
+ * Added for a Codex agent (#261). Measured on app-server 0.169: its sandbox
+ * (read-only and workspace-write) refuses the control socket with EPERM, so
+ * `aw` works only outside it, which the user approves. Under approval policy
+ * `never` that request is refused outright.
+ */
+export const CODEX_AW_GUIDANCE =
+  'Running aw from Codex: a read-only or workspace-write sandbox blocks the connection to Agent Wrangler. There, run each `aw` command in a command of its own with sandbox_permissions "require_escalated" and a one-line justification; the user approves it in this conversation. Ask that for aw only. If your approval policy is never, or the user declines, do not work around it: tell the user you cannot delegate from this conversation, and that with approval_policy = "on-request" in ~/.codex/config.toml a new conversation can ask them.';
+
+/** Add the child guidance once, with what a Codex conversation needs to run `aw` at all. */
+export function withChildGuidance(existing: string, provider?: 'claude' | 'codex'): string {
+  if (existing.includes(CHILD_CONVERSATION_GUIDANCE)) return existing;
+  const guidance = provider === 'codex' ? `${CHILD_CONVERSATION_GUIDANCE}\n${CODEX_AW_GUIDANCE}` : CHILD_CONVERSATION_GUIDANCE;
+  return `${existing}\n\n${guidance}`;
 }
 
 /**

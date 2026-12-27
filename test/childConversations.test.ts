@@ -17,6 +17,7 @@ import { agentShellRefusal, parseArgs } from '../src/cli/args';
 import { formatChildDone, formatChildList, formatChildSpawn } from '../src/cli/format';
 import {
   CHILD_CONVERSATION_GUIDANCE,
+  CODEX_AW_GUIDANCE,
   childCallerDecision,
   childInstructions,
   childNeedsYou,
@@ -338,6 +339,14 @@ describe('what the conversations are told', () => {
     expect(withChildGuidance(once)).toBe(once);
     expect(once).not.toContain(CONVERSATION_DELEGATION_INSTRUCTIONS);
     expect(CHILD_CONVERSATION_GUIDANCE).toContain('aw child done');
+  });
+
+  it('a Codex agent is also told how to get aw past its sandbox, and a Claude one is not (#261)', () => {
+    const codex = withChildGuidance('You are "PO".', 'codex');
+    expect(codex).toContain(CODEX_AW_GUIDANCE);
+    expect(codex).toContain('require_escalated');
+    expect(withChildGuidance(codex, 'codex')).toBe(codex);
+    expect(withChildGuidance('You are "PO".', 'claude')).not.toContain(CODEX_AW_GUIDANCE);
   });
 
   it('a child is told its branch, that the parent merges, and that it cannot spawn', () => {

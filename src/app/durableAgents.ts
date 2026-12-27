@@ -125,15 +125,15 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
   };
 
   /** Everything a conversation of this agent is told, as of now. Throws when the instructions file cannot be read. */
-  const instructionsFor = (agent: DurableAgent): string => {
+  const instructionsFor = (agent: DurableAgent, provider: string): string => {
     const file = readInstructionsFile(agent);
     if ('error' in file) throw new Error(file.error);
-    return withLimits(agent, file.text);
+    return withLimits(agent, file.text, provider === 'codex' ? 'codex' : 'claude');
   };
 
   /** Durable agents hand work off through child conversations (#198), not `aw delegate`, within their policy (#249). */
-  const withLimits = (agent: DurableAgent, fileText: string | undefined): string => {
-    const text = withChildGuidance(agentInstructions(agent, fileText));
+  const withLimits = (agent: DurableAgent, fileText: string | undefined, provider: 'claude' | 'codex'): string => {
+    const text = withChildGuidance(agentInstructions(agent, fileText), provider);
     const limits = deps.policyInstructions?.(agent.id);
     return limits ? `${text}\n\n${limits}` : text;
   };
@@ -367,7 +367,7 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       if ('error' in file) throw new Error(`${file.error} Your draft was kept.`);
       starting.add(id);
       try {
-        const instructions = withLimits(agent, file.text);
+        const instructions = withLimits(agent, file.text, agent.provider);
         const handle = await sessions.launch(
           launchDefaults.request(agent.provider, cwd, {
             ...(agent.model ? { model: agent.model } : {}),
@@ -444,7 +444,7 @@ export function createDurableAgents(deps: DurableAgentDeps): DurableAgents {
       // Who holds the conversation decides, not who launched it: an assigned
       // session speaks as its new agent, an unassigned one as nobody's (#181).
       const held = agents.holderOf(ref.provider, ref.sessionId);
-      if (held) return instructionsFor(held.agent);
+      if (held) return instructionsFor(held.agent, ref.provider);
       // A child conversation (#198) is told it is one, every time, and never gets the delegation guidance.
       const child = deps.children?.resumeInstructions(origin, ref.provider === 'codex' ? 'codex' : 'claude');
       if (child !== undefined) return child;
