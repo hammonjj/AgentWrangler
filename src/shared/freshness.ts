@@ -74,7 +74,8 @@ export function guardedScope(pane: unknown, body: unknown): FreshScope | undefin
   const action = typeof m.action === 'string' ? m.action : '';
   if (pane === 'dashboard') {
     if (m.type === 'action') return GUARDED_LIVE_ACTIONS.includes(action) ? 'priority' : GUARDED_ENDED_ACTIONS.includes(action) ? 'sessions' : undefined;
-    if (m.type === 'answerQuestion' || m.type === 'pauseAll') return 'priority';
+    // Every worker action (#252), a message too: it was chosen from what the panel showed.
+    if (m.type === 'answerQuestion' || m.type === 'pauseAll' || m.type === 'workAction') return 'priority';
     return m.type === 'mission' || m.type === 'deleteAgent' ? 'sessions' : undefined;
   }
   if (pane !== 'conversation') return undefined;

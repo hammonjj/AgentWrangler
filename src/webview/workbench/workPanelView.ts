@@ -25,6 +25,10 @@ import {
   type WorkerDetail,
   type WorkPanelData,
 } from '../../shared/workPanel';
+import type { WorkerActionResult } from '../../shared/workSteering';
+import { esc, reviewHtml, workerControlsHtml, type PanelConfirm, type PanelReview, type PendingAction } from './workPanelControls';
+
+export { esc };
 
 export interface Inspected {
   workId: string;
@@ -52,10 +56,15 @@ export interface PanelState {
   answered: ReadonlySet<string>;
   /** `<details>` the user opened. */
   open: ReadonlySet<string>;
-}
-
-export function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  /** The work item whose review is open (#252); a worker opened from it goes back to it. */
+  reviewing?: string;
+  /** What the daemon says about the open work: its checks, branches and what is allowed. */
+  review?: PanelReview;
+  confirm?: PanelConfirm;
+  /** Actions sent and not yet answered, by `actionKey`. */
+  pending?: ReadonlyMap<string, PendingAction>;
+  /** The last answer, by `actionKey`. */
+  results?: ReadonlyMap<string, WorkerActionResult>;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -127,6 +136,7 @@ function workCard(state: PanelState, work: PanelWork): string {
     ${decisionsHtml(work.openDecisions)}
     ${work.workers.length ? `<ul class="wp-workers">${work.workers.map((w) => workerRow(state, work, w)).join('')}</ul>` : '<p class="wp-dim">No worker yet.</p>'}
     ${work.checks.length ? details(state, `checks:${work.id}`, plural(work.checks.length, 'check'), `<ul class="wp-checks">${[...work.checks].reverse().map((c) => checkHtml(state, c)).join('')}</ul>`) : '<div class="wp-line wp-dim">No checks recorded.</div>'}
+    <div class="wp-actions"><button type="button" class="wp-btn" data-wp-review="${esc(work.id)}" data-fk="review:${esc(work.id)}">Review${work.closed ? '' : ' or cancel'}</button></div>
   </article>`;
 }
 
@@ -184,7 +194,7 @@ function transcriptHtml(state: PanelState): string {
 }
 
 function inspectorHtml(state: PanelState): string {
-  const back = '<button type="button" class="wp-btn wp-back" data-wp="back" data-fk="back">‹ All work</button>';
+  const back = backButton(state.reviewing ? '‹ Review' : '‹ All work');
   const at = inspectedOf(state);
   if (!at) return `${back}<p class="wp-empty">${state.seen ? 'That worker is no longer listed.' : 'Loading…'}</p>`;
   const { work, worker: w } = at;
@@ -196,6 +206,7 @@ function inspectorHtml(state: PanelState): string {
     <div class="wp-line">${statusHtml(state, w)}</div>
     ${milestoneHtml(state, w)}
     ${promptHtml(state, w)}
+    ${workerControlsHtml(state, work.id, w.workerId)}
     <div class="wp-actions">
       ${w.branch ? `<button type="button" class="wp-btn" data-wp="changes" data-fk="changes">View changes</button>` : ''}
       ${w.key ? conversationLink(w.key, 'Open conversation ↗') : '<span class="wp-dim">No conversation yet.</span>'}
@@ -216,9 +227,19 @@ function inspectorHtml(state: PanelState): string {
     ${transcriptHtml(state)}`;
 }
 
+const backButton = (label: string) => `<button type="button" class="wp-btn wp-back" data-wp="back" data-fk="back">${label}</button>`;
+
+/** The work item under review, while it is still listed. */
+export function reviewedOf(state: PanelState): PanelWork | undefined {
+  return state.data?.items.find((i) => i.id === state.reviewing && i.projectId === state.projectId);
+}
+
 /** The panel's scrolling body. */
 export function panelHtml(state: PanelState): string {
-  return state.inspected ? inspectorHtml(state) : listHtml(state);
+  if (state.inspected) return inspectorHtml(state);
+  if (!state.reviewing) return listHtml(state);
+  const work = reviewedOf(state);
+  return `${backButton('‹ All work')}${work ? reviewHtml(state, work) : '<p class="wp-empty">That work is no longer listed.</p>'}`;
 }
 
 /** How many of the project's workers are busy or waiting, for the button that opens the panel. */
