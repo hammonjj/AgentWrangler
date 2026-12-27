@@ -11,6 +11,7 @@ import type { ImageAttachment } from '../shared/conversation';
 import type { AgentMemoryPaneView, DurableAgentView } from '../shared/durableAgents';
 import type { AgentSession } from '../shared/model';
 import type { ProjectView } from '../shared/projectViews';
+import type { WorkCardsData } from '../shared/workCards';
 import type { WorkerDetail, WorkerDetailPart, WorkPanelData } from '../shared/workPanel';
 import type { ChildRowInfo } from '../shared/childConversations';
 
@@ -62,5 +63,8 @@ export interface AgentConversations {
   resumesOnType(provider: string, sessionId: string): boolean;
   /** The header of an agent's conversation, by its session key or draft key (#245). */
   headerFor?(key: string): AgentHeaderView | undefined;
+  /** The work cards and activity of an agent's conversation (#253), by session key or draft key. */
+  workCardsFor?(key: string): WorkCardsData | undefined;
+  onDidChangeWork?(listener: () => void): Disposable;
   onDidChange(listener: () => void): Disposable;
 }

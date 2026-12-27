@@ -384,6 +384,16 @@ and `spawnKey`. `work.link` puts a child started before records on an item; its 
 where its branch's reflog starts. Raising and answering `review` and `merge` decisions has no
 control method yet. #243 adds `work.report`.
 
+**Work cards** (#253, `shared/workCards.ts`, `app/workCards.ts`, `webview/conversation/workCards.ts`).
+
+| Part | Detail |
+|---|---|
+| Wire | `workCards` on the conversation channel (not the table snapshot, so a phone showing only the chat gets it): the agent's work from the panel's projection, its retried workers and an activity feed. Batched 300 ms, sent only when changed |
+| Placement | A live overlay between transcript nodes, at the end of the turn that was running when the work was filed. No block is changed. Work with no place there (earlier conversation, above the loaded part, archived) is under *Activity* |
+| Report | Derived from the records, no model: evidence, failures, unknowns, what is still open. A worker's report is labelled its claim; `unknown` is never done or failed |
+| Attention | None raised: no notice, badge, focus or provider message. A prompt links to the worker's conversation and the Inbox |
+| Inspect | `requestWorkInspect` (`shellBus`) → `workbench/inspectSeam.ts`, which presses the panel's own controls (`data-wp-inspect`) |
+
 **Work panel** (#248, `shared/workPanel.ts`, `app/workPanel.ts`, `webview/workbench/workPanel*.ts`).
 
 | Part | Detail |

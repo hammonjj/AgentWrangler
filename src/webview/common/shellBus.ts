@@ -116,6 +116,25 @@ const workspaceSelected = topic<WorkspaceSelection>();
 export const announceWorkspaceSelection = (s: WorkspaceSelection): void => workspaceSelected.emit(s);
 export const onWorkspaceSelection = (l: Listener<WorkspaceSelection>): (() => void) => workspaceSelected.on(l);
 
+// ---- one worker in the work panel, from the conversation pane (#253) ----
+
+export interface WorkInspectRequest {
+  workId: string;
+  workerId: string;
+}
+
+let workInspectHandler: ((r: WorkInspectRequest) => Promise<boolean>) | undefined;
+
+/** The workbench: show a worker in the work panel when asked. One handler. */
+export function handleWorkInspect(handler: (r: WorkInspectRequest) => Promise<boolean>): void {
+  workInspectHandler = handler;
+}
+
+/** A work card's *Inspect*. False when there is no panel on this page, or it does not list that worker. */
+export function requestWorkInspect(r: WorkInspectRequest): Promise<boolean> {
+  return workInspectHandler ? workInspectHandler(r) : Promise.resolve(false);
+}
+
 // ---- session actions from the conversation pane (#208) ----
 
 /**

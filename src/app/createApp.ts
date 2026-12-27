@@ -176,6 +176,7 @@ import { adoptActionFor } from '../ui/openTarget';
 import { resumeInTerminal } from '../ui/terminal';
 import { createDurableAgents } from './durableAgents';
 import { createWorkPanelSource } from './workPanel';
+import { createWorkCardsSource } from './workCards';
 import { createChildConversations, type ChildConversations } from './childConversations';
 import { createWorkService, projectRefFor, type WorkService } from './workService';
 import { WorkStore } from '../core/workStore';
@@ -2234,6 +2235,7 @@ export function createApp(host: HostServices): AgentWranglerApp {
       history: workLogs.history,
       pathExists: (p) => fs.existsSync(p),
     }),
+    workCards: createWorkCardsSource({ store: workStore, journal: workJournal }),
     assigned:(key, assigned) => attention.lifecycle(key, assigned ? 'assigned' : 'unassigned', { client: clientOf(currentRequest()) }),
   });
   host.subscribe({ dispose: () => durableAgents.dispose() });

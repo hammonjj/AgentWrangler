@@ -72,6 +72,7 @@ import { trackViewport } from '../common/phone';
 import { mountConnectPage } from './connectPage';
 import { createWorkspaceFrame } from './workspaceCover';
 import { createWorkPanel } from './workPanel';
+import { installInspectSeam } from './inspectSeam';
 import { createModalHost } from './modalHost';
 import { showToast } from './toastHost';
 import { noteOpenCause } from '../common/attentionCause';
@@ -385,6 +386,7 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   const drawCover = createWorkspaceFrame(wb);
   // The work panel (#248). Opened over the panes, it keeps the table coming (`paint`).
   const workPanel = createWorkPanel(wb, () => paint());
+  installInspectSeam();
   let selected = '';
 
   // ---- state ----
