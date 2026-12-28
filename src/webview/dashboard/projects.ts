@@ -44,22 +44,25 @@ function projectHtml(p: ProjectView, selected: WorkspaceSelection): string {
   const counts = countsText(p.counts)
     .map((c) => `<span class="pj-count${c.needsYou ? ' asks' : ''}">${esc(c.text)}</span>`)
     .join('');
+  const countsLine = counts ? `<span class="pj-counts">${counts}</span>` : '';
+  // With one agent the project and the agent are the same thing to the user: one row, the agent's.
+  if (p.agents.length === 1) {
+    const a = p.agents[0];
+    const current = on && (!selected.agentId || selected.agentId === a.id);
+    return `<li class="pj-project${on ? ' selected' : ''}"><div class="pj-agentrow"><a class="pj-agent pj-solo" href="${esc(formatRoute({ kind: 'projects', projectId: p.id, agentId: a.id }))}" data-pj="agent" data-project="${id}" data-id="${esc(a.id)}" data-fk="pja:${id}:${esc(a.id)}"${current ? ' aria-current="page"' : ''} title="${esc(`${p.label}: ${a.role}`)}"><span class="pj-agentname">${esc(a.name)}</span><span class="pj-avail av-${a.availability}">${esc(AVAILABILITY[a.availability])}</span></a></div>${countsLine}</li>`;
+  }
   const agents = p.agents
     .map((a) => {
       const current = on && selected.agentId === a.id;
       const isDefault = p.defaultAgentId === a.id;
-      // Only where there is a choice to store.
-      const pin =
-        p.agents.length > 1
-          ? `<button type="button" class="pj-default${isDefault ? ' on' : ''}" data-pj="default" data-project="${id}" data-id="${esc(a.id)}" data-fk="pjd:${id}:${esc(a.id)}" aria-pressed="${isDefault}" aria-label="${esc(isDefault ? `${a.name} opens with this project` : `Open ${a.name} with this project`)}" title="${esc(isDefault ? 'Opens with this project' : 'Open this agent with the project')}">${isDefault ? '★' : '☆'}</button>`
-          : '';
+      const pin = `<button type="button" class="pj-default${isDefault ? ' on' : ''}" data-pj="default" data-project="${id}" data-id="${esc(a.id)}" data-fk="pjd:${id}:${esc(a.id)}" aria-pressed="${isDefault}" aria-label="${esc(isDefault ? `${a.name} opens with this project` : `Open ${a.name} with this project`)}" title="${esc(isDefault ? 'Opens with this project' : 'Open this agent with the project')}">${isDefault ? '★' : '☆'}</button>`;
       return `<li class="pj-agentrow"><a class="pj-agent" href="${esc(formatRoute({ kind: 'projects', projectId: p.id, agentId: a.id }))}" data-pj="agent" data-project="${id}" data-id="${esc(a.id)}" data-fk="pja:${id}:${esc(a.id)}"${current ? ' aria-current="page"' : ''} title="${esc(`${a.name}: ${a.role}`)}"><span class="pj-agentname">${esc(a.name)}</span><span class="pj-avail av-${a.availability}">${esc(AVAILABILITY[a.availability])}</span></a>${pin}</li>`;
     })
     .join('');
   // One pane at a time there is nothing beside the rail to say so.
-  const ask = on && !selected.agentId && !p.defaultAgentId && p.agents.length > 1 ? '<p class="pj-note">Choose which agent opens here.</p>' : '';
+  const ask = on && !selected.agentId && !p.defaultAgentId && agents ? '<p class="pj-note">Choose which agent opens here.</p>' : '';
   return `<li class="pj-project${on ? ' selected' : ''}">
-${ask}<a class="pj-name" href="${esc(projectHref(p))}" data-pj="project" data-fk="pj:${id}"${on && !selected.agentId ? ' aria-current="page"' : ''}>${esc(p.label)}</a>${counts ? `<span class="pj-counts">${counts}</span>` : ''}
+${ask}<a class="pj-name" href="${esc(projectHref(p))}" data-pj="project" data-fk="pj:${id}"${on && !selected.agentId ? ' aria-current="page"' : ''}>${esc(p.label)}</a>${countsLine}
 ${agents ? `<ul class="pj-agents" aria-label="${esc(`${p.label} agents`)}">${agents}</ul>` : '<p class="pj-note">No agent here.</p>'}</li>`;
 }
 

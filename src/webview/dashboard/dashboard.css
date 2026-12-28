@@ -3368,6 +3368,7 @@ dialog.aw-shortcuts .ibtn.quiet { background: transparent; color: var(--vscode-d
 #app .pj .pj-count.asks { color: var(--aw-blocked); }
 #app .pj .pj-agentrow { display: flex; align-items: stretch; gap: 2px; }
 #app .pj .pj-agent { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 6px 3px 14px; }
+#app .pj .pj-agent.pj-solo { padding-left: 6px; font-weight: 600; }
 #app .pj .pj-agentname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #app .pj .pj-avail { flex: 0 0 auto; font-size: 0.82em; color: var(--vscode-descriptionForeground); }
 #app .pj .av-needs-you,
