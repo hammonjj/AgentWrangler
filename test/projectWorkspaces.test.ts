@@ -119,6 +119,14 @@ describe('the rail', () => {
     expect(projectHref(view(2))).toBe('#/p/p-1');
   });
 
+  it('draws one row for a project with one agent, two levels only for a choice', () => {
+    const one = projectsHtml([view(1, 'a0')], {});
+    expect(one).not.toContain('pj-name');
+    expect(one.match(/<a class="pj-agent /g)).toHaveLength(1);
+    expect(projectsHtml([view(1, 'a0')], { projectId: 'p-1' })).toContain('aria-current="page"');
+    expect(projectsHtml([view(2)], {})).toContain('pj-name');
+  });
+
   it('asks which agent when there is a choice, and says when there is nothing', () => {
     expect(projectsHtml([view(2)], { projectId: 'p-1' })).toContain('Choose which agent opens here');
     expect(projectsHtml([], {})).toContain('No projects yet');
