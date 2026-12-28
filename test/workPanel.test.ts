@@ -106,7 +106,7 @@ function state(work: WorkItem[], over: Partial<PanelState> = {}): PanelState {
   return { project, projectId: 'global', data: build(work), rows: new Map(), now: NOW, seen: true, scanning: false, tab: 'conversation', answered: new Set(), open: new Set(), ...over };
 }
 
-const blocked = (over: Partial<SessionDTO> = {}) => new Map([['claude:s-k', { key: 'claude:s-k', status: 'blocked', permissionRequestId: 'r1', ...over } as SessionDTO]]);
+const blocked = (over: Partial<SessionDTO> = {}) => new Map([['claude:s-k', { key: 'claude:s-k', title: 'k', status: 'blocked',permissionRequestId: 'r1', ...over } as SessionDTO]]);
 
 describe('what the page draws', () => {
   it('escapes everything a worker or a record can say', () => {
@@ -144,7 +144,7 @@ describe('what the page draws', () => {
   });
 
   it('counts what the daemon counted', () => {
-    expect(openerLabel(project)).toBe('Work · 1 !');
+    expect(openerLabel(project.counts)).toBe('Work · 1 !');
   });
 });
 

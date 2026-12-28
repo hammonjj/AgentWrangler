@@ -17,7 +17,7 @@ import type { DashboardToHost, HostToDashboard } from '../../shared/messages';
 import type { SessionDTO } from '../../shared/model';
 import type { WorkerActionResult, WorkerActionSpec } from '../../shared/workSteering';
 import { actionKey, type PendingAction } from './workPanelControls';
-import { inspectedOf, isBusy, openerLabel, panelHtml, countsText, type PanelState } from './workPanelView';
+import { inspectedOf, isBusy, openerCounts, openerLabel, panelHtml, runningText, type PanelState } from './workPanelView';
 
 /** Below this width of the workbench the panel cannot sit beside both panes. */
 export const DOCK_MIN_PX = 900;
@@ -69,8 +69,8 @@ export interface WorkPanelDeps {
   changed(): void;
   /** Open or close it over the panes: the shell writes history, then calls `setSheet`. */
   requestOpen(open: boolean): void;
-  /** The selected project's label and counts, for the phone's *Work* tab. */
-  label(text: string, project: PanelState['project']): void;
+  /** The label and counts for the phone's *Work* tab. */
+  label(text: string, counts: ReturnType<typeof openerCounts>): void;
   /** Closed with the focus inside it, and the bar's button is not on screen. */
   returnFocus(): void;
 }
@@ -187,12 +187,12 @@ export function createWorkPanel(workbench: HTMLElement, deps: WorkPanelDeps): Wo
   function render(): void {
     state.now = Date.now();
     state.project = projects.find((p) => p.id === state.projectId);
-    opener.textContent = openerLabel(state.project);
-    strip.textContent = openerLabel(state.project);
-    deps.label(openerLabel(state.project), state.project);
+    const tally = openerCounts(state);
+    opener.textContent = openerLabel(tally);
+    strip.textContent = openerLabel(tally);
+    deps.label(openerLabel(tally), tally);
     if (!visible()) return;
-    heading.textContent = state.project ? `Work · ${state.project.label}` : 'Work';
-    counts.textContent = state.project ? countsText(state.project) : '';
+    counts.textContent = state.seen ? runningText(state) : '';
     // Replacing a box mid-composition would break the text being typed.
     if (composing) return;
     const html = panelHtml(state);

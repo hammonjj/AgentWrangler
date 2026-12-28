@@ -9,6 +9,7 @@
 import { ageLabel } from '../../shared/freshness';
 import type { SessionDTO } from '../../shared/model';
 import type { ProjectView } from '../../shared/projectViews';
+import { runningCounts, runningWork, type RunningConversation, type RunningGroup } from '../../shared/runningWork';
 import { BUSY_EXECUTIONS } from '../../shared/workItems';
 import {
   DECISION_WORDS,
@@ -77,7 +78,7 @@ const details = (state: PanelState, id: string, summary: string, body: string, c
   `<details class="wp-details ${cls}" data-wp-details="${esc(id)}"${state.open.has(id) ? ' open' : ''}><summary data-fk="sum:${esc(id)}">${summary}</summary>${body}</details>`;
 
 /** The prompt a worker's session is waiting on: answered here only when it is a plain permission. */
-function promptHtml(state: PanelState, w: PanelWorker): string {
+function promptHtml(state: PanelState, w: Pick<PanelWorker, 'key' | 'workerId'>): string {
   const row = w.key ? state.rows.get(w.key) : undefined;
   if (!w.key || row?.status !== 'blocked' || (!row.permissionRequestId && !row.pendingQuestion && !row.blockedAsk)) return '';
   const what = row.pendingQuestion?.questions[0]?.question ?? row.blockedAsk?.summary ?? row.blockedAsk?.body ?? row.blockedReason ?? 'A prompt is waiting';
@@ -158,10 +159,58 @@ export function inspectedOf(state: PanelState): { work: PanelWork; worker: Panel
   return work && worker ? { work, worker } : undefined;
 }
 
+const RUNNING_WORDS: Record<SessionDTO['status'], [string, string]> = {
+  busy: ['busy', 'Working'],
+  blocked: ['ask', 'Needs you'],
+  stuck: ['bad', 'Stuck'],
+  waiting: ['ask', 'Asked you'],
+  done: ['quiet', 'Idle'],
+  ended: ['quiet', 'Ended'],
+};
+
+function runningRow(state: PanelState, c: RunningConversation): string {
+  const { row } = c;
+  const [tone, words] = row.paused ? ['quiet', 'Paused'] : RUNNING_WORDS[row.status];
+  const subagents = c.subagents
+    .map(
+      (s) =>
+        `<li class="wp-sub"><span class="wp-name">${esc(s.label)}</span><span class="wp-line"><span class="wp-status wp-tone-${s.status === 'attention' ? 'ask' : 'busy'}">${s.status === 'attention' ? 'Needs attention' : 'Working'}</span><span class="wp-dim">${esc(s.agentType ?? 'Subagent')}</span></span></li>`,
+    )
+    .join('');
+  const nested = subagents + c.children.map((child) => runningRow(state, child)).join('');
+  // The same tab: on a phone this closes Work and shows the conversation.
+  return `<li class="wp-running">
+    <a class="wp-run" href="#/c/${esc(encodeURIComponent(row.key))}" data-fk="run:${esc(row.key)}">
+      <span class="wp-name">${esc(row.title)}</span>
+      <span class="wp-line"><span class="wp-status wp-tone-${tone}">${words}</span><span class="wp-dim">${esc(row.provider === 'codex' ? 'Codex' : 'Claude')}</span></span>
+    </a>
+    ${promptHtml(state, { key: row.key, workerId: row.key })}
+    ${nested ? `<ul class="wp-nested">${nested}</ul>` : ''}
+  </li>`;
+}
+
+/** Every project's running conversations, the selected project's first. */
+const runningOf = (state: PanelState): RunningGroup[] => runningWork(state.rows.values(), state.project?.label);
+
+function runningHtml(state: PanelState): string {
+  const groups = runningOf(state);
+  if (!groups.length) return '<p class="wp-empty">Nothing is running.</p>';
+  return groups
+    .map((g) => `<h3 class="wp-title">${esc(g.project)}</h3><ul class="wp-workers">${g.conversations.map((c) => runningRow(state, c)).join('')}</ul>`)
+    .join('');
+}
+
+/** `2 conversations · 3 subagents`, for the panel's head. */
+export function runningText(state: PanelState): string {
+  const c = runningCounts(runningOf(state));
+  return [plural(c.conversations, 'conversation'), c.subagents ? plural(c.subagents, 'subagent') : ''].filter(Boolean).join(' · ');
+}
+
 function listHtml(state: PanelState): string {
   if (!state.seen) return '<p class="wp-empty">Loading…</p>';
+  const running = runningHtml(state);
   const data = state.data;
-  if (!data) return '<p class="wp-empty">Work records are not available from this daemon.</p>';
+  if (!data) return `${running}<p class="wp-empty">Work records are not available from this daemon.</p>`;
   const items = data.items.filter((i) => i.projectId === state.projectId);
   // The selected agent's first; otherwise newest change first, as sent.
   items.sort((a, b) => Number(b.ownerAgentId === state.agentId) - Number(a.ownerAgentId === state.agentId));
@@ -171,7 +220,11 @@ function listHtml(state: PanelState): string {
   const older = (state.projectId && data.olderFinished[state.projectId]) || 0;
   const parts: string[] = [];
   if (state.scanning) parts.push('<p class="wp-note">Sessions are still being read: states may be behind.</p>');
-  parts.push(open.length ? open.map((w) => workCard(state, w)).join('') : '<p class="wp-empty">No open work.</p>');
+  parts.push(running);
+  if (open.length) {
+    const where = state.project ? ` · ${state.project.label} · ${countsText(state.project)}` : '';
+    parts.push(`<h3 class="wp-title wp-section">${esc(`Delegated work${where}`)}</h3>`, ...open.map((w) => workCard(state, w)));
+  }
   if (unfiled.length) parts.push(details(state, 'unfiled', `Not filed as work (${unfiled.length})`, `<ul class="wp-workers">${unfiled.map(unfiledRow).join('')}</ul>`, 'wp-section'));
   if (done.length) {
     parts.push(details(state, 'finished', `Finished (${done.length + older})`, done.map((w) => workCard(state, w)).join('') + (older ? `<p class="wp-dim">${plural(older, 'older item')} not shown.</p>` : ''), 'wp-section'));
@@ -242,13 +295,22 @@ export function panelHtml(state: PanelState): string {
   return `${backButton('‹ All work')}${work ? reviewHtml(state, work) : '<p class="wp-empty">That work is no longer listed.</p>'}`;
 }
 
-/** How many of the project's workers are busy or waiting, for the button that opens the panel. */
-export function openerLabel(project: ProjectView | undefined): string {
-  if (!project) return 'Work';
-  const c = project.counts;
+/** What the button that opens the panel counts: the project's decisions, and everything running. */
+export function openerCounts(state: PanelState): { needsYou: number; runningWorkers: number; unknownWorkers: number } {
+  let running = 0;
+  let blocked = 0;
+  const visit = (c: RunningConversation) => {
+    running += 1 + c.subagents.length;
+    if (c.row.status === 'blocked') blocked++;
+    c.children.forEach(visit);
+  };
+  runningOf(state).forEach((g) => g.conversations.forEach(visit));
+  return { needsYou: Math.max(state.project?.counts.needsYou ?? 0, blocked), runningWorkers: running, unknownWorkers: 0 };
+}
+
+export function openerLabel(c: { needsYou: number; runningWorkers: number }): string {
   if (c.needsYou) return `Work · ${c.needsYou} !`;
-  const busy = c.runningWorkers + c.unknownWorkers;
-  return busy ? `Work · ${busy}` : 'Work';
+  return c.runningWorkers ? `Work · ${c.runningWorkers}` : 'Work';
 }
 
 /** Whether a worker may still be changing, so its transcript is worth reading again. */

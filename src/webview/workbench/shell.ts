@@ -410,9 +410,9 @@ function startRouter(wb: HTMLElement): (input: RouterInput) => void {
   const workPanel = createWorkPanel(wb, {
     changed: () => paint(),
     requestOpen: (open) => (open ? openWork() : closeWork()),
-    label: (text, project) => {
+    label: (text, counts) => {
       workBtn.textContent = text;
-      workBtn.setAttribute('aria-label', workTabName(project?.counts));
+      workBtn.setAttribute('aria-label', workTabName(counts));
     },
     returnFocus: () => workBtn.focus(),
   });
