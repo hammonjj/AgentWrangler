@@ -198,7 +198,7 @@ describe('the bottom bar', () => {
   it('says what the Work number means', () => {
     expect(workTabName(undefined)).toBe('Work');
     expect(workTabName({ needsYou: 1, runningWorkers: 3, unknownWorkers: 0 })).toBe('Work, 1 needs you');
-    expect(workTabName({ needsYou: 0, runningWorkers: 1, unknownWorkers: 1 })).toBe('Work, 2 workers running');
+    expect(workTabName({ needsYou: 0, runningWorkers: 1, unknownWorkers: 1 })).toBe('Work, 2 running');
     expect(workTabName({ needsYou: 0, runningWorkers: 0, unknownWorkers: 0 })).toBe('Work');
   });
 });

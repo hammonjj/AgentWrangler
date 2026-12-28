@@ -54,7 +54,7 @@ export function workTabName(counts: { needsYou: number; runningWorkers: number; 
   if (!counts) return 'Work';
   if (counts.needsYou) return `Work, ${counts.needsYou} need${counts.needsYou === 1 ? 's' : ''} you`;
   const busy = counts.runningWorkers + counts.unknownWorkers;
-  return busy ? `Work, ${busy} worker${busy === 1 ? '' : 's'} running` : 'Work';
+  return busy ? `Work, ${busy} running` : 'Work';
 }
 
 /** `Inbox · 5`, or `Inbox` with nothing waiting (the count is the tab title's, D1). */

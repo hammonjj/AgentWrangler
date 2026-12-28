@@ -186,6 +186,23 @@ body.aw-stale-sessions .wp-stale {
 .wp-unfiled {
   margin-bottom: 6px;
 }
+.wp-running,
+.wp-sub {
+  margin-bottom: 6px;
+}
+.wp-nested {
+  margin: 6px 0 0;
+  padding: 0 0 0 14px;
+  list-style: none;
+}
+.wp-sub {
+  padding: 0 8px;
+  overflow-wrap: anywhere;
+}
+.wp-run {
+  text-decoration: none;
+}
+.wp-run,
 .wp-worker-open {
   display: flex;
   flex-direction: column;
@@ -201,6 +218,7 @@ body.aw-stale-sessions .wp-stale {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+.wp-run:hover,
 .wp-worker-open:hover {
   background: var(--vscode-list-hoverBackground);
 }
